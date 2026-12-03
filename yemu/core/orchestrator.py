@@ -24,7 +24,6 @@ MAX_SCAN_PIDS = 10
 MAX_CHANGED_FILES = 5000
 MAX_STRACE_MB = 1024
 STRACE = "strace -ff -ttt -s 256"  # -ttt: epoch times, which don't wrap at midnight
-FAKENET_LOG_MB = 5
 # every outgoing TCP connection and DNS query goes to yemu/guest/fakenet.py. The dummy default route lets
 # connect() reach the nat hook on a guest whose isolated network has no route out; systemd-resolved is pointed
 # at the fake DNS directly (its upstream is often IPv6), other resolvers are caught by the UDP 53 redirect.
@@ -33,7 +32,7 @@ FAKENET = (
     "nft add table ip yemu && nft 'add chain ip yemu out { type nat hook output priority -100; }' && "
     "nft add rule ip yemu out ip daddr 127.0.0.0/8 return && "
     "nft add rule ip yemu out udp dport 53 redirect to :5353 && "
-    "nft add rule ip yemu out meta l4proto tcp redirect to :8080; "
+    "nft add rule ip yemu out {tcp_match} redirect to :8080; "
     "if command -v resolvectl >/dev/null; then for i in $(ls /sys/class/net); do "
     "resolvectl dns $i 127.0.0.1:5353; resolvectl domain $i '~.'; done; resolvectl flush-caches; fi; } "
     "2>&1 | tail -n 3; "
@@ -108,6 +107,11 @@ def _read_strace_archive(path):
             if f:
                 logs.append((f.read().decode("utf-8", "replace"), m.group(1)))
     return sorted(logs, key=lambda log: int(log[1]))
+
+
+def fake_ips(fcfg):
+    """Addresses the fake internet hands out: connecting to one means the sample tried to reach out."""
+    return {fcfg["answer_ip"], heuristics.FAKE_IP} | {o["ip"] for o in fcfg["dns_overrides"] if o.get("ip")}
 
 
 def _event_rank(e):
@@ -463,15 +467,34 @@ class Orchestrator:
         ).strip() != "ok":
             self._notify_ui("The fake internet needs python3 and nft in the guest; the sample runs offline.", "WARN")
             return
-        script, log = f"{run.workdir}/fakenet.py", q(run.fakenet_log)
-        if not await self.vm_manager.inject_file_via_agent(run.guest_os, str(FAKENET_SCRIPT), script):
+        fcfg = self.config["fakenet"]
+        script, settings, log = f"{run.workdir}/fakenet.py", f"{run.workdir}/fakenet.json", q(run.fakenet_log)
+        fd, local = tempfile.mkstemp(prefix="yemu-fakenet-", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(fcfg, f)
+        try:
+            copied = await self.vm_manager.inject_file_via_agent(
+                run.guest_os, str(FAKENET_SCRIPT), script
+            ) and await self.vm_manager.inject_file_via_agent(run.guest_os, local, settings)
+        finally:
+            os.remove(local)
+        if not copied:
             self._notify_ui("Could not copy the fake internet into the guest; the sample runs offline.", "WARN")
             return
-        await self._cmd(run, f"(nohup python3 {q(script)} {log} {heuristics.FAKE_IP} 5353 8080 >/dev/null 2>&1 &)")
-        ready = await self._cmd(run, f"for i in $(seq 40); do [ -f {log}.ready ] && break; sleep 0.25; done; {FAKENET}")
+        ports = fcfg["tcp_ports"]
+        tcp_match = f"tcp dport {{ {', '.join(map(str, ports))} }}" if ports else "meta l4proto tcp"
+        await self._cmd(run, f"(nohup python3 {q(script)} {log} {q(settings)} 5353 8080 >/dev/null 2>&1 &)")
+        setup = FAKENET.replace("{tcp_match}", tcp_match)
+        ready = await self._cmd(run, f"for i in $(seq 40); do [ -f {log}.ready ] && break; sleep 0.25; done; {setup}")
         if ready.strip().endswith("ok"):
             run.fakenet = True
-            self._notify_ui(f"Fake internet is up: every name resolves to {heuristics.FAKE_IP}.")
+            names = (
+                f"every name resolves to {fcfg['answer_ip']}"
+                if fcfg["unknown_names"] == "fake"
+                else "only overridden names resolve"
+            )
+            where = f"ports {', '.join(map(str, ports))}" if ports else "every TCP port"
+            self._notify_ui(f"Fake internet is up: {names}; {where} answered.")
         else:
             self._notify_ui(
                 f"The fake internet did not start ({ready.strip()[:200]}); the sample runs offline.", "WARN"
@@ -479,7 +502,9 @@ class Orchestrator:
 
     async def _collect_fakenet(self, run):
         local = str(paths.captures_dir() / f"{run.analysis_id}-fakenet.jsonl")
-        if not await self.vm_manager.pull_file(run.guest_os, run.fakenet_log, local, max_bytes=FAKENET_LOG_MB << 20):
+        if not await self.vm_manager.pull_file(
+            run.guest_os, run.fakenet_log, local, max_bytes=self.config["fakenet"]["max_log_mb"] << 20
+        ):
             return
         with open(local, encoding="utf-8", errors="replace") as f:
             rows = [json.loads(line) for line in f if line.startswith("{")]
@@ -680,7 +705,9 @@ class Orchestrator:
         findings: dict[str, Any] = {"reasons": []}
         try:
             self._notify_ui("Computing threat score...")
-            findings = await asyncio.to_thread(heuristics.analyse, run.events, kind=run.kind)
+            findings = await asyncio.to_thread(
+                heuristics.analyse, run.events, kind=run.kind, fake_ips=fake_ips(self.config["fakenet"])
+            )
             scorer = ThreatScorer(self.config["scoring"])
             score = scorer.compute({**findings, "yara_scores": list(rule_scores(yara_matches).values())})
             verdict = scorer.get_verdict(score)

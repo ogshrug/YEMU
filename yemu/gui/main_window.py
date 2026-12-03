@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from yemu import __version__
 from yemu.gui import theme
 from yemu.gui.pages.analyze import AnalyzePage
+from yemu.gui.pages.fakenet import FakenetPage
 from yemu.gui.pages.history import HistoryPage
 from yemu.gui.pages.report import ReportPage
 from yemu.gui.pages.rules import RulesPage
@@ -29,6 +30,7 @@ NAV = [
     ("history", "History"),
     ("vms", "VMs"),
     ("rules", "YARA rules"),
+    ("fakenet", "Fake internet"),
     ("settings", "Settings"),
 ]
 
@@ -108,6 +110,7 @@ class MainWindow(QMainWindow):
             "history": HistoryPage(ctx),
             "vms": VMsPage(ctx),
             "rules": RulesPage(ctx),
+            "fakenet": FakenetPage(ctx),
             "settings": SettingsPage(ctx),
             "report": ReportPage(ctx),
         }

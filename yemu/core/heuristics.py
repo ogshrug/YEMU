@@ -71,9 +71,9 @@ DPKG_TEMP = (".dpkg-new", ".dpkg-tmp", ".dpkg-old", ".dpkg-dist")
 FAKE_IP = "203.0.113.1"
 
 
-def _is_public(ip):
+def _is_public(ip, fake=frozenset((FAKE_IP,))):
     try:
-        return ip == FAKE_IP or ipaddress.ip_address(ip).is_global
+        return ip in fake or ipaddress.ip_address(ip).is_global
     except ValueError:
         return False
 
@@ -115,10 +115,11 @@ LOLBINS = {
 WIN_PRIVATE = (r"\appdata\local\temp", r"\windows\temp", r"\windows\prefetch", r"c:\yemu-")
 
 
-def analyse(events, kind=""):
+def analyse(events, kind="", fake_ips=()):
     """
     events: parsed behaviour events (dicts from BehaviourMonitor), in time order. kind: the sample type
-    ("deb" for a package, whose install scripts and launchers are shell by design).
+    ("deb" for a package, whose install scripts and launchers are shell by design; "windows" for Procmon
+    events). fake_ips: addresses the fake internet answered with, which count as reaching out.
     Returns {"network_alerts", "persistence_detected", "syscall_alerts", "reasons": [...]}.
     """
     reasons = []
@@ -138,11 +139,12 @@ def analyse(events, kind=""):
             suspicious += 1
 
     windows = kind == "windows"
+    fake = frozenset({FAKE_IP, *fake_ips})
     for ev in events:
         etype, path = ev.get("type"), ev.get("path") or ""
         if windows:
             persistence = _windows_event(ev, etype, path.lower(), add, created) or persistence
-            if etype == "network" and ev.get("action") == "connect" and _is_public(ip := ev.get("dst_ip", "")):
+            if etype == "network" and ev.get("action") == "connect" and _is_public(ip := ev.get("dst_ip", ""), fake):
                 public_dests.add(dest := f"{ip}:{ev.get('dst_port', '?')}")
                 add("network", f"Connected to {dest} ({ev.get('process_name', '?')})")
             continue
@@ -179,7 +181,7 @@ def analyse(events, kind=""):
                 add("suspicious", f"Spawned a shell: {ev.get('cmdline', '')[:160]}")
         elif etype == "network" and ev.get("action") == "connect":
             ip = ev.get("dst_ip", "")
-            if _is_public(ip):
+            if _is_public(ip, fake):
                 dest = f"{ip}:{ev.get('dst_port', '?')}"
                 public_dests.add(dest)
                 add("network", f"Connected to {dest} ({ev.get('process_name', '?')})")
