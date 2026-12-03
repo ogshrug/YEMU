@@ -22,7 +22,7 @@ STRACE_LOG = re.compile(r"^strace\.(\d+)$")
 MAX_SCAN_PIDS = 10
 MAX_CHANGED_FILES = 5000
 MAX_STRACE_MB = 1024
-STRACE = "strace -ff -tt -s 256"
+STRACE = "strace -ff -ttt -s 256"  # -ttt: epoch times, which don't wrap at midnight
 FAKENET_LOG_MB = 5
 # every outgoing TCP connection and DNS query goes to yemu/guest/fakenet.py. The dummy default route lets
 # connect() reach the nat hook on a guest whose isolated network has no route out; systemd-resolved is pointed

@@ -36,3 +36,28 @@ def test_broken_rule_file_is_skipped(tmp_path):
     sample.write_bytes(b"xx YEMU_GOOD_MARKER YEMU_BROKEN xx")
     rules = {m["rule"] for m in YaraEngine(rules_dir=tmp_path).scan_file(str(sample))}
     assert "good_marker" in rules and "broken_marker" not in rules
+
+
+def test_compiled_rules_are_cached_until_a_rule_file_changes(tmp_path):
+    import os
+
+    from yemu import paths
+    from yemu.core.yara_engine import YaraEngine
+
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    rule = rules / "a.yar"
+    rule.write_text('rule a { strings: $s = "AAAA" condition: $s }', encoding="utf-8")
+    YaraEngine(rules_dir=rules, builtin_rules=None)
+    (cached,) = paths.cache_dir().glob("rules-*.yarc")
+    engine = YaraEngine(rules_dir=rules, builtin_rules=None)  # loads from the cache
+    assert list(paths.cache_dir().glob("rules-*.yarc")) == [cached]
+    target = tmp_path / "t.bin"
+    target.write_bytes(b"xxAAAAxx")
+    assert [m["rule"] for m in engine.scan_file(str(target))] == ["a"]
+
+    rule.write_text('rule b { strings: $s = "AAAA" condition: $s }', encoding="utf-8")
+    os.utime(rule, ns=(1, 1))  # a different mtime, as an edit or a sync would give
+    engine = YaraEngine(rules_dir=rules, builtin_rules=None)
+    assert [m["rule"] for m in engine.scan_file(str(target))] == ["b"]
+    assert len(list(paths.cache_dir().glob("rules-*.yarc"))) == 1  # the stale entry was replaced

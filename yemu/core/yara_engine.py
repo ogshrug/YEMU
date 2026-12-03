@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -38,6 +39,32 @@ class YaraEngine:
 
         # usually every file compiles, so compile them all at once and check files one by one only when that fails
         rule_files = self._rule_files(validate=False)
+        cache = self._cache_path(rule_files)
+        if cache and cache.is_file():
+            try:
+                self.rules = yara.load(str(cache))
+                return
+            except Exception as e:
+                self.logger.warning(f"Ignoring unreadable compiled-rules cache ({e})")
+        self._compile(rule_files)
+        if cache and self.rules:
+            for old in cache.parent.glob("rules-*.yarc"):
+                old.unlink(missing_ok=True)
+            partial = cache.with_suffix(f".{os.getpid()}.part")
+            self.rules.save(str(partial))
+            os.replace(partial, cache)  # another YEMU process never reads a half-written file
+
+    def _cache_path(self, rule_files):
+        """Where the compiled form of exactly these files (by path, size and mtime) is kept."""
+        if not rule_files:
+            return None
+        h = hashlib.sha256(yara.__version__.encode())
+        for ns, path in sorted(rule_files.items()):
+            st = os.stat(path)
+            h.update(f"{ns}={path}:{st.st_size}:{st.st_mtime_ns}\n".encode())
+        return paths.cache_dir() / f"rules-{h.hexdigest()[:16]}.yarc"
+
+    def _compile(self, rule_files):
         if rule_files:
             try:
                 self.rules = yara.compile(filepaths=rule_files)

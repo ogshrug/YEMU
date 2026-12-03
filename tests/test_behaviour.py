@@ -192,3 +192,12 @@ def test_proc_self_exe_keeps_the_program_name():
         ['10:00:00.3 execve("/proc/self/exe", ["code", "--type=gpu"], 0x1 /* 1 vars */) = 0'], pid="9"
     )
     assert ev["process_name"] == "code" and ev["path"] == "/proc/self/exe"
+
+
+def test_epoch_and_time_of_day_stamps_both_parse():
+    from yemu.core.behaviour_monitor import BehaviourMonitor
+
+    line = 'openat(AT_FDCWD, "/etc/passwd", O_RDONLY) = 3'
+    (new,) = BehaviourMonitor().parse_strace([f"1796329845.250000 {line}"], pid="7")
+    (old,) = BehaviourMonitor().parse_strace([f"23:59:59.500000 {line}"], pid="7")
+    assert new["timestamp"] == 1796329845.25 and old["timestamp"] == 86399.5
