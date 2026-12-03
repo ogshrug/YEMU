@@ -145,3 +145,25 @@ import pytest
 if __name__ == "__main__":
     test_threat_scorer()
     test_yara_engine()
+
+
+def test_yara_points_follow_rule_confidence():
+    from yemu.core.threat_scorer import rule_scores
+
+    weak = {"rule": "Generic_Dropper", "meta": {"score": 25}}
+    strong = {"rule": "MAL_Mirai", "meta": {"score": "90"}}
+    unrated = {"rule": "X", "meta": {}}
+    assert rule_scores([weak, {**weak, "source": "memory"}]) == {"Generic_Dropper": 25}  # static + memory once
+    assert rule_scores([unrated, {"rule": "Y", "meta": {"score": "high"}}]) == {"X": 75, "Y": 75}
+    scorer = ThreatScorer()
+    assert scorer.get_verdict(scorer.compute({"yara_scores": [25]})) == "clean"  # one loose heuristic
+    assert scorer.compute({"yara_scores": list(rule_scores([weak, strong]).values())}) == 36
+    assert scorer.compute({"yara_scores": [25, 25, 25, 25, 25]}) == 10  # weak rules earn no many-match bonus
+
+
+def test_failed_exec_is_not_scored():
+    from yemu.core import heuristics
+
+    ev = {"type": "process", "action": "execute", "path": "/usr/local/bin/curl", "cmdline": "curl x", "ppid": "1"}
+    assert heuristics.analyse([{**ev, "result": "ENOENT"}])["syscall_alerts"] == 0
+    assert heuristics.analyse([ev])["syscall_alerts"] == 1

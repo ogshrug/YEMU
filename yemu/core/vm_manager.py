@@ -587,12 +587,14 @@ class MockVMManager(VMBackend):
             return str(len(self.EMPTY_PCAP))
         if command == "command -v yara":
             return "/usr/bin/yara"
+        if command.startswith("for p in "):
+            return "\n".join(command[len("for p in ") :].split(";")[0].split())  # every traced PID is alive
         if command.startswith("pgrep "):
             return ""  # the mock sample has already exited
         if "strace" in command:
             return "execve('/bin/ls', ['ls'], 0x7ffd989c8d30) = 0\nopenat(AT_FDCWD, '.', O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3"  # noqa: E501 (verbatim strace)
         if "yara -C" in command:
-            pid = command.rsplit(" ", 2)[-2] if command.endswith("2>/dev/null") else command.split()[-1]
+            pid = command.split(" 2>")[0].split()[-1]
             if pid == "1234":
                 return (
                     'suspicious_process [description="Matched a suspicious pattern in memory",author="YEMU"] 1234\n'

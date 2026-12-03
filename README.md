@@ -48,7 +48,7 @@ Only activity from the sample's own process tree (from strace) is scored. Backgr
 
 | Finding | Points |
 |---|---|
-| Any YARA match (static or in memory) | +40 (+10 more if there are over 3 matches) |
+| YARA matches (static or in memory; each rule counts once) | Up to +40, scaled by the surest rule's `score` meta (0–100; unrated rules count as 75, YEMU's loose built-in heuristics as 20–75). +10 more if over 3 rules scored 50 or higher matched |
 | Connection to a public IP address | +30 |
 | Suspicious behaviour: reading sensitive files (`/etc/shadow`, SSH keys, ...); running downloaders, interpreters or system tools (`curl`, `wget`, `nc`, `python`, `crontab`, ...); spawning a shell; deleting files outside `/tmp` | +5 each, max +20 |
 | Persistence: writing to cron, systemd units, init scripts, shell profiles, `ld.so.preload` or `authorized_keys` | +10 |

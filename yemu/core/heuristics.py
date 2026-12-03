@@ -9,6 +9,8 @@ import ipaddress
 import os
 import re
 
+from yemu.core.behaviour_monitor import WRITE_FLAGS
+
 SENSITIVE_READ = (
     "/etc/shadow",
     "/etc/gshadow",
@@ -63,7 +65,6 @@ SHELLS = {"sh", "bash", "dash", "zsh", "ash"}
 # deleting these is routine: scratch space, dpkg's bookkeeping, and caches that package triggers rebuild
 PRIVATE = ("/tmp/", "/proc/", "/dev/", "/run/", "/var/lib/dpkg/", "/var/cache/debconf/", "/usr/share/mime/")
 DPKG_TEMP = (".dpkg-new", ".dpkg-tmp", ".dpkg-old", ".dpkg-dist")
-WRITE_FLAGS = re.compile(r"O_(WRONLY|RDWR|CREAT|TRUNC|APPEND)")
 
 
 def _is_public(ip):
@@ -76,7 +77,7 @@ def _is_public(ip):
 CREATES = re.compile(r"O_CREAT")
 
 
-def analyse(events, sample_name="malware_sample", kind=""):
+def analyse(events, kind=""):
     """
     events: parsed behaviour events (dicts from BehaviourMonitor), in time order. kind: the sample type
     ("deb" for a package, whose install scripts and launchers are shell by design).
@@ -125,7 +126,7 @@ def analyse(events, sample_name="malware_sample", kind=""):
                 if path[0] != "/" or path.startswith(PRIVATE) or path.endswith(DPKG_TEMP) or path in created:
                     continue
                 add("suspicious", f"Deleted {path}")
-        elif etype == "process" and ev.get("action") == "execute":
+        elif etype == "process" and ev.get("action") == "execute" and not ev.get("result"):  # failed exec ran nothing
             name = os.path.basename(path)
             if name in SUSPICIOUS_EXEC:
                 add("suspicious", f"Ran {name}: {ev.get('cmdline', '')[:160]}")

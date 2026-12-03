@@ -1,6 +1,7 @@
 rule Ransomware_Heuristic {
     meta:
         description = "Detects common ransomware-like behaviors"
+        score = 25
     strings:
         $s1 = "encrypt" nocase
         $s2 = "decrypt" nocase
@@ -14,6 +15,7 @@ rule Ransomware_Heuristic {
 rule Generic_Dropper {
     meta:
         description = "Detects common dropper patterns"
+        score = 25
     strings:
         $h1 = "http://"
         $h2 = "https://"
@@ -27,6 +29,7 @@ rule Generic_Dropper {
 rule Suspicious_API {
     meta:
         description = "Detects suspicious Windows API imports"
+        score = 50
     strings:
         $a1 = "CreateRemoteThread"
         $a2 = "WriteProcessMemory"
@@ -38,6 +41,7 @@ rule Suspicious_API {
 rule Packed_Executable {
     meta:
         description = "Detects common packers"
+        score = 30
     strings:
         $upx1 = "UPX0"
         $upx2 = "UPX1"
@@ -48,6 +52,7 @@ rule Packed_Executable {
 rule Anti_Debug {
     meta:
         description = "Detects anti-debugging tricks"
+        score = 30
     strings:
         $d1 = "IsDebuggerPresent"
         $d2 = "CheckRemoteDebuggerPresent"
@@ -58,6 +63,7 @@ rule Anti_Debug {
 rule Persistence_RunKey {
     meta:
         description = "Detects registry persistence via Run key"
+        score = 40
     strings:
         $r1 = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
     condition:
@@ -67,6 +73,7 @@ rule Persistence_RunKey {
 rule Network_Beaconing {
     meta:
         description = "Detects potential C2 beaconing"
+        score = 70
     strings:
         $b1 = "/api/v1/beacon"
         $b2 = "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
@@ -77,6 +84,7 @@ rule Network_Beaconing {
 rule Reverse_Shell {
     meta:
         description = "Detects potential reverse shell"
+        score = 75
     strings:
         $sh1 = "/bin/bash -i"
         $sh2 = "/bin/sh -i"
@@ -88,6 +96,7 @@ rule Reverse_Shell {
 rule Credential_Stealer {
     meta:
         description = "Detects credential stealing activity"
+        score = 50
     strings:
         $c1 = "Login Data"
         $c2 = "Cookies"
@@ -100,6 +109,7 @@ rule Credential_Stealer {
 rule Self_Deletion {
     meta:
         description = "Detects self-deletion behavior"
+        score = 20
     strings:
         $del1 = "cmd.exe /c del"
         $del2 = "rm -rf"

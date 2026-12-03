@@ -139,7 +139,7 @@ async def test_guest_paths_are_quoted_and_listing_is_filtered(db, tmp_path):
     vm = RecordingMock(listing=hostile)
     aid = await Orchestrator(db, vm_manager=vm, config=_cfg()).run_analysis(_sample(tmp_path), guest_os="mock-ubuntu")
     scans = [c for c in vm.commands if "yara -C" in c]  # the memory scan only takes PIDs from strace.<pid> names
-    assert len(scans) == 1 and "/proc/1234 " in scans[0]
+    assert len(scans) == 1 and scans[0].split(" 2>")[0].endswith(" 1234")
     assert not any("rm -rf" in c or "$(id)" in c for c in vm.commands)
     # the sample's odd file name is sanitised in the guest path
     assert not any("$(reboot)" in c for c in vm.commands)

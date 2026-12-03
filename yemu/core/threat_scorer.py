@@ -1,3 +1,19 @@
+UNRATED_RULE_SCORE = 75  # rules without a `score` meta (YARA Forge rates its rules 0-100)
+STRONG_RULE_SCORE = 50  # only rules at least this sure count toward the many-matches bonus
+
+
+def rule_scores(matches):
+    """{rule name: confidence 0-100} for YARA matches; a rule hit statically and in memory counts once."""
+    best: dict[str, int] = {}
+    for m in matches:
+        try:
+            value = max(0, min(100, int((m.get("meta") or {}).get("score", UNRATED_RULE_SCORE))))
+        except (TypeError, ValueError):
+            value = UNRATED_RULE_SCORE
+        best[m["rule"]] = max(best.get(m["rule"], 0), value)
+    return best
+
+
 class ThreatScorer:
     """
     Computes a 0-100 threat score based on findings.
@@ -23,13 +39,14 @@ class ThreatScorer:
         w = self.weights
         score = 0
 
-        # findings is a dict like:
-        # {"yara_count": 2, "network_alerts": 1, "persistence_detected": False, "syscall_alerts": 5}
-
-        if findings.get("yara_count", 0) > 0:
-            score += w["yara_match"]
-            if findings.get("yara_count", 0) > w["yara_many_threshold"]:
-                score += w["yara_many_bonus"]  # Extra penalty
+        # findings: {"yara_scores": [75, 30], "network_alerts": 1, "persistence_detected": False, "syscall_alerts": 5}
+        # (yara_scores: one confidence per matched rule; a bare yara_count counts as fully confident rules)
+        yara = findings.get("yara_scores") or [100] * findings.get("yara_count", 0)
+        if yara:
+            # the surest rule sets the YARA points, so one weak heuristic can't flag a file on its own
+            score += round(w["yara_match"] * max(yara) / 100)
+            if sum(v >= STRONG_RULE_SCORE for v in yara) > w["yara_many_threshold"]:
+                score += w["yara_many_bonus"]
 
         if findings.get("network_alerts", 0) > 0:
             score += w["network_c2"]

@@ -288,6 +288,8 @@ class Orchestrator:
             await self.db.update_analysis(run.analysis_id, verdict="manual", yara_matches=run.static_matches)
             return
         await self._execute(run)
+        await self._wait_for_exit(run)
+        # after the wait, so unpacked or injected code is in memory; long-lived processes are what's left
         await self._memory_scan(run)
         await self._collect(run)
 
@@ -416,18 +418,23 @@ class Orchestrator:
             # scan only the sample's own process tree (PIDs from its strace logs), one bounded call each;
             # a recursive scan of /proc takes minutes and mostly scans the guest OS
             listing = await self._cmd(run, f"ls -1 {q(run.workdir)}")
-            pids = sorted({m.group(1) for m in map(STRACE_LOG.match, listing.split()) if m}, key=int)[:MAX_SCAN_PIDS]
+            traced = " ".join(sorted({m.group(1) for m in map(STRACE_LOG.match, listing.split()) if m}, key=int))
+            alive = (await self._cmd(run, f"for p in {traced}; do [ -d /proc/$p ] && echo $p; done")).split()
+            pids = [p for p in alive if p.isdigit()][:MAX_SCAN_PIDS]
+            errors = f"{run.workdir}/yara.err"
             output = []
             for pid in pids:
                 output.append(
                     await self._cmd(
                         run,
-                        f"[ -d /proc/{pid} ] && timeout 25 "
-                        f"yara -C --print-meta --print-strings {q(run.guest_rules)} {pid} 2>/dev/null",
+                        f"timeout 25 yara -C --print-meta --print-strings {q(run.guest_rules)} {pid} 2>>{q(errors)}",
                     )
                 )
             if not pids:
                 self._notify_ui("The sample's processes had already exited; nothing left in memory to scan.")
+            err = (await self._cmd(run, f"head -n 3 {q(errors)} 2>/dev/null")).strip()
+            if err:
+                self._notify_ui(f"YARA reported errors in the guest: {err}", "WARN")
             run.memory_matches = self.yara_engine.parse_yara_cli_output("\n".join(output))
             for match in run.memory_matches:
                 match["source"] = "memory"
@@ -442,16 +449,17 @@ class Orchestrator:
         except Exception as e:
             self._notify_ui(f"Memory scan failed: {e}", "WARN")
 
-    async def _collect(self, run):
-        acfg = self.config["analysis"]
-        # let the sample run until everything it started has exited, up to execution_wait from launch;
-        # the [s] keeps the pattern from matching the shell that runs pgrep
+    async def _wait_for_exit(self, run):
+        """Let the sample run until everything it started has exited, up to execution_wait from launch."""
         loop = asyncio.get_running_loop()
-        traced = q(f"-o {run.workdir}/[s]trace")
-        while loop.time() < run.launched + acfg["execution_wait"]:
+        traced = q(f"-o {run.workdir}/[s]trace")  # the [s] keeps the pattern from matching pgrep's own shell
+        while loop.time() < run.launched + self.config["analysis"]["execution_wait"]:
             if not (await self._cmd(run, f"pgrep -f -- {traced} >/dev/null && echo running")).strip():
                 break
             await asyncio.sleep(2)
+
+    async def _collect(self, run):
+        acfg = self.config["analysis"]
         self._notify_ui("Collecting behavioral logs...")
         if run.run_pcap:
             await self._collect_pcap(run, acfg["max_pcap_mb"])
@@ -543,7 +551,7 @@ class Orchestrator:
             self._notify_ui(f"PCAP collection failed: {e}", "WARN")
 
     async def _score_and_save(self, run, status):
-        from yemu.core.threat_scorer import ThreatScorer
+        from yemu.core.threat_scorer import ThreatScorer, rule_scores
 
         yara_matches = run.static_matches + run.memory_matches
         verdict, score = None, 0
@@ -552,7 +560,7 @@ class Orchestrator:
             self._notify_ui("Computing threat score...")
             findings = await asyncio.to_thread(heuristics.analyse, run.events, kind=run.kind)
             scorer = ThreatScorer(self.config["scoring"])
-            score = scorer.compute({**findings, "yara_count": len(yara_matches)})
+            score = scorer.compute({**findings, "yara_scores": list(rule_scores(yara_matches).values())})
             verdict = scorer.get_verdict(score)
             if status != "completed":
                 self._notify_ui(f"Verdict is based on partial results (analysis {status}).", "WARN")
