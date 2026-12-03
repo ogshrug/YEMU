@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import re
@@ -16,11 +17,27 @@ from yemu.core import heuristics
 from yemu.core.vm_backend import GuestCommandError, create_backend, lock_vm
 
 q = shlex.quote
+FAKENET_SCRIPT = paths.PACKAGE_DIR / "guest" / "fakenet.py"
 STRACE_LOG = re.compile(r"^strace\.(\d+)$")
 MAX_SCAN_PIDS = 10
 MAX_CHANGED_FILES = 5000
 MAX_STRACE_MB = 1024
 STRACE = "strace -ff -tt -s 256"
+FAKENET_LOG_MB = 5
+# every outgoing TCP connection and DNS query goes to yemu/guest/fakenet.py. The dummy default route lets
+# connect() reach the nat hook on a guest whose isolated network has no route out; systemd-resolved is pointed
+# at the fake DNS directly (its upstream is often IPv6), other resolvers are caught by the UDP 53 redirect.
+FAKENET = (
+    "{ ip link add yemu0 type dummy; ip link set yemu0 up && ip route replace default dev yemu0 && "
+    "nft add table ip yemu && nft 'add chain ip yemu out { type nat hook output priority -100; }' && "
+    "nft add rule ip yemu out ip daddr 127.0.0.0/8 return && "
+    "nft add rule ip yemu out udp dport 53 redirect to :5353 && "
+    "nft add rule ip yemu out meta l4proto tcp redirect to :8080; "
+    "if command -v resolvectl >/dev/null; then for i in $(ls /sys/class/net); do "
+    "resolvectl dns $i 127.0.0.1:5353; resolvectl domain $i '~.'; done; resolvectl flush-caches; fi; } "
+    "2>&1 | tail -n 3; "
+    "nft list table ip yemu >/dev/null 2>&1 && echo ok"
+)
 # left out of the filesystem diff: virtual filesystems and YEMU's own work folder
 DIFF_PRUNE = ("/proc", "/sys", "/dev", "/run", "/tmp/yemu-*", "/var/lib/apt/lists", "/var/log/journal")
 
@@ -140,6 +157,8 @@ class _Run:
         self.marker = f"{self.workdir}/.started"  # its ctime marks the start for the filesystem diff
         self.launched = 0.0  # loop time the sample (or the package's programs) started
         self.host_pcap = None  # set when the backend captures traffic outside the guest
+        self.fakenet = False  # the fake internet is answering in the guest
+        self.fakenet_log = f"{self.workdir}/fakenet.log"
 
 
 class Orchestrator:
@@ -353,6 +372,8 @@ class Orchestrator:
             self._notify_ui("Starting packet capture..." + (" (on the host)" if run.host_pcap else ""))
             if not run.host_pcap:
                 await self._cmd(run, f"tcpdump -i any -U -w {q(run.guest_pcap)} >/dev/null 2>&1 &")
+        if self.config["network"]["fake_internet"]:
+            await self._start_fakenet(run)
         await self._cmd(run, f"touch {q(run.marker)}")
         await self.db.add_event(run.analysis_id, "process", 0.1, "INFO", {"msg": "Execution started"})
         w, s, log = q(run.workdir), q(run.guest_sample), q(run.guest_strace)
@@ -400,6 +421,37 @@ class Orchestrator:
         await self.db.add_event(
             run.analysis_id, "process", 0.2, "INFO", {"msg": f"dpkg exited with {rc}", "output": log_tail}
         )
+
+    async def _start_fakenet(self, run):
+        if (
+            await self._cmd(run, "command -v python3 >/dev/null && command -v nft >/dev/null && echo ok")
+        ).strip() != "ok":
+            self._notify_ui("The fake internet needs python3 and nft in the guest; the sample runs offline.", "WARN")
+            return
+        script, log = f"{run.workdir}/fakenet.py", q(run.fakenet_log)
+        if not await self.vm_manager.inject_file_via_agent(run.guest_os, str(FAKENET_SCRIPT), script):
+            self._notify_ui("Could not copy the fake internet into the guest; the sample runs offline.", "WARN")
+            return
+        await self._cmd(run, f"(nohup python3 {q(script)} {log} {heuristics.FAKE_IP} 5353 8080 >/dev/null 2>&1 &)")
+        ready = await self._cmd(run, f"for i in $(seq 40); do [ -f {log}.ready ] && break; sleep 0.25; done; {FAKENET}")
+        if ready.strip().endswith("ok"):
+            run.fakenet = True
+            self._notify_ui(f"Fake internet is up: every name resolves to {heuristics.FAKE_IP}.")
+        else:
+            self._notify_ui(
+                f"The fake internet did not start ({ready.strip()[:200]}); the sample runs offline.", "WARN"
+            )
+
+    async def _collect_fakenet(self, run):
+        local = str(paths.captures_dir() / f"{run.analysis_id}-fakenet.jsonl")
+        if not await self.vm_manager.pull_file(run.guest_os, run.fakenet_log, local, max_bytes=FAKENET_LOG_MB << 20):
+            return
+        with open(local, encoding="utf-8", errors="replace") as f:
+            rows = [json.loads(line) for line in f if line.startswith("{")]
+        events = [("network", r.pop("time", 0), "INFO", {"action": r.pop("kind", "tcp"), **r, "source": "fakenet"})
+                  for r in rows]  # fmt: skip
+        await self.db.add_events(run.analysis_id, events)
+        self._notify_ui(f"Fake internet: {len(rows)} request(s) answered")
 
     async def _memory_scan(self, run):
         try:
@@ -474,6 +526,11 @@ class Orchestrator:
     async def _collect(self, run):
         acfg = self.config["analysis"]
         self._notify_ui("Collecting behavioral logs...")
+        if run.fakenet:
+            try:
+                await self._collect_fakenet(run)
+            except Exception as e:
+                self._notify_ui(f"Fake internet log collection failed: {e}", "WARN")
         if run.run_pcap:
             await self._collect_pcap(run, acfg["max_pcap_mb"])
         try:

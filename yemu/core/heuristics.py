@@ -67,9 +67,13 @@ PRIVATE = ("/tmp/", "/proc/", "/dev/", "/run/", "/var/lib/dpkg/", "/var/cache/de
 DPKG_TEMP = (".dpkg-new", ".dpkg-tmp", ".dpkg-old", ".dpkg-dist")
 
 
+# the address the guest's fake internet gives every name (TEST-NET-3); a connection to it went "out"
+FAKE_IP = "203.0.113.1"
+
+
 def _is_public(ip):
     try:
-        return ipaddress.ip_address(ip).is_global
+        return ip == FAKE_IP or ipaddress.ip_address(ip).is_global
     except ValueError:
         return False
 

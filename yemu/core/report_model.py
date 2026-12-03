@@ -33,6 +33,10 @@ def describe_event(event_type, det):
             return f"{det.get('type', 'ioc')}: {det.get('value', '')}"
         if det.get("action") == "dns":
             return f"DNS lookup {det.get('query', '?')}"
+        if det.get("action") == "http":
+            return f"HTTP {det.get('method', '?')} {det.get('host') or det.get('dst_ip', '?')}{det.get('path', '')}"
+        if det.get("action") == "tls":
+            return f"TLS to {det.get('sni') or '?'} ({det.get('dst_ip', '?')}:{det.get('dst_port', '?')})"
         return f"connect {det.get('dst_ip', '?')}:{det.get('dst_port', '?')}{failed}"
     if event_type == "file":
         action, path = det.get("action", "access"), det.get("path", "")
@@ -107,6 +111,10 @@ def build_report(details, events):
             key = (det.get("type", "ioc"), det.get("value", ""))
         elif det.get("action") == "dns":
             key = ("domain", det.get("query", ""))
+        elif det.get("action") == "http":
+            key = ("url", f"{det.get('host') or det.get('dst_ip', '?')}{det.get('path', '')}")
+        elif det.get("action") == "tls" and det.get("sni"):
+            key = ("domain", det["sni"])
         else:
             key = ("ip:port", f"{det.get('dst_ip', '?')}:{det.get('dst_port', '?')}")
         ioc = by_key.setdefault(key, {"type": key[0], "value": key[1], "sources": [], "processes": []})
