@@ -4,7 +4,7 @@ falling back to TCG emulation.
 
 Each VM is a directory under <vm storage>/qemu/<name>/ holding:
   vm.json   the VMSpec plus the network mode
-  run.json  runtime state while the VM is up (pid, QMP/QGA/VNC ports)
+  run.json  runtime state while the VM is up (pid, QMP/QGA sockets or ports, VNC display)
   console.log  serial console, handy when a guest fails to boot
 
 Networking uses QEMU user-mode (slirp): "user" is NAT (provisioning only),
@@ -20,6 +20,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -27,9 +28,18 @@ from typing import Any
 from yemu import paths
 from yemu.core.qemu_tools import choose_accel, find_binary
 from yemu.core.qga import QMP, AgentError, GuestAgent
-from yemu.core.vm_backend import PROVISION_NETWORK, VMBackend, VMSpec
+from yemu.core.vm_backend import PROVISION_NETWORK, GuestCommandError, VMBackend, VMSpec
 
 HOST = "127.0.0.1"
+# QMP and the guest agent take no password, so where the host can, they listen on unix sockets in a private
+# folder rather than on loopback TCP, which any local process (or a NAT guest, via 10.0.2.2) can reach
+UNIX_SOCKETS = sys.platform != "win32"
+
+
+def _endpoint(state, kind) -> tuple[str, int | None]:
+    """(address, port) of a running VM's "qmp" or "qga" channel; port None means a unix socket."""
+    path = state.get(f"{kind}_path")
+    return (path, None) if path else (HOST, state[f"{kind}_port"])
 
 
 def _free_port():
@@ -55,6 +65,7 @@ def _network_mode(network_name):
 
 class QemuBackend(VMBackend):
     name = "qemu"
+    nat_reaches_host = True  # slirp NAT maps 10.0.2.2 to the host's 127.0.0.1
 
     def __init__(self, ui_callback=None, config=None):
         super().__init__(ui_callback=ui_callback)
@@ -128,17 +139,22 @@ class QemuBackend(VMBackend):
         if not state:
             return False
         try:
-            await QMP(HOST, state["qmp_port"], timeout=2).command("query-status")
+            await QMP(*_endpoint(state, "qmp"), timeout=2).command("query-status")
             return True
         except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError):
-            (self._vm_dir(vm_name) / "run.json").unlink(missing_ok=True)
+            self._clear_run(vm_name, state)
             return False
+
+    def _clear_run(self, vm_name, state):
+        if state.get("socket_dir"):
+            shutil.rmtree(state["socket_dir"], ignore_errors=True)
+        (self._vm_dir(vm_name) / "run.json").unlink(missing_ok=True)
 
     def _agent(self, vm_name, timeout=10):
         state = self._run_state(vm_name)
         if not state:
             raise AgentError(f"VM '{vm_name}' is not running")
-        return GuestAgent(HOST, state["qga_port"], timeout=timeout)
+        return GuestAgent(*_endpoint(state, "qga"), timeout=timeout)
 
     def _kill(self, pid):
         try:
@@ -164,8 +180,8 @@ class QemuBackend(VMBackend):
                 await qga.shutdown()
         except (OSError, asyncio.TimeoutError, AgentError):
             try:
-                await QMP(HOST, self._run_state(vm_name)["qmp_port"]).command("system_powerdown")
-            except (OSError, asyncio.TimeoutError, AgentError, TypeError):
+                await QMP(*_endpoint(self._run_state(vm_name), "qmp")).command("system_powerdown")
+            except (OSError, asyncio.TimeoutError, AgentError, AttributeError, KeyError):
                 pass
         if await self._wait_stopped(vm_name, timeout):
             return True
@@ -207,15 +223,19 @@ class QemuBackend(VMBackend):
             cmd += ["-netdev", f"user,id=n0{restrict}", "-device", "virtio-net-pci,netdev=n0"]
         else:
             cmd += ["-nic", "none"]
+        if state.get("qga_path"):
+            qga, qmp = f"path={state['qga_path']}", f"unix:{state['qmp_path']}"
+        else:
+            qga, qmp = f"host={HOST},port={state['qga_port']}", f"tcp:{HOST}:{state['qmp_port']}"
         cmd += [
             "-chardev",
-            f"socket,id=qga0,host={HOST},port={state['qga_port']},server=on,wait=off",
+            f"socket,id=qga0,{qga},server=on,wait=off",
             "-device",
             "virtio-serial-pci",
             "-device",
             "virtserialport,chardev=qga0,name=org.qemu.guest_agent.0",
             "-qmp",
-            f"tcp:{HOST}:{state['qmp_port']},server=on,wait=off",
+            f"{qmp},server=on,wait=off",
             "-vnc",
             f"{HOST}:{state['vnc_display']}",
             "-serial",
@@ -275,8 +295,13 @@ class QemuBackend(VMBackend):
         if await self.is_running(vm_name):
             return True
         vm_dir = self._vm_dir(vm_name)
-        state = {"qmp_port": _free_port(), "qga_port": _free_port(), "display": bool(display)}
-        state["vnc_display"] = _free_vnc_display()
+        state: dict[str, Any] = {"display": bool(display), "vnc_display": _free_vnc_display()}
+        if UNIX_SOCKETS:
+            # mkdtemp: mode 0700, and a short path (unix socket paths max out near 100 bytes)
+            state["socket_dir"] = sock = tempfile.mkdtemp(prefix="yemu-")
+            state["qmp_path"], state["qga_path"] = f"{sock}/qmp", f"{sock}/qga"
+        else:
+            state["qmp_port"], state["qga_port"] = _free_port(), _free_port()
         cmd = self.build_command(vm, state)
         self.logger.info(f"Starting QEMU ({self.accel}): {' '.join(cmd)}")
         log = open(vm_dir / "qemu.log", "ab")
@@ -288,6 +313,7 @@ class QemuBackend(VMBackend):
         try:
             proc = subprocess.Popen(cmd, **kwargs)
         except OSError as e:
+            self._clear_run(vm_name, state)
             self._notify_ui(f"Failed to launch QEMU: {e}", "CRITICAL")
             return False
         finally:
@@ -299,12 +325,17 @@ class QemuBackend(VMBackend):
             if proc.poll() is not None:
                 tail = (vm_dir / "qemu.log").read_text(encoding="utf-8", errors="replace")[-800:]
                 self._notify_ui(f"QEMU exited during start: {tail.strip()}", "CRITICAL")
-                (vm_dir / "run.json").unlink(missing_ok=True)
+                self._clear_run(vm_name, state)
                 return False
-            if await self.is_running(vm_name):
+            try:
+                # probe directly: is_running would drop run.json while QEMU is still opening the socket
+                await QMP(*_endpoint(state, "qmp"), timeout=2).command("query-status")
                 return True
-            await asyncio.sleep(1)
+            except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError):
+                await asyncio.sleep(1)
         self._notify_ui("QEMU did not open its QMP socket in time.", "CRITICAL")
+        self._kill(proc.pid)
+        self._clear_run(vm_name, state)
         return False
 
     async def stop_vm(self, vm_name):
@@ -312,13 +343,13 @@ class QemuBackend(VMBackend):
         if not state:
             return True
         try:
-            await QMP(HOST, state["qmp_port"]).command("quit")
-        except (OSError, asyncio.TimeoutError, AgentError):
+            await QMP(*_endpoint(state, "qmp")).command("quit")
+        except (OSError, asyncio.TimeoutError, AgentError, KeyError):
             pass
         if not await self._wait_stopped(vm_name, 10):
             self._kill(state.get("pid"))
             await asyncio.sleep(1)
-        (self._vm_dir(vm_name) / "run.json").unlink(missing_ok=True)
+        self._clear_run(vm_name, state)
         return True
 
     async def revert_to_snapshot(self, vm_name, snapshot_name="clean-baseline"):
@@ -376,19 +407,17 @@ class QemuBackend(VMBackend):
         return True
 
     # --- guest I/O ---
-    async def run_command(self, vm_name, command, shell="/bin/sh"):
+    async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         self.logger.info(f"Running command in {vm_name}: {command}")
         try:
             async with self._agent(vm_name, timeout=30) as qga:
-                code, out, err = await qga.exec(shell, ["/c" if "cmd" in shell else "-c", command])
-            if code is None:
-                self.logger.warning(f"Command '{command}' timed out in guest.")
-                return "TIMEOUT"
-            return out
+                code, out, err = await qga.exec(shell, ["/c" if "cmd" in shell else "-c", command], timeout=timeout)
         except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError, ValueError) as e:
             # ValueError: a reply over the stream limit (copy large guest files with pull_file instead)
-            self.logger.error(f"run_command failed: {e}")
-            return ""
+            raise GuestCommandError(f"guest agent failed: {e}") from e
+        if code is None:
+            raise GuestCommandError(f"timed out after {timeout}s in the guest: {command[:80]}")
+        return out
 
     async def inject_file_via_agent(self, vm_name, local_path, guest_path):
         try:

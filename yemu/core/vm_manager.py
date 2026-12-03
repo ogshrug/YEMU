@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
-from yemu.core.vm_backend import VMBackend
+from yemu.core.vm_backend import GuestCommandError, VMBackend
 
 try:
     import libvirt
@@ -323,72 +323,35 @@ class VMManager(VMBackend):
                 self.logger.error(f"Injection failed: {e}")
                 return False
 
-    async def run_command(self, vm_name, command, shell="/bin/sh"):
-        self.logger.info(f"Running command in {vm_name}: {command}")
+    async def _agent_command(self, vm_name, payload, timeout):
+        proc = await asyncio.create_subprocess_exec(
+            "virsh", "qemu-agent-command", vm_name, json.dumps(payload),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )  # fmt: skip
         try:
-            exec_args = {
-                "execute": "guest-exec",
-                "arguments": {
-                    "path": shell,
-                    "arg": ["/c" if "cmd" in shell else "-c", command],
-                    "capture-output": True,
-                },
-            }
-            cmd = ["virsh", "qemu-agent-command", vm_name, json.dumps(exec_args)]
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
-            try:
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
-            except (asyncio.TimeoutError, TimeoutError):
-                proc.kill()
-                self.logger.error(f"virsh qemu-agent-command timed out for: {command}")
-                return ""
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            raise GuestCommandError(f"virsh qemu-agent-command timed out ({payload['execute']})") from None
+        if proc.returncode != 0:
+            raise GuestCommandError(f"virsh qemu-agent-command failed: {stderr.decode(errors='replace').strip()}")
+        try:
+            return json.loads(stdout)["return"]
+        except (json.JSONDecodeError, KeyError) as e:
+            raise GuestCommandError(f"unexpected agent reply: {stdout[:200]!r}") from e
 
-            if proc.returncode != 0:
-                err_msg = stderr.decode()
-                if "agent is not configured" in err_msg or "not supported" in err_msg:
-                    self.logger.warning(f"Guest agent unavailable for command: {command}")
-                else:
-                    self.logger.error(f"virsh qemu-agent-command failed: {err_msg}")
-                return ""
-
-            try:
-                resp = json.loads(stdout.decode())
-            except json.JSONDecodeError:
-                self.logger.error(f"Failed to decode agent response: {stdout.decode()}")
-                return ""
-
-            if 'return' not in resp or 'pid' not in resp['return']:
-                self.logger.error(f"Unexpected response: {resp}")
-                return ""
-            pid = resp['return']['pid']
-            status_args = {"execute": "guest-exec-status", "arguments": {"pid": pid}}
-            for _ in range(60):
-                await asyncio.sleep(1)
-                cmd = ["virsh", "qemu-agent-command", vm_name, json.dumps(status_args)]
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-                )
-                try:
-                    stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=10)
-                except (asyncio.TimeoutError, TimeoutError):
-                    proc.kill()
-                    continue
-
-                try:
-                    status_resp = json.loads(stdout.decode())
-                except json.JSONDecodeError:
-                    continue
-
-                if 'return' in status_resp and status_resp['return']['exited']:
-                    out_b64 = status_resp['return'].get('out-data', '')
-                    return base64.b64decode(out_b64).decode(errors='replace')
-            self.logger.warning(f"Command '{command}' timed out in guest.")
-            return "TIMEOUT"
-        except Exception as e:
-            self.logger.error(f"run_command failed: {e}")
-            return ""
+    async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+        self.logger.info(f"Running command in {vm_name}: {command}")
+        args = {"path": shell, "arg": ["/c" if "cmd" in shell else "-c", command], "capture-output": True}
+        pid = (await self._agent_command(vm_name, {"execute": "guest-exec", "arguments": args}, 30)).get("pid")
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while loop.time() < deadline:
+            await asyncio.sleep(1)
+            status = await self._agent_command(vm_name, {"execute": "guest-exec-status", "arguments": {"pid": pid}}, 10)
+            if status.get("exited"):
+                return base64.b64decode(status.get("out-data", "")).decode(errors="replace")
+        raise GuestCommandError(f"timed out after {timeout}s in the guest: {command[:80]}")
 
     async def vm_state(self, vm_name):
         dom = self._get_domain(vm_name)
@@ -603,7 +566,7 @@ class MockVMManager(VMBackend):
     # an empty but valid pcap (global header only)
     EMPTY_PCAP = bytes.fromhex("d4c3b2a1020004000000000000000000ffff000001000000")
 
-    async def run_command(self, vm_name, command, shell="/bin/sh"):
+    async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         import shlex
 
         if command.startswith("sha256sum "):
@@ -624,6 +587,8 @@ class MockVMManager(VMBackend):
             return str(len(self.EMPTY_PCAP))
         if command == "command -v yara":
             return "/usr/bin/yara"
+        if command.startswith("pgrep "):
+            return ""  # the mock sample has already exited
         if "strace" in command:
             return "execve('/bin/ls', ['ls'], 0x7ffd989c8d30) = 0\nopenat(AT_FDCWD, '.', O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3"  # noqa: E501 (verbatim strace)
         if "yara -C" in command:

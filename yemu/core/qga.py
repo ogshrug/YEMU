@@ -10,6 +10,7 @@ import base64
 import json
 import logging
 import random
+import sys
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +20,15 @@ STREAM_LIMIT = 4 * 1024 * 1024
 
 class AgentError(RuntimeError):
     pass
+
+
+async def _connect(host, port, timeout):
+    """port None: host is a unix socket path."""
+    if port is None:
+        if sys.platform == "win32":
+            raise AgentError("unix sockets are not supported here")
+        return await asyncio.wait_for(asyncio.open_unix_connection(host, limit=STREAM_LIMIT), timeout)
+    return await asyncio.wait_for(asyncio.open_connection(host, port, limit=STREAM_LIMIT), timeout)
 
 
 class GuestAgent:
@@ -42,9 +52,7 @@ class GuestAgent:
         return self._writer
 
     async def __aenter__(self):
-        self._reader, self._writer = await asyncio.wait_for(
-            asyncio.open_connection(self.host, self.port, limit=STREAM_LIMIT), self.timeout
-        )
+        self._reader, self._writer = await _connect(self.host, self.port, self.timeout)
         await self._sync()
         return self
 
@@ -153,9 +161,7 @@ class QMP:
         self.timeout = timeout
 
     async def command(self, command, arguments=None):
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(self.host, self.port, limit=STREAM_LIMIT), self.timeout
-        )
+        reader, writer = await _connect(self.host, self.port, self.timeout)
         try:
             await asyncio.wait_for(reader.readline(), self.timeout)  # greeting
             for cmd in (

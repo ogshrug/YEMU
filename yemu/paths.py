@@ -85,6 +85,10 @@ def synced_rules_dir():
     return _ensure(data_dir() / "rules")
 
 
+def locks_dir():
+    return _ensure(data_dir() / "locks")
+
+
 def vm_storage_dir():
     """
     VM disks, cloud-init seeds and base images. On Linux, qemu:///system runs QEMU as a

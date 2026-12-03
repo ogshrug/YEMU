@@ -125,7 +125,7 @@ class SettingsPage(QWidget):
         self.net_name = QLineEdit()
         f.addRow("Analysis network (libvirt)", self.net_name)
         nl.addLayout(f)
-        self.allow_internet = QCheckBox("Samples are allowed to reach the internet (silences the isolation warning)")
+        self.allow_internet = QCheckBox("Run samples on VMs whose network reaches the internet (libvirt NAT only)")
         self.allow_internet.toggled.connect(self._warn_internet)
         nl.addWidget(self.allow_internet)
         nl.addWidget(

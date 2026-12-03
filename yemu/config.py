@@ -41,7 +41,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "network": {
         "name": "malware-analysis",
-        "allow_internet": False,  # silence the isolation warning when True
+        "allow_internet": False,  # run samples on a VM whose network can reach out (never QEMU's NAT)
     },
     "analysis": {
         "execution_wait": 60,  # longest the sample runs; logs are collected as soon as everything it started exits
@@ -95,7 +95,7 @@ extra_args = []
 
 [network]
 name = "malware-analysis"
-allow_internet = false
+allow_internet = false      # true: run samples on a libvirt NAT network (QEMU NAT is always refused)
 
 [analysis]
 execution_wait = 60         # most seconds the sample runs; collection starts early once it exits

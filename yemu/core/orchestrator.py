@@ -13,7 +13,7 @@ from typing import Any
 from yemu import config as yemu_config
 from yemu import paths
 from yemu.core import heuristics
-from yemu.core.vm_backend import create_backend
+from yemu.core.vm_backend import GuestCommandError, create_backend, lock_vm
 
 q = shlex.quote
 STRACE_LOG = re.compile(r"^strace\.(\d+)$")
@@ -181,6 +181,18 @@ class Orchestrator:
             )
             return None
 
+        # two runs on one VM would revert its disk under each other, including runs from another process
+        lock = lock_vm(guest_os)
+        if lock is None:
+            self._notify_ui(f"{guest_os} is busy with another analysis; wait for it to finish.", "CRITICAL")
+            return None
+        try:
+            return await self._run(run)
+        finally:
+            lock.close()
+
+    async def _run(self, run):
+        acfg = self.config["analysis"]
         await self._static_scan(run)
         if not await self._create_records(run):
             return None
@@ -197,6 +209,9 @@ class Orchestrator:
             except AnalysisAborted as e:
                 status, error = "failed", str(e)
                 self._notify_ui(f"Analysis aborted: {e}", "CRITICAL")
+            except asyncio.CancelledError:
+                status, error = "interrupted", "The analysis was cancelled"
+                raise
             except Exception as e:
                 status, error = "failed", f"{type(e).__name__}: {e}"
                 self.logger.exception("Analysis failed")
@@ -211,7 +226,7 @@ class Orchestrator:
                 # always power off, whatever happened above; the next run reverts anyway
                 self._notify_ui("Cleaning up VM...")
                 try:
-                    await self.vm_manager.stop_vm(guest_os)
+                    await self.vm_manager.stop_vm(run.guest_os)
                 except Exception as stop_err:
                     self._notify_ui(f"Failed to stop VM: {stop_err}", "CRITICAL")
             await self.db.update_analysis(run.analysis_id, finished_at=datetime.now(), status=status, error=error)
@@ -283,15 +298,15 @@ class Orchestrator:
         if not ok:
             raise AnalysisAborted(f"VM verification failed: {msg}")
 
-        exposed = (
-            await vm.find_internet_facing_networks(run.guest_os) if hasattr(vm, "find_internet_facing_networks") else []
-        )
-        if exposed and not self.config["network"]["allow_internet"]:
-            self._notify_ui(
-                f"WARNING: {run.guest_os} is not isolated ({', '.join(exposed)} can reach the host "
-                "LAN/internet). Samples may contact live infrastructure.",
-                "CRITICAL",
-            )
+        exposed = await vm.find_internet_facing_networks(run.guest_os)
+        if exposed:
+            where = f"{run.guest_os} is not isolated ({', '.join(exposed)} can reach the host LAN/internet)"
+            if vm.nat_reaches_host:
+                # QEMU's NAT also reaches the host's own loopback services: never detonate there
+                raise AnalysisAborted(f"{where}. Move it to the isolated network first (rebuild the VM).")
+            if not self.config["network"]["allow_internet"]:
+                raise AnalysisAborted(f"{where}. Set [network].allow_internet = true to run samples online.")
+            self._notify_ui(f"WARNING: {where}. Samples may contact live infrastructure.", "CRITICAL")
 
         self._notify_ui(f"Reverting VM to snapshot {run.snapshot}...")
         try:
@@ -478,11 +493,16 @@ class Orchestrator:
         """Every file whose inode changed since the sample started (ctime: dpkg keeps the archive's mtimes).
         Covers writes strace can't attribute, but also includes whatever the guest OS changed meanwhile."""
         prune = " -o ".join(f"-path {q(p)}" for p in DIFF_PRUNE)
-        out = await self._cmd(
-            run,
-            f"find / -xdev \\( {prune} \\) -prune -o ! -type d -cnewer {q(run.marker)} -print 2>/dev/null "
-            f"| head -n {MAX_CHANGED_FILES + 1}",
-        )
+        try:
+            out = await self.vm_manager.run_command(
+                run.guest_os,
+                f"find / -xdev \\( {prune} \\) -prune -o ! -type d -cnewer {q(run.marker)} -print 2>/dev/null "
+                f"| head -n {MAX_CHANGED_FILES + 1}",
+                timeout=180,
+            )
+        except GuestCommandError as e:
+            self._notify_ui(f"Filesystem diff failed: {e}", "WARN")
+            return
         changed = [p for p in out.splitlines() if p.startswith("/")]
         if len(changed) > MAX_CHANGED_FILES:
             changed = changed[:MAX_CHANGED_FILES]

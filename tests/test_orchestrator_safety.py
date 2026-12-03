@@ -36,13 +36,13 @@ class RecordingMock(MockVMManager):
         self.stopped += 1
         return True
 
-    async def run_command(self, vm_name, command, shell="/bin/sh"):
+    async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         self.commands.append(command)
         if self.hang_exec and "strace -ff" in command:
             await asyncio.sleep(3600)
         if self.listing is not None and command.startswith("ls -1 "):
             return self.listing
-        return await super().run_command(vm_name, command, shell)
+        return await super().run_command(vm_name, command, shell, timeout)
 
 
 @pytest_asyncio.fixture
@@ -193,3 +193,57 @@ def test_strace_archive_only_yields_plain_strace_logs(tmp_path):
         link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
         tar.addfile(link)
     assert _read_strace_archive(str(path)) == [("log strace.3", "3"), ("log strace.20", "20")]
+
+
+class ExposedMock(RecordingMock):
+    def __init__(self, reaches_host):
+        super().__init__()
+        self.nat_reaches_host = reaches_host
+
+    async def find_internet_facing_networks(self, vm_name):
+        return ["NAT"]
+
+
+@pytest.mark.parametrize("reaches_host, allow, runs", [(True, True, False), (False, False, False), (False, True, True)])
+@pytest.mark.asyncio
+async def test_non_isolated_vm_is_refused(db, tmp_path, reaches_host, allow, runs):
+    vm = ExposedMock(reaches_host)
+    cfg = _cfg()
+    cfg["network"]["allow_internet"] = allow
+    aid = await Orchestrator(db, vm_manager=vm, config=cfg).run_analysis(_sample(tmp_path), guest_os="mock-ubuntu")
+    ran = any("strace -ff" in c for c in vm.commands)
+    assert ran == runs
+    if not runs:
+        assert (await db.get_analysis_details(aid))["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_busy_vm_is_refused(db, tmp_path):
+    from yemu.core.vm_backend import lock_vm
+
+    held = lock_vm("mock-ubuntu")
+    assert held is not None and lock_vm("mock-ubuntu") is None
+    vm = RecordingMock()
+    try:
+        assert (
+            await Orchestrator(db, vm_manager=vm, config=_cfg()).run_analysis(_sample(tmp_path), "mock-ubuntu") is None
+        )
+    finally:
+        held.close()
+    assert not vm.commands
+    assert lock_vm("mock-ubuntu") is not None  # released, so the next run can take it
+
+
+@pytest.mark.asyncio
+async def test_cancelled_run_is_marked_interrupted(db, tmp_path):
+    vm = RecordingMock(hang_exec=True)
+    task = asyncio.create_task(
+        Orchestrator(db, vm_manager=vm, config=_cfg()).run_analysis(_sample(tmp_path), guest_os="mock-ubuntu")
+    )
+    while not any("strace -ff" in c for c in vm.commands):
+        await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    (latest,) = await db.get_recent_analyses(limit=1)
+    assert latest["status"] == "interrupted" and vm.stopped >= 1

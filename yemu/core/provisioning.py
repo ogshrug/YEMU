@@ -10,7 +10,7 @@ import asyncio
 import os
 import zipfile
 
-from yemu.core.vm_backend import PROVISION_NETWORK, VMSpec
+from yemu.core.vm_backend import PROVISION_NETWORK, GuestCommandError, VMSpec
 from yemu.core.vm_catalog import CATALOG, DONE_MARKER
 from yemu.core.vm_provisioner import VMProvisioner
 
@@ -22,6 +22,14 @@ PROVISION_TIMEOUT = 2 * 3600  # a desktop install under software emulation can t
 
 class ProvisioningError(RuntimeError):
     pass
+
+
+async def _guest(backend, vm_name, command):
+    """A guest command's output, or "" when the agent can't run it yet (the guest is still booting)."""
+    try:
+        return await backend.run_command(vm_name, command)
+    except GuestCommandError:
+        return ""
 
 
 async def provision_vm(
@@ -118,7 +126,7 @@ async def provision_vm(
         what = "tools and the XFCE desktop" if desktop else "tools"
         report(f"Installing {what} in the guest (this takes a while; log: /var/log/yemu-provision.log)...")
         waited = refused = 0
-        while "done" not in (out := await backend.run_command(vm_name, f"echo ok; [ -f {DONE_MARKER} ] && echo done")):
+        while "done" not in (out := await _guest(backend, vm_name, f"echo ok; [ -f {DONE_MARKER} ] && echo done")):
             # the agent answers pings but won't run commands: blocked by its config or confined by SELinux
             refused = 0 if "ok" in out else refused + 20
             if refused >= 900:
@@ -128,13 +136,13 @@ async def provision_vm(
             await asyncio.sleep(20)
             waited += 20
             if waited % 300 == 0:
-                last = (await backend.run_command(vm_name, "tail -n 1 /var/log/yemu-provision.log")).strip()
+                last = (await _guest(backend, vm_name, "tail -n 1 /var/log/yemu-provision.log")).strip()
                 report(f"Still installing ({waited // 60} min): {last[:120]}")
-        failed = (await backend.run_command(vm_name, f"cat {DONE_MARKER}.err 2>/dev/null")).strip()
+        failed = (await _guest(backend, vm_name, f"cat {DONE_MARKER}.err 2>/dev/null")).strip()
         if failed:
-            tail = (await backend.run_command(vm_name, "tail -n 15 /var/log/yemu-provision.log")).strip()
+            tail = (await _guest(backend, vm_name, "tail -n 15 /var/log/yemu-provision.log")).strip()
             raise ProvisioningError(f"Guest setup failed: {failed.splitlines()[0][:200]}\n{tail}")
-        if "YEMU_TOOLS_OK" not in await backend.run_command(vm_name, TOOLS_CHECK):
+        if "YEMU_TOOLS_OK" not in await _guest(backend, vm_name, TOOLS_CHECK):
             raise ProvisioningError("strace/tcpdump/yara could not be installed in the guest.")
     report("Guest tools installed.", 0.8)
 
@@ -152,7 +160,7 @@ async def provision_vm(
     if distro in LINUX_DISTROS and desktop:
         report("Waiting for the desktop to start...")
         for _ in range(30):
-            if "YEMU_DESKTOP_OK" in await backend.run_command(vm_name, DESKTOP_CHECK):
+            if "YEMU_DESKTOP_OK" in await _guest(backend, vm_name, DESKTOP_CHECK):
                 break
             await asyncio.sleep(5)
         else:
