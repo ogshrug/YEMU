@@ -1,0 +1,179 @@
+import io
+import json
+import xml.etree.ElementTree as ET
+import zipfile
+from datetime import datetime
+
+import pytest
+import pytest_asyncio
+
+from yemu import config as yemu_config
+from yemu.core.heuristics import analyse
+from yemu.core.orchestrator import Orchestrator
+from yemu.core.procmon import parse_procmon_csv
+from yemu.core.qemu_backend import QemuBackend
+from yemu.core.vm_backend import POWERSHELL, shell_args
+from yemu.core.vm_manager import MockVMManager
+from yemu.core.vm_provisioner import VMProvisioner
+from yemu.core.windows_guest import launch, pe_kind
+from yemu.storage.db import Database
+
+SAMPLE = r"C:\yemu-1a2b3c4d\evil.exe"
+HEADER = '"Time of Day","Process Name","PID","Operation","Path","Result","Detail"\n'
+
+
+def _row(time, proc, pid, op, path, result="SUCCESS", detail=""):
+    return ",".join(f'"{v}"' for v in (time, proc, pid, op, path, result, detail)) + "\n"
+
+
+CSV = HEADER + "".join(
+    [
+        _row("1:02:03.5000000 PM", "svchost.exe", "900", "RegSetValue", r"HKLM\Software\Noise", detail="Data: 1"),
+        _row("1:02:04 PM", "evil.exe", "4242", "Process Start", "", detail=f"Parent PID: 77, Command line: {SAMPLE}"),
+        _row("1:02:05 PM", "evil.exe", "4242", "CreateFile", r"C:\Users\analyst\AppData\Roaming\drop.exe",
+             detail="Desired Access: Generic Write, Disposition: Create, OpenResult: Created"),
+        _row("1:02:05 PM", "evil.exe", "4242", "WriteFile", r"C:\Users\analyst\AppData\Roaming\drop.exe"),
+        _row("1:02:06 PM", "evil.exe", "4242", "RegSetValue",
+             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\updater", detail="Data: drop.exe"),
+        _row("1:02:07 PM", "evil.exe", "4242", "Process Create", r"C:\Windows\System32\cmd.exe",
+             detail="PID: 5000, Command line: cmd.exe /c vssadmin delete shadows /all"),
+        _row("1:02:08 PM", "cmd.exe", "5000", "Process Start", "", detail="Parent PID: 4242, Command line: cmd"),
+        _row("1:02:08 PM", "cmd.exe", "5000", "Process Create", r"C:\Windows\System32\vssadmin.exe",
+             detail="PID: 5001, Command line: vssadmin delete shadows /all"),
+        _row("1:02:09 PM", "evil.exe", "4242", "TCP Connect", "DESKTOP:49712 -> 45.33.32.156:4444"),
+        _row("1:02:09 PM", "evil.exe", "4242", "TCP Connect", "DESKTOP:49713 -> 45.33.32.156:4444"),
+        _row("1:02:10 PM", "evil.exe", "4242", "SetDispositionInformationFile",
+             r"C:\Users\analyst\Documents\report.docx", detail="Delete: True"),
+        _row("1:02:11 PM", "explorer.exe", "300", "SetDispositionInformationFile", r"C:\Users\analyst\x.txt",
+             detail="Delete: True"),
+    ]
+)  # fmt: skip
+
+
+def test_procmon_keeps_only_the_sample_tree():
+    events = parse_procmon_csv(io.StringIO(CSV), SAMPLE, datetime(2026, 12, 4))
+    assert {e["pid"] for e in events} == {"4242", "5000"}  # svchost and explorer are the OS
+    by = {(e["type"], e["action"], e["path"]) for e in events}
+    assert ("file", "write", r"C:\Users\analyst\AppData\Roaming\drop.exe") in by
+    assert ("registry", "set", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\updater") in by
+    assert ("process", "execute", r"C:\Windows\System32\vssadmin.exe") in by  # the grandchild is in the tree
+    assert ("file", "delete", r"C:\Users\analyst\Documents\report.docx") in by
+    connects = [e for e in events if e["type"] == "network"]
+    assert len(connects) == 1 and connects[0]["dst_ip"] == "45.33.32.156" and connects[0]["dst_port"] == "4444"
+    assert sum(1 for e in events if e["path"].endswith("drop.exe")) == 1  # one event per file, not per call
+    first = next(e for e in events if e["syscall"] == "CreateFile")
+    assert datetime.fromtimestamp(first["timestamp"]).hour == 13
+    assert next(e for e in events if e["pid"] == "5000")["ppid"] == "4242"
+
+
+def test_windows_heuristics():
+    findings = analyse(parse_procmon_csv(io.StringIO(CSV), SAMPLE), kind="windows")
+    texts = " | ".join(r["text"] for r in findings["reasons"])
+    assert findings["persistence_detected"] and "CurrentVersion\\Run\\updater" in texts
+    assert "Ran vssadmin.exe" in texts and "Ran cmd.exe" in texts
+    assert "Deleted C:\\Users\\analyst\\Documents\\report.docx" in texts
+    assert findings["network_alerts"] == 1
+    temp = [{"type": "file", "action": "delete", "path": r"C:\Users\analyst\AppData\Local\Temp\a.tmp", "pid": "1"}]
+    assert analyse(temp, kind="windows")["syscall_alerts"] == 0
+
+
+def test_powershell_commands_are_encoded():
+    args = shell_args(POWERSHELL, "Write-Output 'a \"b\" $c'")
+    assert args[:3] == ["-NoProfile", "-NonInteractive", "-EncodedCommand"]
+    import base64
+
+    assert base64.b64decode(args[3]).decode("utf-16-le") == "Write-Output 'a \"b\" $c'"
+    assert shell_args("/bin/sh", "ls") == ["-c", "ls"]
+    assert shell_args(r"C:\Windows\System32\cmd.exe", "dir") == ["/c", "dir"]
+
+
+def test_qemu_windows_hardware():
+    b = QemuBackend(config={"qemu": {"bin_dir": "", "accel": "whpx", "extra_args": []}})
+    b.qemu_system = "qemu-system-x86_64"
+    vm = {"name": "w", "ram_mb": 4096, "cpus": 2, "disk_path": "d.qcow2", "os_type": "windows", "network_mode": "user",
+          "iso_path": "win.iso", "windows_auto_path": "auto.iso", "virtio_win_path": "virtio.iso"}  # fmt: skip
+    cmd = b.build_command(vm, {"qmp_port": 1, "qga_port": 2, "vnc_display": 100})
+    assert "ide-hd,drive=d0,bus=ide.0,bootindex=0" in cmd
+    assert "ide-cd,drive=cd0,bus=ide.1,bootindex=1" in cmd and "ide-cd,drive=cd2,bus=ide.3" in cmd
+    assert "e1000e,netdev=n0" in cmd and "base=localtime" in cmd and "max" not in cmd
+    assert not any("if=virtio" in c for c in cmd)
+
+
+def test_autounattend_is_valid_xml():
+    p = VMProvisioner()
+    for virtio in (False, True):
+        xml = p.generate_autounattend_xml(virtio)
+        root = ET.fromstring(xml.split("?>", 1)[1])
+        assert root.tag.endswith("unattend") and p.guest_password in xml and "{password}" not in xml
+        assert ("<DriverPaths>" in xml) == virtio and "{driver_paths}" not in xml
+
+
+def test_pe_kind_and_launch(tmp_path):
+    pe = bytearray(512)
+    pe[:2], pe[0x3C:0x40], pe[0x80:0x84] = b"MZ", (0x80).to_bytes(4, "little"), b"PE\0\0"
+    exe = tmp_path / "a"
+    exe.write_bytes(bytes(pe))
+    assert pe_kind(exe) == "exe"
+    pe[0x80 + 22 : 0x80 + 24] = (0x2000).to_bytes(2, "little")
+    exe.write_bytes(bytes(pe))
+    assert pe_kind(exe) == "dll"
+    (tmp_path / "s.js").write_text("x")
+    assert pe_kind(tmp_path / "s.js") == ""
+    assert launch(r"C:\w\s.js") == ("wscript.exe", r'"C:\w\s.js"')
+    assert launch(r"C:\w\x.dll") == ("rundll32.exe", r'"C:\w\x.dll",#1')
+    assert launch(r"C:\w\x.exe") == (r"C:\w\x.exe", "")
+
+
+class FakeWindows(MockVMManager):
+    """A mock whose guest runs Windows: answers the PowerShell the pipeline sends, hands back a Procmon log."""
+
+    def __init__(self):
+        super().__init__()
+        self.scripts = []
+
+    def guest_os(self, vm_name):
+        return "windows"
+
+    async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+        assert shell == POWERSHELL
+        self.scripts.append(command)
+        if "Get-FileHash" in command:
+            return next(iter(self.injected.values())).upper()
+        if "Get-Process explorer" in command:
+            return "1"
+        return ""
+
+    async def pull_file(self, vm_name, guest_path, local_path, max_bytes=None):
+        assert guest_path.endswith(r"\trace.zip")
+        sample = next(p for p in self.injected if not p.endswith(".yarc"))
+        with zipfile.ZipFile(local_path, "w") as zf:
+            zf.writestr("trace.csv", "\ufeff" + CSV.replace(SAMPLE, sample))
+        return True
+
+
+@pytest_asyncio.fixture
+async def db(tmp_path):
+    database = Database(tmp_path / "t.db")
+    await database.connect()
+    yield database
+    await database.close()
+
+
+@pytest.mark.asyncio
+async def test_windows_pipeline_end_to_end(db, tmp_path):
+    sample = tmp_path / "invoice"
+    sample.write_bytes(b"MZ" + bytes(510))
+    cfg = yemu_config.load()
+    cfg["analysis"].update(execution_wait=0)
+    vm = FakeWindows()
+    aid = await Orchestrator(db, vm_manager=vm, config=cfg).run_analysis(str(sample), guest_os="win11")
+    details = await db.get_analysis_details(aid)
+    assert details["status"] == "completed", details["error"]
+    guest_sample = next(iter(vm.injected))
+    assert guest_sample.startswith("C:\\yemu-") and guest_sample.endswith("\\invoice.exe")
+    assert any("New-ScheduledTaskPrincipal -UserId 'analyst'" in s and "-RunLevel Limited" in s for s in vm.scripts)
+    assert any("/BackingFile" in s for s in vm.scripts) and any("/Terminate" in s for s in vm.scripts)
+    findings = json.loads(details["scoring"])["findings"]
+    assert findings["persistence_detected"] and findings["network_alerts"] == 1
+    events = await db.get_analysis_events(aid)
+    assert any(e["event_type"] == "registry" for e in events)

@@ -157,6 +157,7 @@ def cmd_list_vms(args, cfg):
 def cmd_vm_catalog(args, cfg):
     for key, d in CATALOG.items():
         print(f"{key:<10} {d.label:<22} {d.base} family")
+    print(f"{'windows':<10} {'Windows 11 24H2':<22} 90-day evaluation; Procmon traces it")
     return 0
 
 
@@ -190,6 +191,7 @@ def cmd_vm_create(args, cfg):
                 analysis_network=cfg["network"]["name"],
                 snapshot_name=cfg["vm"]["default_snapshot"],
                 progress=progress,
+                windows_iso=args.iso,
             )
         )
     except (ProvisioningError, RuntimeError, OSError) as e:
@@ -509,6 +511,7 @@ def build_parser():
         help="base image: " + ", ".join(f"{k} ({d.label}, {d.base} family)" for k, d in CATALOG.items()),
     )
     p.add_argument("--no-desktop", action="store_true", help="skip the XFCE desktop (faster to build and boot)")
+    p.add_argument("--iso", help="Windows only: install from this Windows 11 ISO instead of the evaluation download")
     p.add_argument("--ram", type=int, default=3072, help="MiB")
     p.add_argument("--cpus", type=int, default=2)
     p.add_argument("--disk", type=int, default=20, help="GiB")

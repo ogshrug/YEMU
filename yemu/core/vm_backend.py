@@ -4,6 +4,7 @@ to this interface, so adding a backend (e.g. Hyper-V on Windows) means adding on
 subclass and registering it in create_backend().
 """
 
+import base64
 import logging
 import re
 import sys
@@ -15,6 +16,21 @@ PROVISION_NETWORK = "yemu-provision"
 
 class GuestCommandError(RuntimeError):
     """A guest command could not be run, or did not finish in time; its output is unknown."""
+
+
+POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+
+
+def shell_args(shell, command):
+    """argv after `shell` that runs `command`. PowerShell gets it base64-encoded, so no quoting can break it."""
+    if shell.lower().endswith("powershell.exe"):
+        return [
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+            base64.b64encode(command.encode("utf-16-le")).decode(),
+        ]
+    return ["/c" if shell.lower().endswith("cmd.exe") else "-c", command]
 
 
 def lock_vm(vm_name):
@@ -76,6 +92,10 @@ class VMBackend(ABC):
     async def vm_state(self, vm_name):
         """'running', 'stopped' or 'unknown'."""
         return "unknown"
+
+    def guest_os(self, vm_name):
+        """'linux' or 'windows': which analysis pipeline the VM's guest needs."""
+        return "linux"
 
     @abstractmethod
     async def verify_environment(self, vm_name):

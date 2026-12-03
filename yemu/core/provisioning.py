@@ -4,13 +4,15 @@ Backend-neutral VM preparation, shared by the GUI (Prepare New VM) and `yemu vm 
 Flow: download a cloud image -> build a cloud-init seed -> create an overlay disk ->
 boot on the NAT provisioning network so the guest can install its tools ->
 move the VM to the isolated analysis network -> snapshot "clean-baseline".
+Windows: the evaluation ISO and an Autounattend.xml install it unattended instead; Procmon and YARA are
+copied in once the guest agent answers.
 """
 
 import asyncio
 import os
 import zipfile
 
-from yemu.core.vm_backend import PROVISION_NETWORK, GuestCommandError, VMSpec
+from yemu.core.vm_backend import POWERSHELL, PROVISION_NETWORK, GuestCommandError, VMSpec
 from yemu.core.vm_catalog import CATALOG, DONE_MARKER
 from yemu.core.vm_provisioner import VMProvisioner
 
@@ -18,18 +20,54 @@ LINUX_DISTROS = tuple(CATALOG)
 TOOLS_CHECK = "command -v strace && command -v tcpdump && command -v yara && echo YEMU_TOOLS_OK"
 DESKTOP_CHECK = "systemctl is-active display-manager lightdm 2>/dev/null | grep -qx active && echo YEMU_DESKTOP_OK"
 PROVISION_TIMEOUT = 2 * 3600  # a desktop install under software emulation can take an hour or more
+WINDOWS_INSTALL_TIMEOUT = 3 * 3600  # Windows Setup, its reboots and the first logon
+WINDOWS_TOOLS = r"C:\yemu-tools"
+# Defender would quarantine samples, so real-time scanning goes off and every drive is excluded (exclusions
+# still apply where Tamper Protection keeps the real-time switch on); no Windows Update on a snapshot VM
+WINDOWS_SETUP = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true `
+    -DisableScriptScanning $true -MAPSReporting 0 -SubmitSamplesConsent 2
+Get-PSDrive -PSProvider FileSystem | ForEach-Object { Add-MpPreference -ExclusionPath $_.Root }
+Stop-Service wuauserv; Set-Service wuauserv -StartupType Disabled
+if ((Test-Path C:\yemu-tools\Procmon64.exe) -and (Test-Path C:\yemu-tools\yara64.exe)) { 'YEMU_TOOLS_OK' }
+if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'DEFENDER_STILL_ON' }
+"""
 
 
 class ProvisioningError(RuntimeError):
     pass
 
 
-async def _guest(backend, vm_name, command):
+async def _guest(backend, vm_name, command, shell="/bin/sh"):
     """A guest command's output, or "" when the agent can't run it yet (the guest is still booting)."""
     try:
-        return await backend.run_command(vm_name, command)
+        return await backend.run_command(vm_name, command, shell=shell)
     except GuestCommandError:
         return ""
+
+
+def _extract(zip_path, member, dest_dir):
+    """One file out of a downloaded zip, by its base name."""
+    with zipfile.ZipFile(zip_path) as zf:
+        name = next(n for n in zf.namelist() if os.path.basename(n).lower() == member.lower())
+        out = os.path.join(dest_dir, member)
+        with zf.open(name) as src, open(out, "wb") as dst:
+            dst.write(src.read())
+    return out
+
+
+async def _setup_windows(backend, vm_name, tools, report):
+    report("Installing Process Monitor and YARA in the Windows guest...")
+    await _guest(backend, vm_name, f"New-Item -ItemType Directory -Force {WINDOWS_TOOLS} | Out-Null", POWERSHELL)
+    for path in tools:
+        if not await backend.inject_file_via_agent(vm_name, path, f"{WINDOWS_TOOLS}\\{os.path.basename(path)}"):
+            raise ProvisioningError(f"Could not copy {os.path.basename(path)} into the guest.")
+    out = await _guest(backend, vm_name, WINDOWS_SETUP, POWERSHELL)
+    if "YEMU_TOOLS_OK" not in out:
+        raise ProvisioningError("Procmon/YARA could not be installed in the Windows guest.")
+    if "DEFENDER_STILL_ON" in out:
+        report("Defender real-time protection is still on (Tamper Protection); every drive is excluded instead.")
 
 
 async def provision_vm(
@@ -45,10 +83,12 @@ async def provision_vm(
     agent_timeout=900,
     progress=None,
     provisioner=None,
+    windows_iso=None,
 ):
     """
     Create a ready-to-analyse VM. progress(message, fraction) is called as it goes
     (fraction is None for pure log lines). Returns the guest console password.
+    windows_iso: a local Windows 11 ISO to install from instead of downloading the evaluation.
     """
     provisioner = provisioner or VMProvisioner()
 
@@ -56,7 +96,8 @@ async def provision_vm(
         if progress:
             progress(msg, fraction)
 
-    if distro not in LINUX_DISTROS and not (distro == "windows" and backend.name == "libvirt"):
+    windows = distro == "windows"
+    if distro not in LINUX_DISTROS and not windows:
         raise ProvisioningError(f"Distro '{distro}' is not supported on the {backend.name} backend")
 
     report(f"Preparing {vm_name} ({distro}) on the {backend.name} backend...", 0.02)
@@ -72,6 +113,8 @@ async def provision_vm(
         if total:
             report(None, 0.05 + 0.3 * done / total)
 
+    if windows:  # Windows 11's own minimums, which the LabConfig bypass lets Setup skip but not run below
+        ram_mb, disk_gb = max(ram_mb, 4096), max(disk_gb, 64)
     spec = VMSpec(
         name=vm_name,
         disk_path=backend.vm_disk_path(vm_name),
@@ -81,7 +124,7 @@ async def provision_vm(
         os_type="windows" if distro == "windows" else "linux",
     )
     backing = None
-    procmon_path = None
+    windows_tools: list[str] = []
     if distro in LINUX_DISTROS:
         report(f"Downloading {distro} cloud image (cached after the first run)...")
         url = CATALOG[distro].image_url
@@ -91,15 +134,17 @@ async def provision_vm(
             provisioner.create_cloud_init_iso, vm_name, provisioner.get_default_user_data(distro, desktop)
         )
     else:
-        report("Downloading Windows ISO, VirtIO drivers and Procmon...")
-        spec.iso_path = await asyncio.to_thread(provisioner.download_iso, "windows")
+        report("Downloading the Windows 11 evaluation ISO (5 GB, cached), VirtIO tools, Procmon and YARA...")
+        spec.iso_path = windows_iso or await asyncio.to_thread(provisioner.download_iso, "windows")
         spec.virtio_win_path = await asyncio.to_thread(provisioner.download_virtio_win)
-        spec.windows_auto_path = await asyncio.to_thread(provisioner.create_windows_auto_iso, vm_name)
+        spec.windows_auto_path = await asyncio.to_thread(
+            provisioner.create_windows_auto_iso, vm_name, backend.name == "libvirt"
+        )
         procmon_zip = await asyncio.to_thread(provisioner.download_procmon)
-        extract_dir = os.path.join(provisioner.download_dir, "procmon_tmp")
-        with zipfile.ZipFile(procmon_zip) as zf:
-            zf.extractall(extract_dir)
-        procmon_path = os.path.join(extract_dir, "Procmon.exe")
+        yara_zip = await asyncio.to_thread(provisioner.download_yara_windows)
+        tools_dir = os.path.join(provisioner.download_dir, "windows-tools")
+        os.makedirs(tools_dir, exist_ok=True)
+        windows_tools = [_extract(procmon_zip, "Procmon64.exe", tools_dir), _extract(yara_zip, "yara64.exe", tools_dir)]
     report("Downloads complete.", 0.4)
 
     report("Creating VM disk...")
@@ -111,16 +156,19 @@ async def provision_vm(
         raise ProvisioningError("Failed to define VM.")
     report("VM defined.", 0.45)
 
-    report("Booting on the provisioning network (installing guest tools, 3-10 minutes)...")
+    if windows:
+        report("Installing Windows unattended on the provisioning network (30-90 minutes; watch it with VNC)...")
+        agent_timeout = max(agent_timeout, WINDOWS_INSTALL_TIMEOUT)
+    else:
+        report("Booting on the provisioning network (installing guest tools, 3-10 minutes)...")
     if not await backend.start_vm(vm_name):
         raise ProvisioningError("Failed to start VM.")
     if not await backend.wait_for_guest_agent(vm_name, timeout=agent_timeout):
         raise ProvisioningError("Guest agent timeout. Installation may have failed (check the VM console).")
     report("Guest agent is up.", 0.7)
 
-    if procmon_path:
-        report("Installing Process Monitor in the Windows guest...")
-        await backend.inject_file_via_agent(vm_name, procmon_path, "C:\\Users\\analyst\\Desktop\\Procmon.exe")
+    if windows:
+        await _setup_windows(backend, vm_name, windows_tools, report)
 
     if distro in LINUX_DISTROS:
         what = "tools and the XFCE desktop" if desktop else "tools"
@@ -151,7 +199,7 @@ async def provision_vm(
         raise ProvisioningError("Failed to move VM onto the isolated network.")
     if not await backend.start_vm(vm_name):
         raise ProvisioningError("Failed to restart VM on the isolated network.")
-    if not await backend.wait_for_guest_agent(vm_name, timeout=300):
+    if not await backend.wait_for_guest_agent(vm_name, timeout=900 if windows else 300):
         raise ProvisioningError("Guest agent timeout after network switch.")
     exposed = await backend.find_internet_facing_networks(vm_name)
     if exposed:

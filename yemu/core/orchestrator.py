@@ -15,6 +15,7 @@ from yemu import config as yemu_config
 from yemu import paths
 from yemu.core import heuristics
 from yemu.core.vm_backend import GuestCommandError, create_backend, lock_vm
+from yemu.core.windows_guest import WindowsGuest, setup_paths
 
 q = shlex.quote
 FAKENET_SCRIPT = paths.PACKAGE_DIR / "guest" / "fakenet.py"
@@ -159,9 +160,12 @@ class _Run:
         self.host_pcap = None  # set when the backend captures traffic outside the guest
         self.fakenet = False  # the fake internet is answering in the guest
         self.fakenet_log = f"{self.workdir}/fakenet.log"
+        self.windows = None  # a WindowsGuest when the VM runs Windows
 
 
 class Orchestrator:
+    MAX_SCAN_PIDS = MAX_SCAN_PIDS
+
     def __init__(self, db, vm_manager=None, ui_callback=None, config=None):
         self.db = db
         self.config = config or yemu_config.load()
@@ -295,11 +299,14 @@ class Orchestrator:
         if run.run_gui:
             self._notify_ui("Opening VM GUI...")
             # the console password is only shown once at VM creation; set a fresh one for this session
-            password = secrets.token_urlsafe(9)
-            # VMs from the catalog have an analyst account; older ones only the image's default user
-            user = "analyst" if (await self._cmd(run, "id -u analyst 2>/dev/null")).strip() else "ubuntu"
-            await self._cmd(run, f"echo {q(user + ':' + password)} | chpasswd")
-            await self._cmd(run, f"chmod 755 {q(run.workdir)} && chmod 644 {q(run.guest_sample)}")
+            if run.windows:
+                user, password = await run.windows.manual()
+            else:
+                password = secrets.token_urlsafe(9)
+                # VMs from the catalog have an analyst account; older ones only the image's default user
+                user = "analyst" if (await self._cmd(run, "id -u analyst 2>/dev/null")).strip() else "ubuntu"
+                await self._cmd(run, f"echo {q(user + ':' + password)} | chpasswd")
+                await self._cmd(run, f"chmod 755 {q(run.workdir)} && chmod 644 {q(run.guest_sample)}")
             await self.vm_manager.open_gui(run.guest_os)
             self._notify_ui(
                 f"Manual analysis started. VM will remain open. Log in as {user} / {password}; "
@@ -308,6 +315,29 @@ class Orchestrator:
             )
             run.keep_vm = True
             await self.db.update_analysis(run.analysis_id, verdict="manual", yara_matches=run.static_matches)
+            return
+        if run.windows:
+            if run.run_pcap and not run.host_pcap:
+                self._notify_ui("Packet capture on Windows guests needs the QEMU backend; skipping it.", "WARN")
+            if self.config["network"]["fake_internet"]:
+                self._notify_ui("The fake internet isn't available on Windows guests yet; the sample runs offline.")
+            await self.db.add_event(run.analysis_id, "process", 0.1, "INFO", {"msg": "Execution started"})
+            await run.windows.execute()
+            await run.windows.wait_for_exit()
+            try:
+                await run.windows.memory_scan()
+            except Exception as e:
+                self._notify_ui(f"Memory scan failed: {e}", "WARN")
+            self._notify_ui("Collecting behavioral logs...")
+            if run.host_pcap:
+                await self._collect_pcap(run, self.config["analysis"]["max_pcap_mb"])
+            try:
+                await run.windows.collect()
+                await self._store_events(run, len({e["pid"] for e in run.events}))
+            except Exception as e:
+                self._notify_ui(f"Procmon collection failed: {e}", "WARN")
+            if not run.events:
+                self._notify_ui("Procmon saw nothing from the sample; it may not have started.", "WARN")
             return
         await self._execute(run)
         await self._wait_for_exit(run)
@@ -351,6 +381,11 @@ class Orchestrator:
             raise AnalysisAborted("The guest agent did not respond; cannot control the VM.")
 
         self._notify_ui("Injecting sample into VM...")
+        if vm.guest_os(run.guest_os) == "windows":
+            setup_paths(run)
+            run.windows = WindowsGuest(self, run)
+            await run.windows.inject()
+            return
         await self._cmd(run, f"mkdir -p -m 700 {q(run.workdir)}")
         injected = False
         if hasattr(vm, "inject_file_via_agent"):
@@ -453,25 +488,30 @@ class Orchestrator:
         await self.db.add_events(run.analysis_id, events)
         self._notify_ui(f"Fake internet: {len(rows)} request(s) answered")
 
+    async def push_rules(self, run):
+        """Copy the compiled rules to run.guest_rules for the in-guest yara; False (and a warning) if it can't."""
+        if not self.yara_engine:
+            self._notify_ui("No YARA engine available; skipping memory scan.", "WARN")
+            return False
+        fd, local_rules = tempfile.mkstemp(prefix="yemu-rules-", suffix=".yarc")
+        os.close(fd)
+        try:
+            if not self.yara_engine.compile_to_file(local_rules):
+                self._notify_ui("Failed to compile YARA rules for in-guest scan.", "WARN")
+                return False
+            self._notify_ui("YARA rules compiled for in-guest scan.")
+            return await self.vm_manager.inject_file_via_agent(run.guest_os, local_rules, run.guest_rules)
+        finally:
+            try:
+                os.remove(local_rules)
+            except OSError:
+                pass
+
     async def _memory_scan(self, run):
         try:
             self._notify_ui("Running in-guest YARA memory scan...")
-            if not self.yara_engine:
-                self._notify_ui("No YARA engine available; skipping memory scan.", "WARN")
+            if not await self.push_rules(run):
                 return
-            fd, local_rules = tempfile.mkstemp(prefix="yemu-rules-", suffix=".yarc")
-            os.close(fd)
-            try:
-                if not self.yara_engine.compile_to_file(local_rules):
-                    self._notify_ui("Failed to compile YARA rules for in-guest scan.", "WARN")
-                    return
-                self._notify_ui("YARA rules compiled for in-guest scan.")
-                await self.vm_manager.inject_file_via_agent(run.guest_os, local_rules, run.guest_rules)
-            finally:
-                try:
-                    os.remove(local_rules)
-                except OSError:
-                    pass
 
             if not (await self._cmd(run, "command -v yara")).strip():
                 # the analysis network is offline, so it can't be installed now
@@ -544,18 +584,7 @@ class Orchestrator:
             # CPU-bound unpacking and parsing run in a worker so the loop (and the analysis timeout) stays live
             logs = await asyncio.to_thread(_read_strace_archive, local)
             run.events = await asyncio.to_thread(_parse_strace_logs, logs)
-            keep = _keep_events(run.events, acfg["max_events"])
-            run.dropped_events = len(run.events) - len(keep)
-            await self.db.add_events(run.analysis_id, [(e["type"], e.get("timestamp", 0), "INFO", e) for e in keep])
-            counts = Counter(e["type"] for e in run.events)
-            summary = ", ".join(f"{n} {t}" for t, n in counts.most_common()) or "no events"
-            self._notify_ui(f"Behavior: {len(logs)} process(es), {summary}")
-            if run.dropped_events:
-                self._notify_ui(
-                    f"Stored {len(keep)} events; {run.dropped_events} more were dropped, failed calls and file "
-                    "reads first ([analysis].max_events).",
-                    "WARN",
-                )
+            await self._store_events(run, len(logs))
         except Exception as e:
             self._notify_ui(f"Strace collection failed: {e}", "WARN")
         await self._collect_changed_files(run)
@@ -565,6 +594,20 @@ class Orchestrator:
             raise AnalysisAborted(
                 f"The sample never ran: the guest refused to execute it ({execs[0]['result']}). "
                 "YEMU runs Linux ELF binaries, scripts with a #! line and .deb packages."
+            )
+
+    async def _store_events(self, run, processes):
+        keep = _keep_events(run.events, self.config["analysis"]["max_events"])
+        run.dropped_events = len(run.events) - len(keep)
+        await self.db.add_events(run.analysis_id, [(e["type"], e.get("timestamp", 0), "INFO", e) for e in keep])
+        counts = Counter(e["type"] for e in run.events)
+        summary = ", ".join(f"{n} {t}" for t, n in counts.most_common()) or "no events"
+        self._notify_ui(f"Behavior: {processes} process(es), {summary}")
+        if run.dropped_events:
+            self._notify_ui(
+                f"Stored {len(keep)} events; {run.dropped_events} more were dropped, failed calls and file "
+                "reads first ([analysis].max_events).",
+                "WARN",
             )
 
     async def _collect_changed_files(self, run):

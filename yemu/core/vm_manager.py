@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
-from yemu.core.vm_backend import GuestCommandError, VMBackend
+from yemu.core.vm_backend import GuestCommandError, VMBackend, shell_args
 
 try:
     import libvirt
@@ -342,7 +342,7 @@ class VMManager(VMBackend):
 
     async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         self.logger.info(f"Running command in {vm_name}: {command}")
-        args = {"path": shell, "arg": ["/c" if "cmd" in shell else "-c", command], "capture-output": True}
+        args = {"path": shell, "arg": shell_args(shell, command), "capture-output": True}
         pid = (await self._agent_command(vm_name, {"execute": "guest-exec", "arguments": args}, 30)).get("pid")
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
@@ -352,6 +352,13 @@ class VMManager(VMBackend):
             if status.get("exited"):
                 return base64.b64decode(status.get("out-data", "")).decode(errors="replace")
         raise GuestCommandError(f"timed out after {timeout}s in the guest: {command[:80]}")
+
+    def guest_os(self, vm_name):
+        dom = self._get_domain(vm_name)
+        try:
+            return "windows" if dom and "<description>yemu-os:windows</description>" in dom.XMLDesc() else "linux"
+        except libvirt.libvirtError:
+            return "linux"
 
     async def vm_state(self, vm_name):
         dom = self._get_domain(vm_name)

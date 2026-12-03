@@ -28,7 +28,7 @@ from typing import Any
 from yemu import paths
 from yemu.core.qemu_tools import choose_accel, find_binary
 from yemu.core.qga import QMP, AgentError, GuestAgent
-from yemu.core.vm_backend import PROVISION_NETWORK, GuestCommandError, VMBackend, VMSpec
+from yemu.core.vm_backend import PROVISION_NETWORK, GuestCommandError, VMBackend, VMSpec, shell_args
 
 HOST = "127.0.0.1"
 # QMP and the guest agent take no password, so where the host can, they listen on unix sockets in a private
@@ -207,21 +207,32 @@ class QemuBackend(VMBackend):
             cmd += ["-cpu", "host"]
         elif accel == "tcg":
             cmd += ["-cpu", "max"]
-        cmd += [
-            "-m",
-            str(vm["ram_mb"]),
-            "-smp",
-            str(vm["cpus"]),
-            "-drive",
-            f"file={vm['disk_path']},if=virtio,format=qcow2",
-        ]
-        for cd in (vm.get("iso_path"), vm.get("cloud_init_path")):
-            if cd:
-                cmd += ["-drive", f"file={cd},media=cdrom,readonly=on"]
+        windows = vm.get("os_type") == "windows"
+        cmd += ["-m", str(vm["ram_mb"]), "-smp", str(vm["cpus"])]
+        media = [vm.get(k) for k in ("iso_path", "cloud_init_path", "windows_auto_path", "virtio_win_path")]
+        if windows:
+            # SATA disk and e1000e NIC: Windows Setup has drivers for both, so it installs without virtio-win
+            cmd += [
+                "-drive",
+                f"file={vm['disk_path']},if=none,id=d0,format=qcow2",
+                "-device",
+                "ide-hd,drive=d0,bus=ide.0,bootindex=0",
+            ]
+            cmd += ["-rtc", "base=localtime"]
+            for i, cd in enumerate(m for m in media if m):
+                cmd += ["-drive", f"file={cd},if=none,id=cd{i},media=cdrom,readonly=on"]
+                # the disk boots first; while it's still empty, the BIOS falls through to the install ISO
+                cmd += ["-device", f"ide-cd,drive=cd{i},bus=ide.{i + 1}" + (",bootindex=1" if i == 0 else "")]
+        else:
+            cmd += ["-drive", f"file={vm['disk_path']},if=virtio,format=qcow2"]
+            for cd in media:
+                if cd:
+                    cmd += ["-drive", f"file={cd},media=cdrom,readonly=on"]
         mode = vm.get("network_mode", "restricted")
         if mode != "none":
             restrict = ",restrict=on" if mode == "restricted" else ""
-            cmd += ["-netdev", f"user,id=n0{restrict}", "-device", "virtio-net-pci,netdev=n0"]
+            nic = "e1000e" if windows else "virtio-net-pci"
+            cmd += ["-netdev", f"user,id=n0{restrict}", "-device", f"{nic},netdev=n0"]
             if state.get("capture"):
                 cmd += ["-object", f"filter-dump,id=cap0,netdev=n0,file={state['capture'].replace(',', ',,')}"]
         else:
@@ -278,6 +289,9 @@ class QemuBackend(VMBackend):
 
     async def vm_state(self, vm_name):
         return "running" if await self.is_running(vm_name) else "stopped"
+
+    def guest_os(self, vm_name):
+        return "windows" if (self._load(vm_name) or {}).get("os_type") == "windows" else "linux"
 
     async def verify_environment(self, vm_name):
         if not self.available():
@@ -414,7 +428,7 @@ class QemuBackend(VMBackend):
         self.logger.info(f"Running command in {vm_name}: {command}")
         try:
             async with self._agent(vm_name, timeout=30) as qga:
-                code, out, err = await qga.exec(shell, ["/c" if "cmd" in shell else "-c", command], timeout=timeout)
+                code, out, err = await qga.exec(shell, shell_args(shell, command), timeout=timeout)
         except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError, ValueError) as e:
             # ValueError: a reply over the stream limit (copy large guest files with pull_file instead)
             raise GuestCommandError(f"guest agent failed: {e}") from e
@@ -469,9 +483,6 @@ class QemuBackend(VMBackend):
             return False
 
     async def define_vm(self, spec: VMSpec):
-        if spec.os_type != "linux":
-            self._notify_ui("The QEMU backend currently supports Linux guests only.", "CRITICAL")
-            return False
         if await self.is_running(spec.name):
             await self.stop_vm(spec.name)
         data = asdict(spec)
@@ -484,8 +495,9 @@ class QemuBackend(VMBackend):
         await self._graceful_stop(vm_name)
         vm["network"] = to_network
         vm["network_mode"] = _network_mode(to_network)
-        # The cloud-init seed is only needed on first boot
-        vm["cloud_init_path"] = None
+        # install media (cloud-init seed, Windows ISOs) are only needed on first boot
+        for key in ("cloud_init_path", "iso_path", "windows_auto_path", "virtio_win_path"):
+            vm[key] = None
         self._save(vm_name, vm)
         return True
 

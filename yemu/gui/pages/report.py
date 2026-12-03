@@ -267,7 +267,7 @@ class ReportPage(QWidget):
         self.b_search.setPlaceholderText("Filter events (path, command, IP...)")
         self.b_search.setClearButtonEnabled(True)
         self.b_type = QComboBox()
-        self.b_type.addItems(["All types", "process", "file", "network"])
+        self.b_type.addItems(["All types", "process", "file", "registry", "network"])
         bar.addWidget(self.b_search, 1)
         bar.addWidget(self.b_type)
         bl.addLayout(bar)

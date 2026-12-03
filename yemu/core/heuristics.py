@@ -80,6 +80,40 @@ def _is_public(ip):
 
 CREATES = re.compile(r"O_CREAT")
 
+# Windows guests (Procmon events); paths are compared lower-case
+WIN_PERSISTENCE_KEYS = (
+    r"\currentversion\run",  # Run, RunOnce, RunServices
+    r"\currentversion\policies\explorer\run",
+    r"\currentversion\winlogon",
+    r"\currentcontrolset\services",
+    r"\image file execution options",
+    r"\currentversion\explorer\shell folders",
+    r"\currentversion\windows\appinit_dlls",
+    r"\environment\userinitmprlogonscript",
+    r"\software\classes\clsid",
+)
+WIN_PERSISTENCE_PATHS = (r"\start menu\programs\startup", r"\windows\system32\tasks", r"\windows\tasks")
+WIN_SENSITIVE = (
+    r"\appdata\local\google\chrome\user data",
+    r"\appdata\local\microsoft\edge\user data",
+    r"\appdata\roaming\mozilla\firefox\profiles",
+    r"\microsoft\credentials",
+    r"\microsoft\protect",
+    r"\windows\system32\config\sam",
+    r"\windows\system32\config\security",
+    r"\.ssh",
+    r"\wallet",
+)
+WIN_DEFENSE_KEYS = (r"\policies\microsoft\windows defender", r"\currentversion\policies\system\enablelua")
+LOLBINS = {
+    "powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe",
+    "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "vssadmin.exe", "wmic.exe", "bcdedit.exe", "schtasks.exe",
+    "reg.exe", "net.exe", "net1.exe", "whoami.exe", "msiexec.exe", "installutil.exe", "regasm.exe", "curl.exe",
+    "wevtutil.exe", "sc.exe", "taskkill.exe", "netsh.exe", "attrib.exe", "icacls.exe", "takeown.exe",
+}  # fmt: skip
+# scratch space a sample may freely clean up after itself
+WIN_PRIVATE = (r"\appdata\local\temp", r"\windows\temp", r"\windows\prefetch", r"c:\yemu-")
+
 
 def analyse(events, kind=""):
     """
@@ -92,7 +126,7 @@ def analyse(events, kind=""):
     suspicious = 0
     persistence = False
     public_dests = set()
-    created = set()  # files the sample's processes made during the run; deleting those is housekeeping
+    created: set[str] = set()  # files the sample's processes made during the run; deleting those is housekeeping
 
     def add(kind, text):
         nonlocal suspicious
@@ -103,8 +137,15 @@ def analyse(events, kind=""):
         if kind in ("suspicious", "persistence"):
             suspicious += 1
 
+    windows = kind == "windows"
     for ev in events:
         etype, path = ev.get("type"), ev.get("path") or ""
+        if windows:
+            persistence = _windows_event(ev, etype, path.lower(), add, created) or persistence
+            if etype == "network" and ev.get("action") == "connect" and _is_public(ip := ev.get("dst_ip", "")):
+                public_dests.add(dest := f"{ip}:{ev.get('dst_port', '?')}")
+                add("network", f"Connected to {dest} ({ev.get('process_name', '?')})")
+            continue
         raw = ev.get("raw", "")
         if etype == "file" and ev.get("source") == "fsdiff":
             continue  # the filesystem diff includes the guest OS's own changes, so it is shown but never scored
@@ -149,3 +190,36 @@ def analyse(events, kind=""):
         "syscall_alerts": suspicious,
         "reasons": reasons,
     }
+
+
+def _windows_event(ev, etype, low, add, created):
+    """Scores one Procmon event; True when it set up persistence."""
+    if ev.get("result") and not (etype == "file" and ev["result"] == "ACCESS DENIED" and _has(low, WIN_SENSITIVE)):
+        return False
+    path = ev.get("path") or ""
+    if etype == "registry" and ev.get("action") in ("set", "create"):
+        if _has(low, WIN_PERSISTENCE_KEYS):
+            add("persistence", f"Set autostart registry key {path}")
+            return True
+        if _has(low, WIN_DEFENSE_KEYS):
+            add("suspicious", f"Changed a security setting in the registry: {path}")
+    elif etype == "file":
+        action = ev.get("action")
+        if action == "write" and ev.get("created") or action == "rename":
+            created.add(low)
+        if action in ("write", "rename") and _has(low, WIN_PERSISTENCE_PATHS):
+            add("persistence", f"Wrote to an autostart location: {path}")
+            return True
+        if _has(low, WIN_SENSITIVE):
+            add("suspicious", f"Accessed browser or credential data: {path}")
+        elif action == "delete" and low not in created and not _has(low, WIN_PRIVATE):
+            add("suspicious", f"Deleted {path}")
+    elif etype == "process" and ev.get("action") == "execute":
+        name = low.rsplit("\\", 1)[-1]
+        if name in LOLBINS:
+            add("suspicious", f"Ran {name}: {ev.get('cmdline', '')[:160]}")
+    return False
+
+
+def _has(low, needles):
+    return any(n in low for n in needles)

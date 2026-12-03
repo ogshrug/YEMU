@@ -49,6 +49,9 @@ def describe_event(event_type, det):
         if det.get("source") == "fsdiff":
             return f"changed on disk: {path}"
         return f"{action} {path}{failed}"
+    if event_type == "registry":
+        data = f" = {det['data']}" if det.get("data") else ""
+        return f"registry {det.get('action', '?')} {det.get('path', '')}{data}{failed}"
     if event_type == "yara":
         return f"YARA {det.get('rule', '?')} ({det.get('source', '?')})"
     if event_type == "error":
@@ -100,7 +103,7 @@ def build_report(details, events):
             }
         )
 
-    behaviour = [e for e in parsed if e["type"] in ("process", "file", "network")]
+    behaviour = [e for e in parsed if e["type"] in ("process", "file", "network", "registry")]
     # one row per indicator; seen by both strace (the sample's processes) and the PCAP, it lists both
     by_key: dict[tuple, dict] = {}
     for e in parsed:
