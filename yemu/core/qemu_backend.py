@@ -33,6 +33,7 @@ from yemu.core.vm_backend import PROVISION_NETWORK, GuestCommandError, VMBackend
 HOST = "127.0.0.1"
 # QMP and the guest agent take no password, so where the host can, they listen on unix sockets in a private
 # folder rather than on loopback TCP, which any local process (or a NAT guest, via 10.0.2.2) can reach
+WINDOWS_WHPX_CPU = "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+xsave,+avx,+aes,+pclmulqdq,-svm"
 UNIX_SOCKETS = sys.platform != "win32"
 
 
@@ -191,8 +192,10 @@ class QemuBackend(VMBackend):
 
     def build_command(self, vm, state):
         """QEMU argv for a VM definition and allocated ports (kept separate for testing)."""
-        accel = self.accel
-        accel_arg = "whpx,kernel-irqchip=off" if accel == "whpx" else accel
+        accel, windows = self.accel, vm.get("os_type") == "windows"
+        # Linux guests were brought up on WHPX with the userspace irqchip; Windows spins at boot without the
+        # in-kernel one
+        accel_arg = "whpx,kernel-irqchip=off" if accel == "whpx" and not windows else accel
         cmd = [
             self.qemu_system,
             "-name",
@@ -202,12 +205,15 @@ class QemuBackend(VMBackend):
             "-accel",
             accel_arg,
         ]
-        # WHPX crashes ("Unexpected VP exit code 4") with -cpu max; its default model works
+        # WHPX crashes ("Unexpected VP exit code 4") with -cpu max; its default model works for Linux, but
+        # Windows 11 24H2 triple-faults on it: Setup needs x86-64-v2 (SSE4.2, POPCNT), the installed system
+        # also XSAVE/AVX/AES. Vendor-neutral, so the same VM boots on Intel and AMD hosts
         if accel in ("kvm", "hvf"):
             cmd += ["-cpu", "host"]
         elif accel == "tcg":
             cmd += ["-cpu", "max"]
-        windows = vm.get("os_type") == "windows"
+        elif windows:
+            cmd += ["-cpu", WINDOWS_WHPX_CPU]
         cmd += ["-m", str(vm["ram_mb"]), "-smp", str(vm["cpus"])]
         media = [vm.get(k) for k in ("iso_path", "cloud_init_path", "windows_auto_path", "virtio_win_path")]
         if windows:

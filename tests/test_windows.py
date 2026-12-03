@@ -96,6 +96,8 @@ def test_qemu_windows_hardware():
     assert "ide-hd,drive=d0,bus=ide.0,bootindex=0" in cmd
     assert "ide-cd,drive=cd0,bus=ide.1,bootindex=1" in cmd and "ide-cd,drive=cd2,bus=ide.3" in cmd
     assert "e1000e,netdev=n0" in cmd and "base=localtime" in cmd and "max" not in cmd
+    assert cmd[cmd.index("-accel") + 1] == "whpx"  # the userspace irqchip hangs Windows at boot
+    assert "+sse4.2,+popcnt" in cmd[cmd.index("-cpu") + 1]  # 24H2 won't boot on plain qemu64
     assert not any("if=virtio" in c for c in cmd)
 
 
