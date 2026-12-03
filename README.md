@@ -14,7 +14,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
         │
         ├─► revert VM to "clean-baseline" snapshot ─► start VM ─► wait for qemu-guest-agent
         │
-        ├─► inject sample into the guest ─► run under strace (+ optional tcpdump)
+        ├─► inject sample into the guest ─► run under strace as `analyst` (+ optional PCAP)
         │
         ├─► in-guest YARA scan of /proc memory
         │
@@ -160,8 +160,8 @@ yemu config           # shows the effective settings
 |---|---|
 | `[vm]` | `backend` (`auto`/`libvirt`/`qemu`/`mock`), `default_vm`, `default_snapshot`, `agent_timeout` |
 | `[qemu]` | `bin_dir` (where QEMU is installed, if not on PATH), `accel` (`auto`/`whpx`/`kvm`/`hvf`/`tcg`), `extra_args` |
-| `[network]` | `name`, `allow_internet` (turns off the isolation warning) |
-| `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits), `timeout`, `max_sample_mb`, `max_events`, `max_pcap_mb` |
+| `[network]` | `name`, `allow_internet` (lets samples run on a libvirt NAT network; QEMU's NAT is always refused) |
+| `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits), `timeout`, `max_sample_mb`, `max_events`, `max_pcap_mb`, `run_as_root` (default `false`: samples run as the unprivileged `analyst`) |
 | `[scoring]` | score weights and verdict thresholds |
 | `[rules]` | `sources` (one `[[rules.sources]]` table per rule set, see [YARA rules](#yara-rules)), `auto_update`, `update_interval_days`, `max_download_mb` (per source) |
 | `[updates]` | `check_on_startup`, `include_prereleases`, `check_interval_hours` |

@@ -236,7 +236,7 @@ class VMManager(VMBackend):
             self.logger.error(f"Failed to create snapshot: {e}")
             return False
 
-    async def start_vm(self, vm_name, display=False):
+    async def start_vm(self, vm_name, display=False, capture=None):
         self.logger.info(f"Starting VM: {vm_name}")
         dom = self._get_domain(vm_name)
         if not dom:
@@ -477,7 +477,7 @@ class VMManager(VMBackend):
             self.logger.error(f"inject_file_via_agent failed: {e}")
             return False
 
-    async def pull_file(self, vm_name, guest_path, local_path):
+    async def pull_file(self, vm_name, guest_path, local_path, max_bytes=None):
         self.logger.info(f"Pulling {vm_name}:{guest_path} to {local_path}")
         cmd = ["virt-copy-out", "-d", vm_name, guest_path, os.path.dirname(local_path)]
         try:
@@ -499,7 +499,11 @@ class VMManager(VMBackend):
             filename = os.path.basename(guest_path)
             downloaded_path = os.path.join(os.path.dirname(local_path), filename)
             if downloaded_path != local_path:
-                os.rename(downloaded_path, local_path)
+                os.replace(downloaded_path, local_path)
+            if max_bytes is not None and os.path.getsize(local_path) > max_bytes:
+                os.remove(local_path)
+                self.logger.error(f"{guest_path} is over {max_bytes} bytes; discarded")
+                return False
             return True
         except Exception as e:
             self.logger.error(f"Pull failed: {e}")
@@ -532,7 +536,7 @@ class MockVMManager(VMBackend):
     async def create_snapshot(self, vm_name, snapshot_name="clean-baseline", description="Clean state"):
         return True
 
-    async def start_vm(self, vm_name, display=False):
+    async def start_vm(self, vm_name, display=False, capture=None):
         return True
 
     async def wait_for_guest_agent(self, vm_name, timeout=300):
@@ -644,7 +648,7 @@ packer_match [packer] /proc/5678/mem
         self.logger.info(f"Mock: Opening GUI for {vm_name}")
         return True
 
-    async def pull_file(self, vm_name, guest_path, local_path):
+    async def pull_file(self, vm_name, guest_path, local_path, max_bytes=None):
         if guest_path.endswith(".pcap"):
             with open(local_path, "wb") as f:
                 f.write(self.EMPTY_PCAP)

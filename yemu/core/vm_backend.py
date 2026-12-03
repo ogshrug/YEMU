@@ -83,6 +83,8 @@ class VMBackend(ABC):
 
     # True when a guest on this backend's NAT network can reach services on the host's loopback
     nat_reaches_host = False
+    # True when start_vm(capture=path) records the guest's traffic on the host
+    host_capture = False
 
     @abstractmethod
     async def find_internet_facing_networks(self, vm_name):
@@ -90,8 +92,9 @@ class VMBackend(ABC):
 
     # --- lifecycle ---
     @abstractmethod
-    async def start_vm(self, vm_name, display=False):
-        """display: show the VM's screen in a window, where the backend can open one itself."""
+    async def start_vm(self, vm_name, display=False, capture=None):
+        """display: show the VM's screen in a window, where the backend can open one itself.
+        capture: a host path to write the guest's network traffic to (pcap), on backends with host_capture."""
 
     @abstractmethod
     async def stop_vm(self, vm_name): ...
@@ -122,7 +125,8 @@ class VMBackend(ABC):
         return await self.inject_file(vm_name, local_path, guest_path)
 
     @abstractmethod
-    async def pull_file(self, vm_name, guest_path, local_path): ...
+    async def pull_file(self, vm_name, guest_path, local_path, max_bytes=None):
+        """Copy a guest file to the host; False (and no local file) on failure or when over max_bytes."""
 
     # --- provisioning ---
     @abstractmethod

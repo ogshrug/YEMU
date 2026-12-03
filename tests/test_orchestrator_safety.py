@@ -247,3 +247,13 @@ async def test_cancelled_run_is_marked_interrupted(db, tmp_path):
         await task
     (latest,) = await db.get_recent_analyses(limit=1)
     assert latest["status"] == "interrupted" and vm.stopped >= 1
+
+
+@pytest.mark.parametrize("as_root", [False, True])
+@pytest.mark.asyncio
+async def test_sample_runs_as_analyst_unless_configured(db, tmp_path, as_root):
+    vm = RecordingMock()
+    cfg = _cfg(run_as_root=as_root)
+    await Orchestrator(db, vm_manager=vm, config=cfg).run_analysis(_sample(tmp_path), guest_os="mock-ubuntu")
+    (launch,) = [c for c in vm.commands if "strace -ff" in c]
+    assert ("-u analyst" in launch) is not as_root

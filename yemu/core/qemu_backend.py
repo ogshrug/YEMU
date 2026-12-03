@@ -66,6 +66,7 @@ def _network_mode(network_name):
 class QemuBackend(VMBackend):
     name = "qemu"
     nat_reaches_host = True  # slirp NAT maps 10.0.2.2 to the host's 127.0.0.1
+    host_capture = True
 
     def __init__(self, ui_callback=None, config=None):
         super().__init__(ui_callback=ui_callback)
@@ -221,6 +222,8 @@ class QemuBackend(VMBackend):
         if mode != "none":
             restrict = ",restrict=on" if mode == "restricted" else ""
             cmd += ["-netdev", f"user,id=n0{restrict}", "-device", "virtio-net-pci,netdev=n0"]
+            if state.get("capture"):
+                cmd += ["-object", f"filter-dump,id=cap0,netdev=n0,file={state['capture'].replace(',', ',,')}"]
         else:
             cmd += ["-nic", "none"]
         if state.get("qga_path"):
@@ -290,12 +293,12 @@ class QemuBackend(VMBackend):
         return []
 
     # --- lifecycle ---
-    async def start_vm(self, vm_name, display=False):
+    async def start_vm(self, vm_name, display=False, capture=None):
         vm = self._require(vm_name)
         if await self.is_running(vm_name):
             return True
         vm_dir = self._vm_dir(vm_name)
-        state: dict[str, Any] = {"display": bool(display), "vnc_display": _free_vnc_display()}
+        state: dict[str, Any] = {"display": bool(display), "vnc_display": _free_vnc_display(), "capture": capture}
         if UNIX_SOCKETS:
             # mkdtemp: mode 0700, and a short path (unix socket paths max out near 100 bytes)
             state["socket_dir"] = sock = tempfile.mkdtemp(prefix="yemu-")
@@ -435,13 +438,14 @@ class QemuBackend(VMBackend):
                 return False
         return await self.inject_file_via_agent(vm_name, local_path, guest_path)
 
-    async def pull_file(self, vm_name, guest_path, local_path):
+    async def pull_file(self, vm_name, guest_path, local_path, max_bytes=None):
         try:
             async with self._agent(vm_name, timeout=30) as qga:
-                await qga.read_file(guest_path, local_path)
+                await qga.read_file(guest_path, local_path, max_bytes=max_bytes)
             return True
         except (OSError, asyncio.TimeoutError, AgentError) as e:
             self.logger.error(f"Pull failed: {e}")
+            Path(local_path).unlink(missing_ok=True)
             return False
 
     # --- provisioning ---

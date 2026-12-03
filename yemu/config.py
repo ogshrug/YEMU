@@ -49,6 +49,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "max_sample_mb": 256,  # refuse larger samples
         "max_events": 20000,  # behaviour events stored per analysis (the rest are counted, not stored)
         "max_pcap_mb": 200,  # captures larger than this are not copied back to the host
+        "run_as_root": False,  # run samples as root in the guest instead of the analyst account
     },
     "scoring": {
         "yara_match": 40,
@@ -103,6 +104,7 @@ timeout = 900               # seconds; the VM is powered off when it expires
 max_sample_mb = 256
 max_events = 20000
 max_pcap_mb = 200
+run_as_root = false         # true: run samples as root in the guest (they can then tamper with the monitoring)
 
 [scoring]
 yara_match = 40

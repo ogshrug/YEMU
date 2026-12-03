@@ -135,13 +135,16 @@ class GuestAgent:
         finally:
             await self.execute("guest-file-close", {"handle": handle})
 
-    async def read_file(self, guest_path, local_path, chunk_size=48 * 1024):
+    async def read_file(self, guest_path, local_path, chunk_size=48 * 1024, max_bytes=None):
+        """max_bytes: the guest controls the file, so stop (AgentError) rather than fill the host's disk."""
         handle = await self.execute("guest-file-open", {"path": guest_path, "mode": "rb"})
         try:
             with open(local_path, "wb") as f:
                 while True:
                     data = await self.execute("guest-file-read", {"handle": handle, "count": chunk_size})
                     f.write(base64.b64decode(data.get("buf-b64", "")))
+                    if max_bytes is not None and f.tell() > max_bytes:
+                        raise AgentError(f"{guest_path} is over {max_bytes} bytes")
                     if data.get("eof") or not data.get("count"):
                         break
         finally:

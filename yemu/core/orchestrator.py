@@ -25,14 +25,16 @@ STRACE = "strace -ff -tt -s 256"
 DIFF_PRUNE = ("/proc", "/sys", "/dev", "/run", "/tmp/yemu-*", "/var/lib/apt/lists", "/var/log/journal")
 
 
-# with a desktop logged in, a package's programs start in that session as the analyst (GUI apps need a display,
-# and some, like VS Code, refuse to run as root); without one they run as root with no display
-DESKTOP_SESSION = (
-    "as_user=; session=; if [ -S /tmp/.X11-unix/X0 ] && id -u analyst >/dev/null 2>&1; then "
-    "uid=$(id -u analyst); as_user='-u analyst'; "
-    "session=\"env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst "
+# samples (and a package's programs) run as the unprivileged analyst where the VM has one: root in the guest
+# could tamper with strace, yara and the logs. With a desktop logged in they also join that session (GUI apps
+# need a display, and some, like VS Code, refuse to run as root). Sets $as_user and $session for strace.
+AS_ANALYST = (
+    "as_user=; session=; if id -u analyst >/dev/null 2>&1; then "
+    "uid=$(id -u analyst); as_user='-u analyst'; session='env HOME=/home/analyst'; "
+    "[ -S /tmp/.X11-unix/X0 ] && session=\"env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst "
     "XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus\"; fi; "
 )
+AS_ROOT = "as_user=; session=; "
 
 
 def sample_kind(path):
@@ -137,6 +139,7 @@ class _Run:
         self.guest_rules = f"{self.workdir}/rules.yarc"
         self.marker = f"{self.workdir}/.started"  # its ctime marks the start for the filesystem diff
         self.launched = 0.0  # loop time the sample (or the package's programs) started
+        self.host_pcap = None  # set when the backend captures traffic outside the guest
 
 
 class Orchestrator:
@@ -318,7 +321,10 @@ class Orchestrator:
             raise AnalysisAborted(f"Could not revert to snapshot '{run.snapshot}': {e}") from e
 
         self._notify_ui("Starting VM...")
-        if not await vm.start_vm(run.guest_os, display=run.run_gui):
+        if run.run_pcap and vm.host_capture:
+            # captured by QEMU on the host side of the NIC, where nothing in the guest can stop or edit it
+            run.host_pcap = str(paths.captures_dir() / f"{run.analysis_id}.pcap")
+        if not await vm.start_vm(run.guest_os, display=run.run_gui, capture=run.host_pcap):
             raise AnalysisAborted("Failed to start VM.")
 
         self._notify_ui("Waiting for guest agent...")
@@ -344,16 +350,23 @@ class Orchestrator:
 
     async def _execute(self, run):
         if run.run_pcap:
-            self._notify_ui("Starting packet capture...")
-            await self._cmd(run, f"tcpdump -i any -U -w {q(run.guest_pcap)} >/dev/null 2>&1 &")
+            self._notify_ui("Starting packet capture..." + (" (on the host)" if run.host_pcap else ""))
+            if not run.host_pcap:
+                await self._cmd(run, f"tcpdump -i any -U -w {q(run.guest_pcap)} >/dev/null 2>&1 &")
         await self._cmd(run, f"touch {q(run.marker)}")
         await self.db.add_event(run.analysis_id, "process", 0.1, "INFO", {"msg": "Execution started"})
         w, s, log = q(run.workdir), q(run.guest_sample), q(run.guest_strace)
+        user = AS_ROOT if self.config["analysis"]["run_as_root"] else AS_ANALYST
         if run.kind != "deb":
             self._notify_ui("Executing sample with strace monitoring...")
             # only the traced sample goes to the background: a backgrounded `a && b` list keeps the agent's
-            # output pipe open, so the agent would wait for the sample to finish
-            await self._cmd(run, f"chmod +x {s} && cd {w} && ({STRACE} -o {log} {s} </dev/null >/dev/null 2>&1 &)")
+            # output pipe open, so the agent would wait for the sample to finish. The folder stays root's, so
+            # an unprivileged sample can read itself but not touch the strace logs.
+            await self._cmd(
+                run,
+                f"{user}chmod 755 {w} {s} && cd {w} && "
+                f"({STRACE} $as_user -o {log} $session {s} </dev/null >/dev/null 2>&1 &)",
+            )
             run.launched = asyncio.get_running_loop().time()
             return
         # a package: install it (its maintainer scripts run as root, which is where packaged malware acts),
@@ -367,7 +380,7 @@ class Orchestrator:
         self._notify_ui("Executing sample with strace monitoring: installing the package with dpkg...")
         script = (
             f"cd {w}; {STRACE} -o {log} dpkg --force-depends -i {s} >{w}/install.log 2>&1; "
-            f"echo $? >{w}/install.rc; pkg=$(dpkg-deb -f {s} Package); {DESKTOP_SESSION}"
+            f"echo $? >{w}/install.rc; pkg=$(dpkg-deb -f {s} Package); {user}"
             'for b in $(dpkg -L "$pkg" 2>/dev/null | grep -E "/s?bin/[^/]+$|^/usr/games/" | head -n 10); '
             f'do [ -f "$b" ] && [ -x "$b" ] && echo "$b" >>{w}/launched && '
             f'({STRACE} $as_user -o {log} $session "$b" </dev/null >/dev/null 2>&1 &); done; touch {w}/done'
@@ -469,7 +482,7 @@ class Orchestrator:
             await self._cmd(run, f"cd {q(run.workdir)} && tar -czf strace.tgz strace.* 2>/dev/null")
             # kept next to the PCAP: the raw logs, for anything the parsed events leave out
             local = str(paths.captures_dir() / f"{run.analysis_id}-strace.tgz")
-            if not await self.vm_manager.pull_file(run.guest_os, archive, local):
+            if not await self.vm_manager.pull_file(run.guest_os, archive, local, max_bytes=MAX_STRACE_MB << 20):
                 raise RuntimeError("could not copy the strace logs out of the guest")
             # CPU-bound unpacking and parsing run in a worker so the loop (and the analysis timeout) stays live
             logs = await asyncio.to_thread(_read_strace_archive, local)
@@ -490,7 +503,7 @@ class Orchestrator:
             self._notify_ui(f"Strace collection failed: {e}", "WARN")
         await self._collect_changed_files(run)
 
-        execs = [e for e in run.events if e["type"] == "process" and e.get("action") == "execute"]
+        execs = [e for e in run.events if e.get("action") == "execute" and e.get("path") == run.guest_sample]
         if run.kind != "deb" and execs and all(e.get("result") for e in execs):
             raise AnalysisAborted(
                 f"The sample never ran: the guest refused to execute it ({execs[0]['result']}). "
@@ -526,6 +539,14 @@ class Orchestrator:
     async def _collect_pcap(self, run, max_mb):
         try:
             self._notify_ui("Stopping packet capture and collecting PCAP...")
+            if run.host_pcap:
+                if not os.path.exists(run.host_pcap):
+                    raise RuntimeError("QEMU wrote no capture file")
+                if os.path.getsize(run.host_pcap) > max_mb << 20:
+                    os.remove(run.host_pcap)
+                    raise RuntimeError(f"the capture is over the {max_mb} MB limit; deleted")
+                await self._pcap_iocs(run, run.host_pcap)
+                return
             await self._cmd(run, "pkill -INT tcpdump; sleep 1; sync")
             size = (await self._cmd(run, f"stat -c %s {q(run.guest_pcap)} 2>/dev/null")).strip()
             if not size.isdigit():
@@ -537,18 +558,19 @@ class Orchestrator:
                 )
                 return
             local_pcap = str(paths.captures_dir() / f"{run.analysis_id}.pcap")
-            if not await self.vm_manager.pull_file(run.guest_os, run.guest_pcap, local_pcap) or not os.path.exists(
-                local_pcap
-            ):
+            if not await self.vm_manager.pull_file(run.guest_os, run.guest_pcap, local_pcap, max_bytes=max_mb << 20):
                 raise RuntimeError("no capture file came back from the guest")
-            from yemu.core.network_capture import NetworkCapture
-
-            iocs = await asyncio.to_thread(NetworkCapture().analyze_pcap, local_pcap)
-            await self.db.add_events(
-                run.analysis_id, [("network", 0, "INFO", {"type": t, "value": v, "source": "pcap"}) for t, v in iocs]
-            )
+            await self._pcap_iocs(run, local_pcap)
         except Exception as e:
             self._notify_ui(f"PCAP collection failed: {e}", "WARN")
+
+    async def _pcap_iocs(self, run, pcap):
+        from yemu.core.network_capture import NetworkCapture
+
+        iocs = await asyncio.to_thread(NetworkCapture().analyze_pcap, pcap)
+        await self.db.add_events(
+            run.analysis_id, [("network", 0, "INFO", {"type": t, "value": v, "source": "pcap"}) for t, v in iocs]
+        )
 
     async def _score_and_save(self, run, status):
         from yemu.core.threat_scorer import ThreatScorer, rule_scores

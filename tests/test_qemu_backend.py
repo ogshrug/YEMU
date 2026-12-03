@@ -302,3 +302,20 @@ async def test_run_command_raises_on_guest_timeout(monkeypatch):
     monkeypatch.setattr(b, "_agent", lambda *a, **k: Hung())
     with pytest.raises(GuestCommandError):
         await b.run_command("t", "sleep 999", timeout=1)
+
+
+def test_build_command_captures_on_the_host():
+    cmd = _backend_with("tcg").build_command(
+        {"name": "t", "ram_mb": 512, "cpus": 1, "disk_path": "d.qcow2"},
+        {"qmp_port": 1, "qga_port": 2, "vnc_display": 100, "capture": "C:/a,b/1.pcap"},
+    )
+    assert "filter-dump,id=cap0,netdev=n0,file=C:/a,,b/1.pcap" in cmd  # commas escaped for QEMU
+
+
+@pytest.mark.asyncio
+async def test_read_file_stops_at_max_bytes(agent_server, tmp_path):
+    agent_server.files["/big"] = b"x" * 200_000
+    out = tmp_path / "big"
+    async with GuestAgent("127.0.0.1", agent_server.port) as qga:
+        with pytest.raises(AgentError):
+            await qga.read_file("/big", str(out), max_bytes=100_000)
