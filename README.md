@@ -220,7 +220,7 @@ The desktop app checks GitHub for a newer release when it starts, at most once a
 
 | How YEMU is installed | What happens |
 |---|---|
-| Windows installer | **Download and install** fetches the new installer, verifies it against the release's `SHA256SUMS.txt`, closes YEMU and starts the installer. Your data is kept. |
+| Windows installer | **Download and install** fetches the new installer, verifies it against the release's signed `SHA256SUMS.txt`, closes YEMU and starts the installer. Your data is kept. |
 | Portable zip | Downloads and verifies the new zip, then opens its folder. Unzip it over your current copy. |
 | pip / source | Shows the `pip install --upgrade` command for the release wheel. |
 | Linux bundle | Links to the new tarball. Re-run `install.sh`. |
@@ -359,7 +359,7 @@ The most important points:
   - Archive paths can't escape the rules folder.
   - Every rule must compile.
   - The new rule set replaces the old one atomically.
-- **App updates are verified, not signed.** Downloads are checked against the release's SHA-256 checksums, which protects against corrupted or tampered downloads in transit, but not against a compromised GitHub account. Code signing is on the [roadmap](ROADMAP.md).
+- **App updates are signature-checked.** The release's `SHA256SUMS.txt` is signed with YEMU's Ed25519 release key (`SHA256SUMS.txt.sig`), and the app refuses a download unless that signature and the file's checksum both match. Someone who takes over the GitHub release page can't swap in a different installer. Windows Authenticode signing is still on the [roadmap](ROADMAP.md).
 - Always analyse from a reverted snapshot. The pipeline reverts automatically, but manual (GUI) sessions leave the VM running.
 
 ## Development
