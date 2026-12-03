@@ -14,11 +14,11 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
         │
         ├─► revert VM to "clean-baseline" snapshot ─► start VM ─► wait for qemu-guest-agent
         │
-        ├─► inject sample into the guest ─► run under strace as `analyst` (+ optional PCAP)
+        ├─► inject sample into the guest ─► run as `analyst` under strace (Linux) or Procmon (Windows), + PCAP
         │
-        ├─► in-guest YARA scan of /proc memory
+        ├─► in-guest YARA scan of the sample's live processes
         │
-        ├─► collect strace logs / PCAP ─► parse behaviour & network IOCs
+        ├─► collect strace / Procmon logs, PCAP ─► parse behaviour & network IOCs
         │
         └─► threat score + verdict ─► SQLite + JSON/PDF report ─► stop VM
 ```
@@ -71,7 +71,7 @@ YEMU has three VM backends. `[vm].backend = "auto"` (the default) picks the firs
 | `qemu` | Windows, Linux | Runs `qemu-system-x86_64` directly and talks to the guest agent over a local socket. Uses WHPX, KVM or TCG acceleration. Uses QEMU user-mode networking (`restrict=on` for analysis). Snapshots are qcow2 disk snapshots |
 | `mock` | any | Canned responses, so you can explore the UI and CLI without a hypervisor |
 
-Automated analysis needs Linux guests (see the base distros under "Analysis VMs"). A Windows 11 guest can be provisioned on the `libvirt` backend, but the automated pipeline (strace, `/proc` scanning) only works on Linux guests today.
+Guests can be Linux (traced with strace) or Windows 11 (traced with Process Monitor). See "Preparing an analysis VM".
 
 ## Installation
 
@@ -161,6 +161,7 @@ yemu config           # shows the effective settings
 | `[vm]` | `backend` (`auto`/`libvirt`/`qemu`/`mock`), `default_vm`, `default_snapshot`, `agent_timeout` |
 | `[qemu]` | `bin_dir` (where QEMU is installed, if not on PATH), `accel` (`auto`/`whpx`/`kvm`/`hvf`/`tcg`), `extra_args` |
 | `[network]` | `name`, `allow_internet` (lets samples run on a libvirt NAT network; QEMU's NAT is always refused), `fake_internet` (default `true`: every DNS name resolves to `203.0.113.1` and every TCP connection is answered inside the guest, so the report shows the domains, HTTP requests, TLS server names and raw connections the sample tried; needs `python3` and `nft` in the guest) |
+| `[fakenet]` | What the fake internet answers; the desktop app's **Fake internet** page edits all of it. `answer_ip` and `unknown_names` (`fake`, or `nxdomain` so only listed names resolve), `dns_ttl`, `[[fakenet.dns_overrides]]` (`name` with wildcards, `ip`; an empty `ip` answers NXDOMAIN), `tcp_ports` (empty = every port), the default HTTP response (`http_status`, `http_content_type`, `http_headers`, `http_body`) and `[[fakenet.http_rules]]` (`host`/`path` wildcards, `status`, `content_type`, `body`; first match wins), `tls` (`close` or `hold`), `[[fakenet.banners]]` (`port`, `text` sent on connect, for SMTP/FTP-style protocols), `read_timeout`, `capture_bytes` (request payload kept in the log) and `max_log_mb`. Connections to any answer address count as the sample reaching out |
 | `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits), `timeout`, `max_sample_mb`, `max_events`, `max_pcap_mb`, `run_as_root` (default `false`: samples run as the unprivileged `analyst`) |
 | `[scoring]` | score weights and verdict thresholds |
 | `[rules]` | `sources` (one `[[rules.sources]]` table per rule set, see [YARA rules](#yara-rules)), `auto_update`, `update_interval_days`, `max_download_mb` (per source) |
@@ -256,6 +257,23 @@ The desktop app's **Prepare New VM** button runs the same flow:
 3. Boots the VM on a **NAT** network so the guest can install its tools (`yemu-provision` on libvirt, user-mode NAT on qemu).
 4. Moves the VM onto the **isolated** analysis network: `malware-analysis` with no `<forward>` on libvirt, or `restrict=on` on qemu. Then it checks that the VM can no longer reach the internet.
 5. Waits for the desktop to start, takes the `clean-baseline` snapshot and prints the `analyst` password. Interactive sessions set a fresh one each time.
+
+### Windows 11 guests
+
+```bash
+yemu vm create win11-clean --distro windows --ram 6144 --cpus 4   # --iso <your Windows 11 ISO> to skip the download
+```
+
+YEMU downloads the Windows 11 Enterprise 90-day evaluation ISO (about 5 GB, cached) and installs it unattended. This takes 30 to 90 minutes; `yemu vm start <name> --console` (or VNC) shows the progress. The install:
+
+- bypasses the TPM, Secure Boot and RAM checks, creates a local `analyst` administrator with a random password that logs in by itself, and installs the virtio-win guest tools (the QEMU guest agent). On qemu the VM uses SATA and e1000e, which Windows supports without extra drivers.
+- copies `Procmon64.exe` and `yara64.exe` (the same YARA version as the host, so it loads the host's compiled rules) into `C:\yemu-tools`, and installs the Visual C++ runtime that YARA needs.
+- turns off Defender's scanning (and excludes every drive, in case Tamper Protection keeps it on) and Windows Update, and sets the boot policy so a VM powered off mid-run never stops at the recovery screen. Then it isolates the VM and takes `clean-baseline` like the Linux ones.
+- on WHPX, uses a vendor-neutral x86-64-v2 CPU model with XSAVE/AVX/AES, and starts the VM again whenever Windows reboots: QEMU's WHPX support crashes on a guest-initiated reset, so Windows VMs run with `-no-reboot`.
+
+During an analysis the sample runs as `analyst` with a limited token, in the desktop session, through a one-off scheduled task, while Procmon records. Executables, DLLs (`rundll32 ,#1`), PowerShell, batch, JScript/VBScript, HTA and MSI files are each opened with their usual host. YEMU keeps only the sample's process tree from the Procmon log, and scores autostart registry keys and folders, LOLBins (`vssadmin`, `certutil`, `schtasks`...), browser and credential stores, and deletions outside temp folders. The fake internet isn't available on Windows guests yet, so their samples run offline; on qemu the PCAP still records what they try.
+
+The evaluation expires after 90 days. Rebuild the VM then, or install from your own licensed ISO with `--iso`.
 
 Other VM commands: `yemu vm list`, `yemu vm start <name> [--console]`, `yemu vm stop <name>` and `yemu vm delete <name> --yes` (qemu backend).
 

@@ -119,7 +119,8 @@ class GuestAgent:
             if status.get("exited"):
                 out = base64.b64decode(status.get("out-data", "")).decode(errors="replace")
                 err = base64.b64decode(status.get("err-data", "")).decode(errors="replace")
-                return status.get("exitcode"), out, err
+                # no exitcode: ended by a signal (POSIX) or killed (Windows); not a timeout
+                return status.get("exitcode", -1), out, err
             await asyncio.sleep(poll_interval)
             waited += poll_interval
         return None, "", ""

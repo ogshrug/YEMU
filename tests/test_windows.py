@@ -97,7 +97,10 @@ def test_qemu_windows_hardware():
     assert "ide-cd,drive=cd0,bus=ide.1,bootindex=1" in cmd and "ide-cd,drive=cd2,bus=ide.3" in cmd
     assert "e1000e,netdev=n0" in cmd and "base=localtime" in cmd and "max" not in cmd
     assert cmd[cmd.index("-accel") + 1] == "whpx"  # the userspace irqchip hangs Windows at boot
-    assert "+sse4.2,+popcnt" in cmd[cmd.index("-cpu") + 1]  # 24H2 won't boot on plain qemu64
+    assert "+sse4.2,+popcnt" in cmd[cmd.index("-cpu") + 1]
+    assert (
+        "-no-reboot" in cmd
+    )  # WHPX can't reset a Windows guest; the backend restarts it instead  # 24H2 won't boot on plain qemu64
     assert not any("if=virtio" in c for c in cmd)
 
 
@@ -179,3 +182,55 @@ async def test_windows_pipeline_end_to_end(db, tmp_path):
     assert findings["persistence_detected"] and findings["network_alerts"] == 1
     events = await db.get_analysis_events(aid)
     assert any(e["event_type"] == "registry" for e in events)
+
+
+@pytest.mark.asyncio
+async def test_whpx_windows_guest_is_restarted_after_it_reboots(monkeypatch):
+    import contextlib
+
+    b = QemuBackend(config={"qemu": {"bin_dir": "", "accel": "whpx", "extra_args": []}})
+    running, starts = iter([True, False, True]), []
+    vm = {"os_type": "windows"}
+
+    async def is_running(name):
+        return next(running)
+
+    async def start_vm(name, display=False, capture=None):
+        starts.append((name, capture))
+        return True
+
+    class Agent:
+        n = 0
+
+        async def ping(self):
+            Agent.n += 1
+            if Agent.n == 1:
+                raise OSError("guest still booting")
+
+    @contextlib.asynccontextmanager
+    async def agent(name, timeout=5):
+        yield Agent()
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr(b, "is_running", is_running)
+    monkeypatch.setattr(b, "start_vm", start_vm)
+    monkeypatch.setattr(b, "_agent", agent)
+    monkeypatch.setattr(b, "_load", lambda name: vm)
+    monkeypatch.setattr(b, "_run_state", lambda name: {"capture": "c.pcap"})
+    monkeypatch.setattr("yemu.core.qemu_backend.asyncio.sleep", no_sleep)
+    assert await b.wait_for_guest_agent("w", timeout=60)
+    assert starts == [("w", "c.pcap")]  # QEMU exited on the guest's reboot and was started again
+
+    vm["os_type"] = "linux"  # a Linux guest that stops is just stopped
+    running = iter([False])
+    assert not await b.wait_for_guest_agent("w", timeout=60) and len(starts) == 1
+
+
+def test_windows_activity_bookkeeping_is_not_persistence():
+    bam = r"HKLM\System\CurrentControlSet\Services\bam\State\UserSettings\S-1-5-21-1\Device\cmd.exe"
+    ev = {"type": "registry", "action": "set", "path": bam, "pid": "1"}
+    assert not analyse([ev], kind="windows")["persistence_detected"]
+    svc = {**ev, "path": r"HKLM\System\CurrentControlSet\Services\evilsvc\ImagePath"}
+    assert analyse([svc], kind="windows")["persistence_detected"]

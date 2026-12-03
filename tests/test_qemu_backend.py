@@ -195,7 +195,7 @@ class RecordingMock(MockVMManager):
         self.calls = []
         self.failed_step = failed_step
 
-    async def run_command(self, vm_name, command, shell="/bin/sh"):
+    async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         for marker in ("YEMU_TOOLS_OK", "YEMU_DESKTOP_OK"):
             if marker in command:
                 return marker
@@ -245,7 +245,7 @@ async def test_provisioning_reports_the_failed_guest_step():
 @pytest.mark.asyncio
 async def test_provisioning_stops_when_the_agent_refuses_commands(monkeypatch):
     class Refusing(RecordingMock):
-        async def run_command(self, vm_name, command, shell="/bin/sh"):
+        async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
             return ""  # what run_command returns when guest-exec is blocked
 
     async def no_sleep(_):

@@ -23,14 +23,20 @@ PROVISION_TIMEOUT = 2 * 3600  # a desktop install under software emulation can t
 WINDOWS_INSTALL_TIMEOUT = 3 * 3600  # Windows Setup, its reboots and the first logon
 WINDOWS_TOOLS = r"C:\yemu-tools"
 # Defender would quarantine samples, so real-time scanning goes off and every drive is excluded (exclusions
-# still apply where Tamper Protection keeps the real-time switch on); no Windows Update on a snapshot VM
+# still apply where Tamper Protection keeps the real-time switch on); no Windows Update on a snapshot VM; a
+# VM that was powered off mid-run boots normally instead of stopping at the recovery screen
 WINDOWS_SETUP = r"""
 $ErrorActionPreference = 'SilentlyContinue'
 Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true `
     -DisableScriptScanning $true -MAPSReporting 0 -SubmitSamplesConsent 2
 Get-PSDrive -PSProvider FileSystem | ForEach-Object { Add-MpPreference -ExclusionPath $_.Root }
 Stop-Service wuauserv; Set-Service wuauserv -StartupType Disabled
-if ((Test-Path C:\yemu-tools\Procmon64.exe) -and (Test-Path C:\yemu-tools\yara64.exe)) { 'YEMU_TOOLS_OK' }
+bcdedit /set '{default}' bootstatuspolicy IgnoreAllFailures | Out-Null
+bcdedit /set '{default}' recoveryenabled No | Out-Null
+# yara64 needs the Visual C++ runtime, which a fresh install lacks
+Start-Process C:\yemu-tools\vc_redist.x64.exe -ArgumentList '/install','/quiet','/norestart' -Wait
+& C:\yemu-tools\yara64.exe --version | Out-Null
+if ((Test-Path C:\yemu-tools\Procmon64.exe) -and $LASTEXITCODE -eq 0) { 'YEMU_TOOLS_OK' }
 if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'DEFENDER_STILL_ON' }
 """
 
@@ -39,10 +45,10 @@ class ProvisioningError(RuntimeError):
     pass
 
 
-async def _guest(backend, vm_name, command, shell="/bin/sh"):
+async def _guest(backend, vm_name, command, shell="/bin/sh", timeout=60):
     """A guest command's output, or "" when the agent can't run it yet (the guest is still booting)."""
     try:
-        return await backend.run_command(vm_name, command, shell=shell)
+        return await backend.run_command(vm_name, command, shell=shell, timeout=timeout)
     except GuestCommandError:
         return ""
 
@@ -63,9 +69,9 @@ async def _setup_windows(backend, vm_name, tools, report):
     for path in tools:
         if not await backend.inject_file_via_agent(vm_name, path, f"{WINDOWS_TOOLS}\\{os.path.basename(path)}"):
             raise ProvisioningError(f"Could not copy {os.path.basename(path)} into the guest.")
-    out = await _guest(backend, vm_name, WINDOWS_SETUP, POWERSHELL)
+    out = await _guest(backend, vm_name, WINDOWS_SETUP, POWERSHELL, timeout=600)
     if "YEMU_TOOLS_OK" not in out:
-        raise ProvisioningError("Procmon/YARA could not be installed in the Windows guest.")
+        raise ProvisioningError("Procmon/YARA could not be installed in the Windows guest (yara64 does not run).")
     if "DEFENDER_STILL_ON" in out:
         report("Defender real-time protection is still on (Tamper Protection); every drive is excluded instead.")
 
@@ -134,7 +140,7 @@ async def provision_vm(
             provisioner.create_cloud_init_iso, vm_name, provisioner.get_default_user_data(distro, desktop)
         )
     else:
-        report("Downloading the Windows 11 evaluation ISO (5 GB, cached), VirtIO tools, Procmon and YARA...")
+        report("Downloading the Windows 11 evaluation ISO (5 GB, cached), VirtIO tools, Procmon, YARA, VC++ runtime...")
         spec.iso_path = windows_iso or await asyncio.to_thread(provisioner.download_iso, "windows")
         spec.virtio_win_path = await asyncio.to_thread(provisioner.download_virtio_win)
         spec.windows_auto_path = await asyncio.to_thread(
@@ -144,7 +150,11 @@ async def provision_vm(
         yara_zip = await asyncio.to_thread(provisioner.download_yara_windows)
         tools_dir = os.path.join(provisioner.download_dir, "windows-tools")
         os.makedirs(tools_dir, exist_ok=True)
-        windows_tools = [_extract(procmon_zip, "Procmon64.exe", tools_dir), _extract(yara_zip, "yara64.exe", tools_dir)]
+        windows_tools = [
+            _extract(procmon_zip, "Procmon64.exe", tools_dir),
+            _extract(yara_zip, "yara64.exe", tools_dir),
+            await asyncio.to_thread(provisioner.download_vc_redist),
+        ]
     report("Downloads complete.", 0.4)
 
     report("Creating VM disk...")

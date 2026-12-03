@@ -13,13 +13,14 @@ import zipfile
 from datetime import datetime
 
 from yemu import paths
-from yemu.core.vm_backend import POWERSHELL
+from yemu.core.vm_backend import POWERSHELL, GuestCommandError
 
 CMD = r"C:\Windows\System32\cmd.exe"
 TOOLS = r"C:\yemu-tools"
 PROCMON = TOOLS + r"\Procmon64.exe"
 YARA = TOOLS + r"\yara64.exe"
 MAX_TRACE_MB = 512
+SCAN_TIMEOUT = 300  # per process: a browser-sized process against the full rule set takes minutes
 PRELUDE = "$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; "
 SCRIPT_HOSTS = {
     ".ps1": ("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File {}"),
@@ -164,10 +165,16 @@ class WindowsGuest:
             return
         errors = rf"{run.workdir}\yara.err"
         scan = f"{YARA} -C --print-meta --print-strings {run.guest_rules}"
-        output = [
-            await orch.vm_manager.run_command(run.guest_os, f"{scan} {pid} 2>>{errors}", shell=CMD, timeout=60)
-            for pid in pids
-        ]
+        output = []
+        for pid in pids:  # one at a time, so a process that hangs or dies only loses its own scan
+            try:
+                output.append(
+                    await orch.vm_manager.run_command(
+                        run.guest_os, f"{scan} {pid} 2>>{errors}", shell=CMD, timeout=SCAN_TIMEOUT
+                    )
+                )
+            except GuestCommandError as e:
+                orch._notify_ui(f"Memory scan of PID {pid} failed: {e}", "WARN")
         err = (await self.ps(f"Get-Content -TotalCount 3 {q(errors)} -ErrorAction SilentlyContinue")).strip()
         if err:
             orch._notify_ui(f"YARA reported errors in the guest: {err}", "WARN")

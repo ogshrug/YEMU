@@ -27,6 +27,7 @@ class VMProvisioner:
     VIRTIO_WIN_URL = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso"
     PROCMON_URL = "https://download.sysinternals.com/files/ProcessMonitor.zip"
     # the guest's yara must load rules compiled by the host's yara-python, so the versions match
+    VC_REDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
     YARA_WIN_URL = "https://github.com/VirusTotal/yara/releases/download/v4.5.4/yara-v4.5.4-2355-win64.zip"
 
     def __init__(self, download_dir=None):
@@ -88,6 +89,10 @@ class VMProvisioner:
 
     def download_yara_windows(self):
         return self.download_file(self.YARA_WIN_URL, "yara-v4.5.4-win64.zip")
+
+    def download_vc_redist(self):
+        """Microsoft's Visual C++ runtime installer; yara64.exe won't start without it."""
+        return self.download_file(self.VC_REDIST_URL, "vc_redist.x64.exe")
 
     @staticmethod
     def _find_mkisofs():

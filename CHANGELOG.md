@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Upgrading
+- Samples now run as the unprivileged `analyst` account. Set `[analysis].run_as_root = true` for the old behaviour.
+- Analyses refuse a VM whose network reaches the host or the internet. QEMU's NAT network is always refused (it reaches the host's own loopback services); libvirt NAT needs `[network].allow_internet = true`.
+- App updates must carry a signed `SHA256SUMS.txt.sig`; unsigned releases are no longer installed.
+
+### Windows guests
+- `yemu vm create <name> --distro windows` (or Prepare New VM) installs Windows 11 Enterprise evaluation unattended on the qemu backend, with the guest agent, Procmon, YARA and the Visual C++ runtime; `--iso` installs from your own ISO.
+- Samples run as `analyst` with a limited token in the desktop session while Procmon records; executables, DLLs, PowerShell, batch, script, HTA and MSI files each open with their usual host. The log is cut down to the sample's process tree.
+- Windows scoring: autostart registry keys and folders, LOLBins, browser and credential stores, deletions outside temp folders. Registry events appear in reports.
+- WHPX: Windows guests get an x86-64-v2 CPU model with XSAVE/AVX/AES and the in-kernel irqchip, and are started again when they reboot, since QEMU's WHPX support crashes on a guest reset. A VM powered off mid-run no longer stops at the recovery screen.
+
+### Fake internet
+- Linux guests answer the sample's DNS and TCP inside the VM (`[network].fake_internet`, on by default) and log the domains, HTTP requests, TLS server names and raw connections it tried.
+- Everything it answers is configurable under `[fakenet]` and on the new **Fake internet** page: answer address or NXDOMAIN, wildcard DNS overrides, which ports to answer, default HTTP response and host/path rules, TLS close or hold, per-port banners, timeouts and log limits.
+
+### Analysis
+- The memory scan runs after the execution window, on the processes still alive, and reports YARA's errors.
+- YARA points scale with each rule's `score` meta; compiled rules are cached between runs.
+- QEMU writes the PCAP on the host side of the NIC, where the guest can't touch it. Files copied out of the guest are size-capped.
+- Guest commands that time out are errors instead of empty output, one analysis per VM at a time (an OS file lock), and cancelled runs are stored as `interrupted`.
+- strace uses epoch timestamps, so runs that cross midnight keep their order.
+
 ## 0.8.0 (2026-11-02)
 
 ### Upgrading from 0.7

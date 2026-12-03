@@ -92,6 +92,8 @@ WIN_PERSISTENCE_KEYS = (
     r"\environment\userinitmprlogonscript",
     r"\software\classes\clsid",
 )
+# written by Windows itself on behalf of whatever runs (Background/Desktop Activity Moderator), not autostarts
+WIN_OS_BOOKKEEPING = (r"\currentcontrolset\services\bam", r"\currentcontrolset\services\dam")
 WIN_PERSISTENCE_PATHS = (r"\start menu\programs\startup", r"\windows\system32\tasks", r"\windows\tasks")
 WIN_SENSITIVE = (
     r"\appdata\local\google\chrome\user data",
@@ -200,7 +202,7 @@ def _windows_event(ev, etype, low, add, created):
         return False
     path = ev.get("path") or ""
     if etype == "registry" and ev.get("action") in ("set", "create"):
-        if _has(low, WIN_PERSISTENCE_KEYS):
+        if _has(low, WIN_PERSISTENCE_KEYS) and not _has(low, WIN_OS_BOOKKEEPING):
             add("persistence", f"Set autostart registry key {path}")
             return True
         if _has(low, WIN_DEFENSE_KEYS):

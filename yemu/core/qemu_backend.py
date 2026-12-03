@@ -214,6 +214,8 @@ class QemuBackend(VMBackend):
             cmd += ["-cpu", "max"]
         elif windows:
             cmd += ["-cpu", WINDOWS_WHPX_CPU]
+        if self.restarts_on_reboot(vm):
+            cmd += ["-no-reboot"]
         cmd += ["-m", str(vm["ram_mb"]), "-smp", str(vm["cpus"])]
         media = [vm.get(k) for k in ("iso_path", "cloud_init_path", "windows_auto_path", "virtio_win_path")]
         if windows:
@@ -397,10 +399,20 @@ class QemuBackend(VMBackend):
             self.logger.error(f"Failed to create snapshot: {e}")
             return False
 
+    def restarts_on_reboot(self, vm):
+        """WHPX crashes ("Unexpected VP exit code 4") when a Windows guest reboots itself, so those VMs run with
+        -no-reboot: QEMU exits instead, and the agent wait cold-starts them again."""
+        return self.accel == "whpx" and vm.get("os_type") == "windows"
+
     async def wait_for_guest_agent(self, vm_name, timeout=300):
         self.logger.info(f"Waiting for guest agent on {vm_name} (timeout {timeout}s)...")
+        state = self._run_state(vm_name) or {}
         for _ in range(max(1, timeout // 5)):
             if not await self.is_running(vm_name):
+                if self.restarts_on_reboot(self._load(vm_name) or {}):
+                    self.logger.info(f"{vm_name} rebooted; starting it again")
+                    if await self.start_vm(vm_name, display=state.get("display", False), capture=state.get("capture")):
+                        continue
                 self.logger.warning(f"VM {vm_name} is not running")
                 return False
             try:
