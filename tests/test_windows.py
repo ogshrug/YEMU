@@ -12,10 +12,10 @@ from yemu.core.heuristics import analyse
 from yemu.core.orchestrator import Orchestrator
 from yemu.core.procmon import parse_procmon_csv
 from yemu.core.qemu_backend import QemuBackend
-from yemu.core.vm_backend import POWERSHELL, shell_args
+from yemu.core.vm_backend import POWERSHELL, GuestCommandError, shell_args
 from yemu.core.vm_manager import MockVMManager
 from yemu.core.vm_provisioner import VMProvisioner
-from yemu.core.windows_guest import launch, pe_kind
+from yemu.core.windows_guest import WindowsGuest, launch, pe_kind
 from yemu.storage.db import Database
 
 SAMPLE = r"C:\yemu-1a2b3c4d\evil.exe"
@@ -52,7 +52,14 @@ CSV = HEADER + "".join(
 
 def test_procmon_keeps_only_the_sample_tree():
     events = parse_procmon_csv(io.StringIO(CSV), SAMPLE, datetime(2026, 12, 4))
-    assert {e["pid"] for e in events} == {"4242", "5000"}  # svchost and explorer are the OS
+    assert {e["pid"] for e in events} == {"4242", "5000", "5001"}  # svchost and explorer are the OS
+    # one execute event per process, carrying that process's own command line (the report's process tree)
+    tree = {e["pid"]: (e["ppid"], e["process_name"], e["cmdline"]) for e in events if e["action"] == "execute"}
+    assert tree == {
+        "4242": ("77", "evil.exe", SAMPLE),
+        "5000": ("4242", "cmd.exe", "cmd.exe /c vssadmin delete shadows /all"),
+        "5001": ("5000", "vssadmin.exe", "vssadmin delete shadows /all"),
+    }
     by = {(e["type"], e["action"], e["path"]) for e in events}
     assert ("file", "write", r"C:\Users\analyst\AppData\Roaming\drop.exe") in by
     assert ("registry", "set", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\updater") in by
@@ -235,3 +242,36 @@ def test_windows_activity_bookkeeping_is_not_persistence():
     assert not analyse([ev], kind="windows")["persistence_detected"]
     svc = {**ev, "path": r"HKLM\System\CurrentControlSet\Services\evilsvc\ImagePath"}
     assert analyse([svc], kind="windows")["persistence_detected"]
+
+
+@pytest.mark.asyncio
+async def test_matched_process_lookup_is_one_query_and_survives_a_stall():
+    class VM:
+        calls: list[str] = []
+        stall = False
+
+        async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+            VM.calls.append(command)
+            if VM.stall:
+                raise GuestCommandError("guest agent failed: TimeoutError")
+            return "7492\tpowershell.exe\tC:\\ps.exe\tpowershell -f x.ps1\n7860\tcmd.exe\t\tcmd /c ver\n"
+
+    class Orch:
+        vm_manager, notes = VM(), []
+
+        def _notify_ui(self, msg, severity="INFO"):
+            self.notes.append(msg)
+
+    class Run:
+        guest_os = "w"
+
+    guest = WindowsGuest(Orch(), Run())
+    info = await guest.process_info({"7860", "7492", "", "x"})
+    assert info == {
+        "7492": ("powershell.exe", r"C:\ps.exe", "powershell -f x.ps1"),
+        "7860": ("cmd.exe", "", "cmd /c ver"),
+    }
+    assert len(VM.calls) == 1 and "ProcessId=7492 OR ProcessId=7860" in VM.calls[0]
+    VM.stall = True
+    assert await guest.process_info({"7492"}) == {}  # the matches are kept without names
+    assert "Could not look up" in guest.orch.notes[-1]

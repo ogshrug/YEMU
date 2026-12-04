@@ -449,7 +449,7 @@ class QemuBackend(VMBackend):
                 code, out, err = await qga.exec(shell, shell_args(shell, command), timeout=timeout)
         except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError, ValueError) as e:
             # ValueError: a reply over the stream limit (copy large guest files with pull_file instead)
-            raise GuestCommandError(f"guest agent failed: {e}") from e
+            raise GuestCommandError(f"guest agent failed: {e or type(e).__name__}") from e
         if code is None:
             raise GuestCommandError(f"timed out after {timeout}s in the guest: {command[:80]}")
         return out
