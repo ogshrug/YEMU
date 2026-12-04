@@ -22,6 +22,7 @@ def _resp(json_data=None, text="", content=b""):
     r.status_code = 200
     r.json.return_value = json_data
     r.text = text
+    r.content = content
     r.headers = {"content-length": str(len(content))}
     r.iter_content.return_value = [content]
     r.raise_for_status.return_value = None
@@ -76,21 +77,47 @@ def test_pick_asset_by_install_kind():
     assert updates.install_kind() == "pip"  # tests never run frozen
 
 
-@pytest.mark.parametrize("tamper", [False, True])
+def _signing_key(monkeypatch):
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    key = Ed25519PrivateKey.generate()
+    raw = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    monkeypatch.setattr(updates.verify_signature, "__defaults__", (base64.b64encode(raw).decode(),))
+    return lambda data: base64.b64encode(key.sign(data)).decode()
+
+
+@pytest.mark.parametrize("tamper", [False, True, "sums"])
 def test_download_update_verifies_checksum(monkeypatch, tmp_path, tamper):
+    sign = _signing_key(monkeypatch)
     payload = b"installer bytes"
-    digest = hashlib.sha256(b"something else" if tamper else payload).hexdigest()
+    digest = hashlib.sha256(b"something else" if tamper is True else payload).hexdigest()
     sums = f"{digest}  YEMU-0.7.0-windows-x64-setup.exe\n{'0' * 64}  other.zip\n"
+    signature = sign(sums.encode())
+    if tamper == "sums":  # someone who can edit the release swaps the file and its checksum, but can't re-sign
+        sums = sums.replace(digest, hashlib.sha256(b"evil").hexdigest())
 
     def get(url, **kwargs):
-        return _resp(text=sums) if url.endswith("sums") else _resp(content=payload)
+        if url.endswith("sums.sig"):
+            return _resp(text=signature)
+        return _resp(text=sums, content=sums.encode()) if url.endswith("sums") else _resp(content=payload)
 
     monkeypatch.setattr(updates.requests, "get", get)
     rel = {
         "tag": "v0.7.0",
-        "assets": {"YEMU-0.7.0-windows-x64-setup.exe": "https://dl/setup.exe", "SHA256SUMS.txt": "https://dl/sums"},
+        "assets": {
+            "YEMU-0.7.0-windows-x64-setup.exe": "https://dl/setup.exe",
+            "SHA256SUMS.txt": "https://dl/sums",
+            "SHA256SUMS.txt.sig": "https://dl/sums.sig",
+        },
     }
-    if tamper:
+    if tamper == "sums":
+        with pytest.raises(updates.UpdateError, match="not signed"):
+            updates.download_update(rel, "YEMU-0.7.0-windows-x64-setup.exe", tmp_path)
+        assert list(tmp_path.iterdir()) == []
+    elif tamper:
         with pytest.raises(updates.UpdateError, match="Checksum mismatch"):
             updates.download_update(rel, "YEMU-0.7.0-windows-x64-setup.exe", tmp_path)
         assert list(tmp_path.iterdir()) == []  # nothing unverified is left behind

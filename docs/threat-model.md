@@ -19,7 +19,7 @@ YEMU runs untrusted code on purpose. This document covers:
 
 ## Adversaries
 
-1. **The sample.** It runs as root inside the guest. Assume it is hostile, VM-aware, and actively trying to escape or tamper.
+1. **The sample.** It runs as the unprivileged `analyst` account where the VM has one (`[analysis].run_as_root` turns that off), but it may escalate to root. A `.deb` sample's install scripts always run as root. Assume it is hostile, VM-aware, and actively trying to escape or tamper.
 2. **Content the sample controls** that flows back to the host: strace logs, file names, YARA output, `/proc` data and the network capture.
 3. **Rule sources.** A compromised or malicious YARA repository could ship crafted archives or rules.
 4. **Local configuration mistakes**, for example a VM attached to a NAT or bridged network.
@@ -31,12 +31,13 @@ Out of scope: a malicious local user with access to the host account, and supply
 ```
  host (trusted)                                 guest (hostile)
  ─────────────────────────────────────────────  ─────────────────────────────
- YEMU  ──QMP (127.0.0.1)──────────────────────► QEMU process
+ YEMU  ──QMP (unix socket; 127.0.0.1 on Windows)► QEMU process
        ──QGA over virtio-serial───────────────► qemu-guest-agent (root in guest)
              · guest-file-write: sample, rules  ─►
              · guest-exec: fixed, quoted cmds   ─►
              ◄─ command output (strace logs, YARA output, /proc data)
-             ◄─ guest-file-read: capture.pcap
+             ◄─ guest-file-read: strace logs (size-capped)
+ QEMU filter-dump on the host ──► capture.pcap (QEMU backend; guest tcpdump on libvirt)
  scapy / YARA parser / report writers  ◄── parse everything above
 ```
 
@@ -44,13 +45,14 @@ Out of scope: a malicious local user with access to the host account, and supply
 
 | Risk | Mitigation |
 |---|---|
-| Sample reaches the network | The analysis network is isolated by default: libvirt network with no `<forward>`, or QEMU user-mode with `restrict=on`. NAT is used only while provisioning, before any sample exists. Every run checks the VM's interfaces and logs `CRITICAL` if any is internet- or LAN-facing. |
+| Sample reaches the network | The analysis network is isolated by default: libvirt network with no `<forward>`, or QEMU user-mode with `restrict=on`. NAT is used only while provisioning, before any sample exists. Every run checks the VM's interfaces and **aborts** if any is internet- or LAN-facing. QEMU's NAT is refused even with `allow_internet`, because it also reaches the host's loopback. On Linux and macOS, QMP and the guest agent listen on unix sockets in a private folder, not on TCP. |
 | Leftovers from an earlier sample | The VM is reverted to `clean-baseline` before every run. **If the revert fails, the analysis aborts before the sample executes.** |
 | Runaway analysis | Hard `[analysis].timeout`. The VM is always powered off in a `finally` block. There are also caps on sample size, stored events and PCAP size. |
 | Command injection through guest data | Guest paths are random per run and `shlex`-quoted. Guest file listings are only accepted if they match `strace.<pid>`. Memory-scan PIDs must be numeric. No guest-supplied string is ever interpolated into a host command. |
-| Host disk filled by the guest | The PCAP size is checked before it is pulled back. Events are capped, and guest command output is bounded by the agent's timeouts. |
+| Host disk filled by the guest | Every file pulled from the guest stops at a byte limit (strace archive, PCAP). Events are capped, and guest command output is bounded by the agent's timeouts. |
+| Tampered monitoring | Samples run unprivileged, so they can't kill strace or edit its logs (the work folder stays root's). On QEMU, the PCAP is written by QEMU on the host side of the NIC. One analysis per VM at a time (an OS file lock), so runs can't revert each other's disk. |
 | Malicious rule archive | GitHub URLs only. The commit is pinned or resolved and recorded. Downloads and individual files are size-capped. Zip-slip paths are rejected. Every rule must compile. The new set is staged and swapped in atomically. |
-| Tampered updates | App updates are downloaded only when the user confirms, and are verified against the release's `SHA256SUMS.txt`. Rule updates go through the same pinned, size-capped and zip-slip-safe sync as manual syncs. |
+| Tampered updates | App updates are downloaded only when the user confirms, and are verified against the release's `SHA256SUMS.txt`, whose Ed25519 signature must match the release key built into YEMU. Rule updates go through the same pinned, size-capped and zip-slip-safe sync as manual syncs. |
 | Guest credentials | Each VM gets a random console password, and SSH password login is off. YEMU only talks to the guest through the agent. |
 | Forged report content | Reports escape guest strings (the PDF uses ReportLab's `escape`). The GUI renders guest data as plain text, never HTML. Scoring only counts behaviour attributed to the sample's own process tree. |
 
@@ -58,10 +60,11 @@ Out of scope: a malicious local user with access to the host account, and supply
 
 - **Hypervisor escapes.** QEMU, KVM, WHPX, virtio devices, the slirp user-mode network stack and qemu-guest-agent all have had CVEs. Keep QEMU and the host OS patched. For hostile samples, use a **dedicated analysis machine** that holds no sensitive data.
 - **Host-side parsers.** scapy (PCAP), YARA and ReportLab parse attacker-influenced data on the host. A parser bug could be exploitable. Running YEMU as an unprivileged user limits the damage. Never run it as root or Administrator.
-- **Evasion.** Samples can detect VMs, strace, or the lack of a network, and then behave benignly. A `clean` verdict means "nothing observed", not "safe".
-- **Guest agent trust.** Output from the guest (strace logs, YARA hits in memory) is produced inside a compromised machine and can be forged by a root-level sample. Treat it as evidence, not proof.
-- **Update trust.** Checksums come from the same GitHub release as the files they cover. They catch corruption and tampering in transit, but not a compromised release account. Releases aren't code-signed yet (see the roadmap). The same applies to third-party rule sources such as YARA Forge: a malicious rule can cause false verdicts or slow scans, but it can't execute code on the host.
-- **Mistakes in `allow_internet`.** Setting `[network].allow_internet = true` or using NAT or bridged networks deliberately exposes live infrastructure to the sample.
+- **Evasion.** Samples can detect VMs, strace, or the fake internet (every name resolves to one address, and HTTP answers are empty), and then behave benignly. The fake internet runs as root inside the guest, so a sample that escalates can also forge its log. A `clean` verdict means "nothing observed", not "safe".
+- **Windows guests.** The sample runs with `analyst`'s limited token, and the work folder and Procmon's log are writable only by SYSTEM and Administrators. But `analyst` is an administrator (it has to be, for autologon and the install), so a UAC bypass gives the sample a full token: it can then stop Procmon, which leaves gaps rather than forged events. Defender is turned off in the guest, and the CSV parser on the host reads text the sample can influence (process names, paths, registry data). The fake internet doesn't run on Windows guests yet.
+- **Guest agent trust.** Output from the guest (strace logs, YARA hits in memory) is produced inside a compromised machine and can be forged by a sample that escalates to root. Treat it as evidence, not proof.
+- **Update trust.** A compromised GitHub account alone can't ship an update, but a stolen release signing key (the `YEMU_SIGNING_KEY` Actions secret) could. Windows binaries aren't Authenticode-signed yet (see the roadmap). The same applies to third-party rule sources such as YARA Forge: a malicious rule can cause false verdicts or slow scans, but it can't execute code on the host.
+- **Mistakes in `allow_internet`.** Setting `[network].allow_internet = true` lets samples run on a libvirt NAT or bridged network, which deliberately exposes live infrastructure to them.
 - **Shared resources.** Don't add shared folders, clipboard sharing, USB passthrough or port forwards to analysis VMs. YEMU doesn't configure any, but manual changes in virt-manager could add them.
 
 ## Responsible use

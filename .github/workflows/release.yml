@@ -65,6 +65,23 @@ jobs:
           merge-multiple: true
       - name: Checksums
         run: cd artifacts && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Sign checksums
+        # the app refuses updates whose SHA256SUMS.txt isn't signed by the key in yemu/core/updates.py
+        env:
+          YEMU_SIGNING_KEY: ${{ secrets.YEMU_SIGNING_KEY }}
+        run: |
+          test -n "$YEMU_SIGNING_KEY" || { echo "::error::the YEMU_SIGNING_KEY secret is not set"; exit 1; }
+          pip install --quiet cryptography
+          python - <<'PY'
+          import base64, os
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(os.environ["YEMU_SIGNING_KEY"]))
+          sums = open("artifacts/SHA256SUMS.txt", "rb").read()
+          open("artifacts/SHA256SUMS.txt.sig", "w").write(base64.b64encode(key.sign(sums)).decode())
+          PY
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}

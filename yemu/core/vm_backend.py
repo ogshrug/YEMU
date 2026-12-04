@@ -4,11 +4,55 @@ to this interface, so adding a backend (e.g. Hyper-V on Windows) means adding on
 subclass and registering it in create_backend().
 """
 
+import base64
 import logging
+import re
+import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 PROVISION_NETWORK = "yemu-provision"
+
+
+class GuestCommandError(RuntimeError):
+    """A guest command could not be run, or did not finish in time; its output is unknown."""
+
+
+POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+
+
+def shell_args(shell, command):
+    """argv after `shell` that runs `command`. PowerShell gets it base64-encoded, so no quoting can break it."""
+    if shell.lower().endswith("powershell.exe"):
+        return [
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+            base64.b64encode(command.encode("utf-16-le")).decode(),
+        ]
+    return ["/c" if shell.lower().endswith("cmd.exe") else "-c", command]
+
+
+def lock_vm(vm_name):
+    """An open file holding an exclusive OS lock on vm_name, or None if another run (any process) holds it.
+    Closing the file, or the process exiting, releases it."""
+    from yemu import paths
+
+    f = open(paths.locks_dir() / (re.sub(r"[^A-Za-z0-9._-]", "_", vm_name) + ".lock"), "a+b")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
 
 
 @dataclass
@@ -49,9 +93,18 @@ class VMBackend(ABC):
         """'running', 'stopped' or 'unknown'."""
         return "unknown"
 
+    def guest_os(self, vm_name):
+        """'linux' or 'windows': which analysis pipeline the VM's guest needs."""
+        return "linux"
+
     @abstractmethod
     async def verify_environment(self, vm_name):
         """Return (ok: bool, message: str)."""
+
+    # True when a guest on this backend's NAT network can reach services on the host's loopback
+    nat_reaches_host = False
+    # True when start_vm(capture=path) records the guest's traffic on the host
+    host_capture = False
 
     @abstractmethod
     async def find_internet_facing_networks(self, vm_name):
@@ -59,8 +112,9 @@ class VMBackend(ABC):
 
     # --- lifecycle ---
     @abstractmethod
-    async def start_vm(self, vm_name, display=False):
-        """display: show the VM's screen in a window, where the backend can open one itself."""
+    async def start_vm(self, vm_name, display=False, capture=None):
+        """display: show the VM's screen in a window, where the backend can open one itself.
+        capture: a host path to write the guest's network traffic to (pcap), on backends with host_capture."""
 
     @abstractmethod
     async def stop_vm(self, vm_name): ...
@@ -79,7 +133,8 @@ class VMBackend(ABC):
 
     # --- guest I/O ---
     @abstractmethod
-    async def run_command(self, vm_name, command, shell="/bin/sh"): ...
+    async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+        """The command's stdout. Raises GuestCommandError when the agent fails or the command times out."""
 
     @abstractmethod
     async def inject_file(self, vm_name, local_path, guest_path):
@@ -90,7 +145,8 @@ class VMBackend(ABC):
         return await self.inject_file(vm_name, local_path, guest_path)
 
     @abstractmethod
-    async def pull_file(self, vm_name, guest_path, local_path): ...
+    async def pull_file(self, vm_name, guest_path, local_path, max_bytes=None):
+        """Copy a guest file to the host; False (and no local file) on failure or when over max_bytes."""
 
     # --- provisioning ---
     @abstractmethod

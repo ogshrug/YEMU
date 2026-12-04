@@ -54,10 +54,10 @@ class CreateVMDialog(QDialog):
         self.distro = QComboBox()
         for key, d in CATALOG.items():
             self.distro.addItem(f"{d.label} ({d.base} family)", key)
-        if ctx.backend.name == "libvirt":
-            self.distro.addItem("Windows 11", "windows")
+        self.distro.addItem("Windows 11 (90-day evaluation, 5 GB download, ~1 hour to install)", "windows")
         self.desktop = QCheckBox("XFCE desktop that logs in by itself (slower to build and boot)")
         self.desktop.setChecked(True)
+        self.distro.currentIndexChanged.connect(lambda: self.desktop.setEnabled(self.distro.currentData() != "windows"))
         self.ram = QSpinBox()
         self.ram.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.ram.setRange(1024, 65536)

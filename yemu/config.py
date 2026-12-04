@@ -5,6 +5,7 @@ type or an unknown choice, raises ConfigError. `yemu config --init` writes a com
 """
 
 import copy
+import ipaddress
 import json
 import logging
 from typing import Any
@@ -41,7 +42,25 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "network": {
         "name": "malware-analysis",
-        "allow_internet": False,  # silence the isolation warning when True
+        "allow_internet": False,  # run samples on a VM whose network can reach out (never QEMU's NAT)
+        "fake_internet": True,  # answer the sample's DNS and TCP in the guest, and log what it asked for
+    },
+    "fakenet": {  # what the fake internet answers ([network].fake_internet turns it on); Linux guests
+        "answer_ip": "203.0.113.1",  # every name without an override resolves here (TEST-NET-3)
+        "unknown_names": "fake",  # fake: resolve to answer_ip | nxdomain: only overridden names resolve
+        "dns_ttl": 60,
+        "dns_overrides": [],  # [{name = "*.evil.example", ip = "10.6.6.6"}]; ip = "" answers NXDOMAIN
+        "tcp_ports": [],  # TCP ports sent to the fake servers; empty = every port
+        "http_status": 200,
+        "http_content_type": "text/html",
+        "http_headers": [],  # extra response headers, "Name: value"
+        "http_body": "",
+        "http_rules": [],  # [{host = "*", path = "/gate*", status = 200, content_type = "", body = ""}], first match
+        "tls": "close",  # close: drop TLS after the ClientHello | hold: keep it open until read_timeout
+        "banners": [],  # [{port = 25, text = "220 mail.example ESMTP\r\n"}], sent as soon as a client connects
+        "read_timeout": 10,  # seconds to wait for a client's first bytes
+        "capture_bytes": 64,  # bytes of each request body / raw TCP payload kept in the log
+        "max_log_mb": 5,
     },
     "analysis": {
         "execution_wait": 60,  # longest the sample runs; logs are collected as soon as everything it started exits
@@ -49,6 +68,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "max_sample_mb": 256,  # refuse larger samples
         "max_events": 20000,  # behaviour events stored per analysis (the rest are counted, not stored)
         "max_pcap_mb": 200,  # captures larger than this are not copied back to the host
+        "run_as_root": False,  # run samples as root in the guest instead of the analyst account
     },
     "scoring": {
         "yara_match": 40,
@@ -95,7 +115,34 @@ extra_args = []
 
 [network]
 name = "malware-analysis"
-allow_internet = false
+allow_internet = false      # true: run samples on a libvirt NAT network (QEMU NAT is always refused)
+fake_internet = true        # answer DNS/TCP in the guest with a fake internet and log the requests
+
+[fakenet]                   # what the fake internet answers (Linux guests); the app's Fake internet page edits it
+answer_ip = "203.0.113.1"   # names without an override resolve here
+unknown_names = "fake"      # fake | nxdomain (only overridden names resolve)
+dns_ttl = 60
+tcp_ports = []              # ports sent to the fake servers; empty = every TCP port
+http_status = 200
+http_content_type = "text/html"
+http_headers = []           # e.g. ["Server: nginx"]
+http_body = ""
+tls = "close"               # close | hold (keep TLS clients waiting until read_timeout)
+read_timeout = 10
+capture_bytes = 64          # bytes of each request body / raw payload kept in the log
+max_log_mb = 5
+# [[fakenet.dns_overrides]]
+# name = "*.evil.example"   # wildcards allowed
+# ip = "10.6.6.6"           # "" = NXDOMAIN
+# [[fakenet.http_rules]]
+# host = "*"
+# path = "/gate*"
+# status = 200
+# content_type = "text/plain"
+# body = "OK"
+# [[fakenet.banners]]
+# port = 25
+# text = "220 mail.example ESMTP\r\n"
 
 [analysis]
 execution_wait = 60         # most seconds the sample runs; collection starts early once it exits
@@ -103,6 +150,7 @@ timeout = 900               # seconds; the VM is powered off when it expires
 max_sample_mb = 256
 max_events = 20000
 max_pcap_mb = 200
+run_as_root = false         # true: run samples as root in the guest (they can then tamper with the monitoring)
 
 [scoring]
 yara_match = 40
@@ -170,6 +218,15 @@ CHOICES = {
     ("vm", "backend"): BACKENDS,
     ("qemu", "accel"): ("auto", "whpx", "kvm", "hvf", "tcg"),
     ("ui", "theme"): ("system", "light", "dark"),
+    ("fakenet", "unknown_names"): ("fake", "nxdomain"),
+    ("fakenet", "tls"): ("close", "hold"),
+}
+FAKENET_RANGES = {
+    "dns_ttl": (0, 86400),
+    "http_status": (100, 599),
+    "read_timeout": (1, 300),
+    "capture_bytes": (0, 4096),
+    "max_log_mb": (1, 100),
 }
 TYPE_NAMES = {bool: "true or false", int: "a whole number", str: "a string", list: "a list"}
 
@@ -193,11 +250,61 @@ def _validate(cfg, path):
     for (section, key), choices in CHOICES.items():
         if cfg[section][key] not in choices:
             raise ConfigError(f"{path}: [{section}].{key} = {cfg[section][key]!r} is not one of {', '.join(choices)}")
+    problem = fakenet_problem(cfg["fakenet"])
+    if problem:
+        raise ConfigError(f"{path}: [fakenet] {problem}")
     for n, entry in enumerate(cfg["rules"]["sources"], 1):
         if not isinstance(entry, dict) or entry.get("source") not in SOURCES:
             raise ConfigError(
                 f"{path}: [[rules.sources]] entry {n} must be a table with source = {' or '.join(SOURCES)}"
             )
+
+
+def _guest_ip(value, allow_empty=False):
+    """A usable answer address: IPv4, not loopback/unspecified (127/8 bypasses the redirect)."""
+    if allow_empty and value == "":
+        return True
+    try:
+        ip = ipaddress.IPv4Address(value)
+    except (ipaddress.AddressValueError, ValueError, TypeError):
+        return False
+    return not (ip.is_loopback or ip.is_unspecified or ip.is_multicast)
+
+
+def fakenet_problem(f):
+    """What is wrong with a [fakenet] table, or "" when it is usable (also used by the settings page)."""
+    if not _guest_ip(f["answer_ip"]):
+        return f"answer_ip {f['answer_ip']!r} must be an IPv4 address outside 127.0.0.0/8"
+    for key, (lo, hi) in FAKENET_RANGES.items():
+        if not lo <= f[key] <= hi:
+            return f"{key} must be between {lo} and {hi}"
+    for n, o in enumerate(f["dns_overrides"], 1):
+        if not isinstance(o, dict) or not isinstance(o.get("name"), str) or not o["name"].strip():
+            return f"DNS override {n} needs a name"
+        if not _guest_ip(o.get("ip", ""), allow_empty=True):
+            return f"DNS override {o['name']!r}: {o.get('ip')!r} is not a usable IPv4 address"
+    if not all(isinstance(p, int) and not isinstance(p, bool) and 1 <= p <= 65535 for p in f["tcp_ports"]):
+        return "tcp_ports must be port numbers (1-65535)"
+    for h in f["http_headers"]:
+        if not isinstance(h, str) or ":" not in h or "\r" in h or "\n" in h:
+            return f"HTTP header {h!r} must be one 'Name: value' line"
+    for n, r in enumerate(f["http_rules"], 1):
+        if not isinstance(r, dict):
+            return f"HTTP rule {n} must be a table"
+        status = r.get("status", 200)
+        if isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599:
+            return f"HTTP rule {n}: status must be 100-599"
+        if not all(isinstance(r.get(k, ""), str) for k in ("host", "path", "content_type", "body")):
+            return f"HTTP rule {n}: host, path, content_type and body must be strings"
+    ports = set()
+    for n, b in enumerate(f["banners"], 1):
+        port = b.get("port") if isinstance(b, dict) else None
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            return f"banner {n} needs a port (1-65535)"
+        if not isinstance(b.get("text", ""), str) or port in ports:
+            return f"banner for port {port} must be text, once per port"
+        ports.add(port)
+    return ""
 
 
 def _merge(base, override):

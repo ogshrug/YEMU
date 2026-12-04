@@ -17,13 +17,18 @@ class VMProvisioner:
         "ubuntu": "https://releases.ubuntu.com/24.04/ubuntu-24.04.1-live-server-amd64.iso",
         "mint": "https://mirrors.layeronline.com/linuxmint/stable/22/linuxmint-22-cinnamon-64bit.iso",
         "alpine": "https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/x86_64/alpine-virt-3.20.3-x86_64.iso",
-        "windows": "https://software-static.download.prss.microsoft.com/db_releases/Windows_11_Enterprise_Evaluation_Multi.iso",
+        # Windows 11 Enterprise 24H2, 90-day evaluation (one edition, so no product key or image choice)
+        "windows": "https://go.microsoft.com/fwlink/?linkid=2289031&clcid=0x409&culture=en-us&country=us",
     }
+    ISO_NAMES = {"windows": "win11-enterprise-eval-24h2.iso"}
 
     CLOUD_IMAGES = {key: d.image_url for key, d in CATALOG.items()}
 
-    VIRTIO_WIN_URL = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/latest-virtio/virtio-win.iso"
+    VIRTIO_WIN_URL = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso"
     PROCMON_URL = "https://download.sysinternals.com/files/ProcessMonitor.zip"
+    # the guest's yara must load rules compiled by the host's yara-python, so the versions match
+    VC_REDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+    YARA_WIN_URL = "https://github.com/VirusTotal/yara/releases/download/v4.5.4/yara-v4.5.4-2355-win64.zip"
 
     def __init__(self, download_dir=None):
         download_dir = str(download_dir or paths.images_dir())
@@ -69,7 +74,7 @@ class VMProvisioner:
     def download_iso(self, distro_name):
         if distro_name not in self.DISTROS:
             raise ValueError(f"Unknown distro: {distro_name}")
-        return self.download_file(self.DISTROS[distro_name])
+        return self.download_file(self.DISTROS[distro_name], self.ISO_NAMES.get(distro_name))
 
     def download_cloud_image(self, distro_name):
         if distro_name not in self.CLOUD_IMAGES:
@@ -81,6 +86,13 @@ class VMProvisioner:
 
     def download_procmon(self):
         return self.download_file(self.PROCMON_URL, "ProcessMonitor.zip")
+
+    def download_yara_windows(self):
+        return self.download_file(self.YARA_WIN_URL, "yara-v4.5.4-win64.zip")
+
+    def download_vc_redist(self):
+        """Microsoft's Visual C++ runtime installer; yara64.exe won't start without it."""
+        return self.download_file(self.VC_REDIST_URL, "vc_redist.x64.exe")
 
     @staticmethod
     def _find_mkisofs():
@@ -137,8 +149,8 @@ class VMProvisioner:
         out_path = os.path.join(str(paths.vm_storage_dir()), f"{vm_name}-cloud-init.iso")
         return self._build_iso(files, "cidata", out_path)
 
-    def create_windows_auto_iso(self, vm_name):
-        files = {"Autounattend.xml": self.generate_autounattend_xml().encode()}
+    def create_windows_auto_iso(self, vm_name, virtio_disk=False):
+        files = {"Autounattend.xml": self.generate_autounattend_xml(virtio_disk).encode()}
         out_path = os.path.join(str(paths.vm_storage_dir()), f"{vm_name}-windows-auto.iso")
         return self._build_iso(files, "OEMDRIVERS", out_path)
 
@@ -171,117 +183,23 @@ class VMProvisioner:
         }
         return yaml.dump(config, sort_keys=False)
 
-    def generate_autounattend_xml(self):
-        return """<?xml version="1.0" encoding="utf-8"?>
-<unattend xmlns="urn:schemas-microsoft-com:unattend">
-    <settings pass="windowsPE">
-        <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-            <DiskConfiguration>
-                <Disk wcm:action="add">
-                    <DiskID>0</DiskID>
-                    <WillWipeDisk>true</WillWipeDisk>
-                    <CreatePartitions>
-                        <CreatePartition wcm:action="add">
-                            <Order>1</Order>
-                            <Type>Primary</Type>
-                            <Size>500</Size>
-                        </CreatePartition>
-                        <CreatePartition wcm:action="add">
-                            <Order>2</Order>
-                            <Type>Primary</Type>
-                            <Extend>true</Extend>
-                        </CreatePartition>
-                    </CreatePartitions>
-                    <ModifyPartitions>
-                        <ModifyPartition wcm:action="add">
-                            <Order>1</Order>
-                            <PartitionID>1</PartitionID>
-                            <Label>System</Label>
-                            <Format>NTFS</Format>
-                        </ModifyPartition>
-                        <ModifyPartition wcm:action="add">
-                            <Order>2</Order>
-                            <PartitionID>2</PartitionID>
-                            <Label>Windows</Label>
-                            <Format>NTFS</Format>
-                        </ModifyPartition>
-                    </ModifyPartitions>
-                </Disk>
-            </DiskConfiguration>
-            <ImageInstall>
-                <OSImage>
-                    <InstallTo>
-                        <DiskID>0</DiskID>
-                        <PartitionID>2</PartitionID>
-                    </InstallTo>
-                    <WillShowUI>OnError</WillShowUI>
-                </OSImage>
-            </ImageInstall>
-            <UserData>
-                <AcceptEula>true</AcceptEula>
-                <FullName>Malware Analyst</FullName>
-                <Organization>Sandbox</Organization>
-            </UserData>
-            <DriverPaths>
+    def generate_autounattend_xml(self, virtio_disk=False):
+        """virtio_disk: the VM's disk is virtio (libvirt), so Setup needs the virtio-win storage driver; it looks
+        for it on every CD drive letter, since the order of the drives isn't fixed."""
+        drivers = ""
+        if virtio_disk:
+            paths_xml = "".join(
+                f"""
                 <PathAndCredentials wcm:action="add">
-                    <Path>E:\\amd64\\w11</Path>
-                </PathAndCredentials>
-            </DriverPaths>
-        </component>
-        <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-            <SetupUILanguage>
-                <UILanguage>en-US</UILanguage>
-            </SetupUILanguage>
-            <InputLocale>en-US</InputLocale>
-            <SystemLocale>en-US</SystemLocale>
-            <UILanguage>en-US</UILanguage>
-            <UserLocale>en-US</UserLocale>
-        </component>
-    </settings>
-    <settings pass="oobeSystem">
-        <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-            <UserAccounts>
-                <LocalAccounts>
-                    <LocalAccount wcm:action="add">
-                        <Password>
-                            <Value>{password}</Value>
-                            <PlainText>true</PlainText>
-                        </Password>
-                        <Description>Analyst Account</Description>
-                        <DisplayName>Analyst</DisplayName>
-                        <Group>Administrators</Group>
-                        <Name>analyst</Name>
-                    </LocalAccount>
-                </LocalAccounts>
-            </UserAccounts>
-            <AutoLogon>
-                <Password>
-                    <Value>{password}</Value>
-                    <PlainText>true</PlainText>
-                </Password>
-                <Enabled>true</Enabled>
-                <Username>analyst</Username>
-            </AutoLogon>
-            <FirstLogonCommands>
-                <SynchronousCommand wcm:action="add">
-                    <CommandLine>powershell -ExecutionPolicy Bypass -Command "Get-ChildItem -Path D:\\, E:\\, F:\\ -Include virtio-win-guest-tools.exe -Recurse | ForEach-Object { & $_ /S }"</CommandLine>
-                    <Description>Install VirtIO Guest Tools (includes Guest Agent)</Description>
-                    <Order>1</Order>
-                </SynchronousCommand>
-            </FirstLogonCommands>
-            <OOBE>
-                <HideEULAPage>true</HideEULAPage>
-                <HideLocalAdministrationPage>true</HideLocalAdministrationPage>
-                <HideOEMRegistrationPage>true</HideOEMRegistrationPage>
-                <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
-                <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
-                <NetworkLocation>Work</NetworkLocation>
-                <ProtectYourPC>3</ProtectYourPC>
-            </OOBE>
-        </component>
-    </settings>
-</unattend>
-""".replace("{password}", self.guest_password)
+                    <Path>{letter}:\\amd64\\w11</Path>
+                </PathAndCredentials>"""
+                for letter in "DEFG"
+            )
+            drivers = f"""
+            <DriverPaths>{paths_xml}
+            </DriverPaths>"""
+        template = (paths.PACKAGE_DIR / "guest" / "autounattend.xml").read_text(encoding="utf-8")
+        return template.replace("{password}", self.guest_password).replace("{driver_paths}", drivers)
 
     @classmethod
     def render_libvirt_xml(cls, spec):
@@ -295,6 +213,7 @@ class VMProvisioner:
             virtio_win_path=spec.virtio_win_path,
             windows_auto_path=spec.windows_auto_path,
             network_name=spec.network,
+            os_type=spec.os_type,
         )
 
     @staticmethod
@@ -308,6 +227,7 @@ class VMProvisioner:
         virtio_win_path=None,
         windows_auto_path=None,
         network_name="malware-analysis",
+        os_type="linux",
     ):
         allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
         if not vm_name or any(c not in allowed for c in vm_name):
@@ -345,6 +265,7 @@ class VMProvisioner:
         return f"""
         <domain type='kvm'>
           <name>{vm_name}</name>
+          <description>yemu-os:{os_type}</description>
           <memory unit='MiB'>{ram_mb}</memory>
           <vcpu placement='static'>{cpu_count}</vcpu>
           <os>

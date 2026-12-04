@@ -1,0 +1,105 @@
+"""
+Process Monitor CSV (default columns) -> YEMU behaviour events, for Windows guests.
+
+Only the sample's process tree is kept: the processes whose command line names the sample, and everything
+they start. Events use the same shapes as the strace parser (process/file/network), plus "registry".
+"""
+
+import csv
+import re
+from datetime import datetime
+
+TIME = re.compile(r"(\d+):(\d+):(\d+)(?:\.(\d+))?\s*([AP]M)?", re.I)
+CREATED = re.compile(r"Disposition: (?:Create|OverwriteIf|Overwrite|Supersede)\b|OpenResult: (?:Created|Overwritten)")
+WRITE_ACCESS = re.compile(r"Desired Access: [^,]*(?:Write|Generic All|Append)", re.I)
+CHILD = re.compile(r"PID: (\d+), Command line: (.*)$")
+START = re.compile(r"Parent PID: (\d+), Command line: (.*?)(?:, Current directory: |$)")
+RENAMED = re.compile(r"FileName: (.*?)(?:, |$)")
+REG_DATA = re.compile(r"Data: (.*)$")
+
+
+def _epoch(time_of_day, day):
+    m = TIME.match(time_of_day or "")
+    if not m:
+        return 0.0
+    h, mi, s, frac, ampm = m.groups()
+    h = int(h) % 12 + (12 if (ampm or "").upper() == "PM" else 0) if ampm else int(h)
+    stamp = datetime(day.year, day.month, day.day, h, int(mi), int(s)).timestamp()
+    return stamp + float(f"0.{frac}") if frac else stamp
+
+
+def parse_procmon_csv(lines, sample_path, day=None):
+    """lines: the CSV text, line by line; sample_path: the sample's path in the guest; day: the run's date."""
+    day = day or datetime.now()
+    needle = sample_path.lower()
+    procs: dict[str, dict] = {}  # pid -> process_name, exe_path, cmdline, ppid (sample tree only)
+    seen = set()  # (pid, action, path): one event per file or key per process, not per call
+    events = []
+
+    def add(base, etype, action, target, **extra):
+        key = (base["pid"], action, target)
+        if key not in seen:
+            seen.add(key)
+            events.append({**base, "type": etype, "action": action, "path": target, **extra})
+
+    for row in csv.DictReader(lines):
+        op, pid = row.get("Operation", ""), row.get("PID", "")
+        path, result, detail = row.get("Path", "") or "", row.get("Result", ""), row.get("Detail", "") or ""
+        if op == "Process Start":
+            m = START.search(detail)
+            cmdline = m.group(2) if m else ""
+            if pid not in procs and needle in cmdline.lower():  # a root: started on the sample
+                procs[pid] = {"ppid": m.group(1) if m else "unknown", "cmdline": cmdline}
+            if pid in procs:
+                procs[pid]["process_name"] = row.get("Process Name", "")
+                if row.get("Image Path"):  # not a default column; Process Create rows give it otherwise
+                    procs[pid]["exe_path"] = row["Image Path"]
+            continue
+        if pid not in procs:
+            continue
+        proc = procs[pid]
+        base = {
+            "pid": pid,
+            "ppid": proc.get("ppid", "unknown"),
+            "process_name": proc.get("process_name") or row.get("Process Name", ""),
+            "exe_path": proc.get("exe_path", "") or "[unreadable]",
+            "cmdline": proc.get("cmdline", ""),
+            "timestamp": _epoch(row.get("Time of Day", ""), day),
+            "syscall": op,
+            "raw": f"{op} {path} {detail}"[:400],
+        }
+        if result and result != "SUCCESS":
+            base["result"] = result
+
+        if op == "Process Create":
+            m = CHILD.search(detail)
+            if m and result == "SUCCESS":
+                procs[m.group(1)] = {"ppid": pid, "cmdline": m.group(2), "exe_path": path}
+            add(base, "process", "execute", path, cmdline=m.group(2) if m else path)
+        elif op == "CreateFile":
+            if CREATED.search(detail):
+                add(base, "file", "write", path, created=True)
+            elif WRITE_ACCESS.search(detail):
+                add(base, "file", "write", path)
+            else:
+                add(base, "file", "open", path)
+        elif op == "WriteFile":
+            add(base, "file", "write", path)
+        elif op.startswith("SetDispositionInformation") and ("Delete: True" in detail or "DELETE" in detail):
+            add(base, "file", "delete", path)
+        elif op.startswith("SetRenameInformation"):
+            m = RENAMED.search(detail)
+            add(base, "file", "rename", m.group(1) if m else path, src=path)
+        elif op == "RegSetValue":
+            m = REG_DATA.search(detail)
+            add(base, "registry", "set", path, data=(m.group(1) if m else "")[:200])
+        elif op == "RegCreateKey" and "REG_CREATED_NEW_KEY" in detail:
+            add(base, "registry", "create", path)
+        elif op in ("RegDeleteValue", "RegDeleteKey"):
+            add(base, "registry", "delete", path)
+        elif op in ("TCP Connect", "UDP Send") and " -> " in path:
+            dst = path.split(" -> ", 1)[1]
+            ip, _, port = dst.rpartition(":")
+            proto = "tcp" if op.startswith("TCP") else "udp"
+            add(base, "network", "connect", dst, dst_ip=ip, dst_port=port, proto=proto, source="procmon")
+    return events

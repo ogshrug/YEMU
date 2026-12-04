@@ -1,6 +1,7 @@
 import asyncio
 import html
 import json
+from datetime import datetime
 from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QTimer, Signal
@@ -137,10 +138,12 @@ def _table(headers, stretch_col):
 
 
 def _clock(ts):
-    """strace -tt stamps are seconds since midnight; show them as wall-clock time."""
+    """Event times as wall-clock time: epoch seconds (strace -ttt), or seconds since midnight (older -tt runs)."""
     ts = float(ts or 0)
     if ts < 1000:  # pipeline-relative markers (e.g. "Execution started")
         return f"+{ts:.3f}s"
+    if ts >= 86400:
+        return datetime.fromtimestamp(ts).strftime("%H:%M:%S.%f")[:-3]
     h, rem = divmod(ts, 3600)
     m, s = divmod(rem, 60)
     return f"{int(h):02d}:{int(m):02d}:{s:06.3f}"
@@ -264,7 +267,7 @@ class ReportPage(QWidget):
         self.b_search.setPlaceholderText("Filter events (path, command, IP...)")
         self.b_search.setClearButtonEnabled(True)
         self.b_type = QComboBox()
-        self.b_type.addItems(["All types", "process", "file", "network"])
+        self.b_type.addItems(["All types", "process", "file", "registry", "network"])
         bar.addWidget(self.b_search, 1)
         bar.addWidget(self.b_type)
         bl.addLayout(bar)

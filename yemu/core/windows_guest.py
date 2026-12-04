@@ -1,0 +1,218 @@
+"""
+The analysis pipeline for Windows guests: the sample runs as the logged-in `analyst` (through a scheduled
+task, so it gets the desktop session and a limited token) while Process Monitor records everything; the
+Procmon log is then reduced to the sample's process tree on the host. Guest commands are PowerShell, run
+by the guest agent as SYSTEM.
+"""
+
+import asyncio
+import io
+import os
+import secrets
+import zipfile
+from datetime import datetime
+
+from yemu import paths
+from yemu.core.vm_backend import POWERSHELL, GuestCommandError
+
+CMD = r"C:\Windows\System32\cmd.exe"
+TOOLS = r"C:\yemu-tools"
+PROCMON = TOOLS + r"\Procmon64.exe"
+YARA = TOOLS + r"\yara64.exe"
+MAX_TRACE_MB = 512
+SCAN_TIMEOUT = 300  # per process: a browser-sized process against the full rule set takes minutes
+PRELUDE = "$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+SCRIPT_HOSTS = {
+    ".ps1": ("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File {}"),
+    ".bat": ("cmd.exe", "/c {}"),
+    ".cmd": ("cmd.exe", "/c {}"),
+    ".js": ("wscript.exe", "{}"),
+    ".jse": ("wscript.exe", "{}"),
+    ".vbs": ("wscript.exe", "{}"),
+    ".vbe": ("wscript.exe", "{}"),
+    ".wsf": ("wscript.exe", "{}"),
+    ".hta": ("mshta.exe", "{}"),
+    ".msi": ("msiexec.exe", "/i {} /qn"),
+    ".dll": ("rundll32.exe", "{},#1"),
+}
+# PIDs started on the sample (its path is in their command line) plus all their descendants, still running
+TREE_PIDS = (
+    "$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CommandLine; "
+    "$ids = @($all | Where-Object { $_.CommandLine -and $_.CommandLine.ToLower().Contains({sample}) } "
+    "| ForEach-Object ProcessId); "
+    "do { $n = $ids.Count; "
+    "$ids = @($ids + @($all | Where-Object { $ids -contains $_.ParentProcessId } | ForEach-Object ProcessId) "
+    "| Select-Object -Unique) } while ($ids.Count -gt $n); "
+    "$ids -join ' '"
+)
+ANALYST_LOGGED_ON = "@(Get-Process explorer -IncludeUserName | Where-Object UserName -like '*\\analyst').Count"
+
+
+def q(value):
+    """A PowerShell single-quoted string."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def pe_kind(path):
+    """'exe', 'dll' or '' (not a PE file)."""
+    with open(path, "rb") as f:
+        head = f.read(4096)
+    if head[:2] != b"MZ" or len(head) < 64:
+        return ""
+    pe = int.from_bytes(head[0x3C:0x40], "little")
+    if head[pe : pe + 4] != b"PE\0\0":
+        return "exe"  # an MZ stub without a readable PE header still goes to the loader
+    return "dll" if int.from_bytes(head[pe + 22 : pe + 24], "little") & 0x2000 else "exe"
+
+
+def setup_paths(run):
+    """Windows paths for this run; a PE without a matching extension gets one, or Windows won't run it."""
+    run.workdir = rf"C:\yemu-{secrets.token_hex(4)}"
+    name = run.guest_sample.rsplit("/", 1)[-1]
+    kind = pe_kind(run.sample_path)
+    if kind and not name.lower().endswith(f".{kind}"):
+        name += f".{kind}"
+    run.kind = "windows"
+    run.guest_sample = rf"{run.workdir}\{name}"
+    run.guest_rules = rf"{run.workdir}\rules.yarc"
+    run.trace = rf"{run.workdir}\trace"
+
+
+def launch(sample):
+    """(program, arguments) that run the sample the way a user opening it would."""
+    host = SCRIPT_HOSTS.get(os.path.splitext(sample)[1].lower())
+    return (host[0], host[1].format(f'"{sample}"')) if host else (sample, "")
+
+
+class WindowsGuest:
+    def __init__(self, orch, run):
+        self.orch, self.run = orch, run
+
+    async def ps(self, script, timeout=60):
+        vm = self.orch.vm_manager
+        return await vm.run_command(self.run.guest_os, PRELUDE + script, shell=POWERSHELL, timeout=timeout)
+
+    async def tree_pids(self):
+        out = await self.ps(TREE_PIDS.replace("{sample}", q(self.run.guest_sample.lower())))
+        return [p for p in out.split() if p.isdigit()]
+
+    # ------------------------------------------------------------------ stages
+    async def inject(self):
+        from yemu.core.orchestrator import AnalysisAborted
+
+        run, w = self.run, q(self.run.workdir)
+        # SYSTEM and Administrators own the folder; the sample (a limited token) can read itself, not the log
+        await self.ps(
+            f"New-Item -ItemType Directory -Force {w} | Out-Null; "
+            f"icacls {w} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "
+            "'*S-1-5-32-545:(OI)(CI)RX' | Out-Null"
+        )
+        if not await self.orch.vm_manager.inject_file_via_agent(run.guest_os, run.sample_path, run.guest_sample):
+            raise AnalysisAborted("Failed to copy the sample into the VM.")
+        digest = await self.ps(f"(Get-FileHash -Algorithm SHA256 -LiteralPath {q(run.guest_sample)}).Hash")
+        if digest.strip().lower() != run.sha256:
+            raise AnalysisAborted("The sample copied into the VM does not match the original (SHA-256 differs).")
+
+    async def manual(self):
+        """The VM stays up for hands-on analysis: give the analyst account a fresh password."""
+        password = secrets.token_urlsafe(9)
+        await self.ps(f"net user analyst {q(password)} | Out-Null")
+        return "analyst", password
+
+    async def execute(self):
+        run = self.run
+        self.orch._notify_ui("Executing sample with Procmon monitoring...")
+        # the sample starts in the analyst's desktop session, so wait for the automatic logon to finish
+        for _ in range(60):
+            if (await self.ps(ANALYST_LOGGED_ON)).strip() not in ("", "0"):
+                break
+            await asyncio.sleep(2)
+        else:
+            self.orch._notify_ui("The analyst account isn't logged on; the sample may fail to start.", "WARN")
+        procmon = q(PROCMON)
+        await self.ps(
+            f"Start-Process {procmon} -ArgumentList '/AcceptEula','/Quiet','/Minimized','/BackingFile',"
+            f"{q(run.trace + '.pml')}; Start-Process {procmon} -ArgumentList '/WaitForIdle' -Wait",
+            timeout=120,
+        )
+        program, arguments = launch(run.guest_sample)
+        task = q(f"yemu-{secrets.token_hex(4)}")
+        await self.ps(
+            f"$a = New-ScheduledTaskAction -Execute {q(program)} -WorkingDirectory {q(run.workdir)}"
+            + (f" -Argument {q(arguments)}; " if arguments else "; ")
+            + "$p = New-ScheduledTaskPrincipal -UserId 'analyst' -LogonType Interactive -RunLevel Limited; "
+            "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+            "-ExecutionTimeLimit ([TimeSpan]::Zero); "
+            f"Register-ScheduledTask -TaskName {task} -Action $a -Principal $p -Settings $s -Force | Out-Null; "
+            f"Start-ScheduledTask -TaskName {task}"
+        )
+        run.launched = asyncio.get_running_loop().time()
+
+    async def wait_for_exit(self):
+        loop, wait = asyncio.get_running_loop(), self.orch.config["analysis"]["execution_wait"]
+        await asyncio.sleep(3)  # the task takes a moment to start the process
+        while loop.time() < self.run.launched + wait and await self.tree_pids():
+            await asyncio.sleep(3)
+
+    async def memory_scan(self):
+        run, orch = self.run, self.orch
+        orch._notify_ui("Running in-guest YARA memory scan...")
+        pids = (await self.tree_pids())[: orch.MAX_SCAN_PIDS]
+        if not pids:
+            orch._notify_ui("The sample's processes had already exited; nothing left in memory to scan.")
+            return
+        if not await orch.push_rules(run):
+            return
+        errors = rf"{run.workdir}\yara.err"
+        scan = f"{YARA} -C --print-meta --print-strings {run.guest_rules}"
+        output = []
+        for pid in pids:  # one at a time, so a process that hangs or dies only loses its own scan
+            try:
+                output.append(
+                    await orch.vm_manager.run_command(
+                        run.guest_os, f"{scan} {pid} 2>>{errors}", shell=CMD, timeout=SCAN_TIMEOUT
+                    )
+                )
+            except GuestCommandError as e:
+                orch._notify_ui(f"Memory scan of PID {pid} failed: {e}", "WARN")
+        err = (await self.ps(f"Get-Content -TotalCount 3 {q(errors)} -ErrorAction SilentlyContinue")).strip()
+        if err:
+            orch._notify_ui(f"YARA reported errors in the guest: {err}", "WARN")
+        run.memory_matches = orch.yara_engine.parse_yara_cli_output("\n".join(output))
+        for match in run.memory_matches:
+            match["source"] = "memory"
+            pid = str(match.get("pid", ""))
+            if pid.isdigit():
+                info = await self.ps(
+                    f"$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; "
+                    "$p.Name; $p.ExecutablePath; $p.CommandLine"
+                )
+                name, exe, cmd = [*info.splitlines(), "", "", ""][:3]
+                match.update(
+                    process_name=name or "[unreadable]", exe_path=exe or "[unreadable]", cmdline=cmd or "[unreadable]"
+                )
+            orch._notify_ui(f"YARA Memory Match: {match['rule']} (PID: {match['pid']})", "WARN")
+        await orch.db.add_events(run.analysis_id, [("yara", 0, "WARN", m) for m in run.memory_matches])
+
+    async def collect(self):
+        from yemu.core.procmon import parse_procmon_csv
+
+        run, orch = self.run, self.orch
+        pml, csv_path, archive, procmon = run.trace + ".pml", run.trace + ".csv", run.trace + ".zip", q(PROCMON)
+        await self.ps(
+            f"Start-Process {procmon} -ArgumentList '/Terminate' -Wait; "
+            f"Start-Process {procmon} -Wait -ArgumentList '/AcceptEula','/Quiet','/Minimized',"
+            f"'/OpenLog',{q(pml)},'/SaveAs',{q(csv_path)}; "
+            f"Compress-Archive -Force -LiteralPath {q(csv_path)} -DestinationPath {q(archive)}",
+            timeout=900,
+        )
+        local = str(paths.captures_dir() / f"{run.analysis_id}-procmon.zip")
+        if not await orch.vm_manager.pull_file(run.guest_os, archive, local, max_bytes=MAX_TRACE_MB << 20):
+            raise RuntimeError("could not copy the Procmon log out of the guest")
+
+        def parse():
+            with zipfile.ZipFile(local) as zf, zf.open(zf.namelist()[0]) as f:
+                text = io.TextIOWrapper(f, encoding="utf-8-sig", errors="replace")
+                return parse_procmon_csv(text, run.guest_sample, datetime.now())
+
+        run.events = await asyncio.to_thread(parse)

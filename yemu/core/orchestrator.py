@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import re
@@ -13,26 +14,44 @@ from typing import Any
 from yemu import config as yemu_config
 from yemu import paths
 from yemu.core import heuristics
-from yemu.core.vm_backend import create_backend
+from yemu.core.vm_backend import GuestCommandError, create_backend, lock_vm
+from yemu.core.windows_guest import WindowsGuest, setup_paths
 
 q = shlex.quote
+FAKENET_SCRIPT = paths.PACKAGE_DIR / "guest" / "fakenet.py"
 STRACE_LOG = re.compile(r"^strace\.(\d+)$")
 MAX_SCAN_PIDS = 10
 MAX_CHANGED_FILES = 5000
 MAX_STRACE_MB = 1024
-STRACE = "strace -ff -tt -s 256"
+STRACE = "strace -ff -ttt -s 256"  # -ttt: epoch times, which don't wrap at midnight
+# every outgoing TCP connection and DNS query goes to yemu/guest/fakenet.py. The dummy default route lets
+# connect() reach the nat hook on a guest whose isolated network has no route out; systemd-resolved is pointed
+# at the fake DNS directly (its upstream is often IPv6), other resolvers are caught by the UDP 53 redirect.
+FAKENET = (
+    "{ ip link add yemu0 type dummy; ip link set yemu0 up && ip route replace default dev yemu0 && "
+    "nft add table ip yemu && nft 'add chain ip yemu out { type nat hook output priority -100; }' && "
+    "nft add rule ip yemu out ip daddr 127.0.0.0/8 return && "
+    "nft add rule ip yemu out udp dport 53 redirect to :5353 && "
+    "nft add rule ip yemu out {tcp_match} redirect to :8080; "
+    "if command -v resolvectl >/dev/null; then for i in $(ls /sys/class/net); do "
+    "resolvectl dns $i 127.0.0.1:5353; resolvectl domain $i '~.'; done; resolvectl flush-caches; fi; } "
+    "2>&1 | tail -n 3; "
+    "nft list table ip yemu >/dev/null 2>&1 && echo ok"
+)
 # left out of the filesystem diff: virtual filesystems and YEMU's own work folder
 DIFF_PRUNE = ("/proc", "/sys", "/dev", "/run", "/tmp/yemu-*", "/var/lib/apt/lists", "/var/log/journal")
 
 
-# with a desktop logged in, a package's programs start in that session as the analyst (GUI apps need a display,
-# and some, like VS Code, refuse to run as root); without one they run as root with no display
-DESKTOP_SESSION = (
-    "as_user=; session=; if [ -S /tmp/.X11-unix/X0 ] && id -u analyst >/dev/null 2>&1; then "
-    "uid=$(id -u analyst); as_user='-u analyst'; "
-    "session=\"env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst "
+# samples (and a package's programs) run as the unprivileged analyst where the VM has one: root in the guest
+# could tamper with strace, yara and the logs. With a desktop logged in they also join that session (GUI apps
+# need a display, and some, like VS Code, refuse to run as root). Sets $as_user and $session for strace.
+AS_ANALYST = (
+    "as_user=; session=; if id -u analyst >/dev/null 2>&1; then "
+    "uid=$(id -u analyst); as_user='-u analyst'; session='env HOME=/home/analyst'; "
+    "[ -S /tmp/.X11-unix/X0 ] && session=\"env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst "
     "XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus\"; fi; "
 )
+AS_ROOT = "as_user=; session=; "
 
 
 def sample_kind(path):
@@ -90,6 +109,11 @@ def _read_strace_archive(path):
     return sorted(logs, key=lambda log: int(log[1]))
 
 
+def fake_ips(fcfg):
+    """Addresses the fake internet hands out: connecting to one means the sample tried to reach out."""
+    return {fcfg["answer_ip"], heuristics.FAKE_IP} | {o["ip"] for o in fcfg["dns_overrides"] if o.get("ip")}
+
+
 def _event_rank(e):
     """Lower is kept first: processes, network and sensitive files, then file changes, then reads, then failed
     calls."""
@@ -137,9 +161,15 @@ class _Run:
         self.guest_rules = f"{self.workdir}/rules.yarc"
         self.marker = f"{self.workdir}/.started"  # its ctime marks the start for the filesystem diff
         self.launched = 0.0  # loop time the sample (or the package's programs) started
+        self.host_pcap = None  # set when the backend captures traffic outside the guest
+        self.fakenet = False  # the fake internet is answering in the guest
+        self.fakenet_log = f"{self.workdir}/fakenet.log"
+        self.windows = None  # a WindowsGuest when the VM runs Windows
 
 
 class Orchestrator:
+    MAX_SCAN_PIDS = MAX_SCAN_PIDS
+
     def __init__(self, db, vm_manager=None, ui_callback=None, config=None):
         self.db = db
         self.config = config or yemu_config.load()
@@ -181,6 +211,18 @@ class Orchestrator:
             )
             return None
 
+        # two runs on one VM would revert its disk under each other, including runs from another process
+        lock = lock_vm(guest_os)
+        if lock is None:
+            self._notify_ui(f"{guest_os} is busy with another analysis; wait for it to finish.", "CRITICAL")
+            return None
+        try:
+            return await self._run(run)
+        finally:
+            lock.close()
+
+    async def _run(self, run):
+        acfg = self.config["analysis"]
         await self._static_scan(run)
         if not await self._create_records(run):
             return None
@@ -197,6 +239,9 @@ class Orchestrator:
             except AnalysisAborted as e:
                 status, error = "failed", str(e)
                 self._notify_ui(f"Analysis aborted: {e}", "CRITICAL")
+            except asyncio.CancelledError:
+                status, error = "interrupted", "The analysis was cancelled"
+                raise
             except Exception as e:
                 status, error = "failed", f"{type(e).__name__}: {e}"
                 self.logger.exception("Analysis failed")
@@ -211,7 +256,7 @@ class Orchestrator:
                 # always power off, whatever happened above; the next run reverts anyway
                 self._notify_ui("Cleaning up VM...")
                 try:
-                    await self.vm_manager.stop_vm(guest_os)
+                    await self.vm_manager.stop_vm(run.guest_os)
                 except Exception as stop_err:
                     self._notify_ui(f"Failed to stop VM: {stop_err}", "CRITICAL")
             await self.db.update_analysis(run.analysis_id, finished_at=datetime.now(), status=status, error=error)
@@ -258,11 +303,14 @@ class Orchestrator:
         if run.run_gui:
             self._notify_ui("Opening VM GUI...")
             # the console password is only shown once at VM creation; set a fresh one for this session
-            password = secrets.token_urlsafe(9)
-            # VMs from the catalog have an analyst account; older ones only the image's default user
-            user = "analyst" if (await self._cmd(run, "id -u analyst 2>/dev/null")).strip() else "ubuntu"
-            await self._cmd(run, f"echo {q(user + ':' + password)} | chpasswd")
-            await self._cmd(run, f"chmod 755 {q(run.workdir)} && chmod 644 {q(run.guest_sample)}")
+            if run.windows:
+                user, password = await run.windows.manual()
+            else:
+                password = secrets.token_urlsafe(9)
+                # VMs from the catalog have an analyst account; older ones only the image's default user
+                user = "analyst" if (await self._cmd(run, "id -u analyst 2>/dev/null")).strip() else "ubuntu"
+                await self._cmd(run, f"echo {q(user + ':' + password)} | chpasswd")
+                await self._cmd(run, f"chmod 755 {q(run.workdir)} && chmod 644 {q(run.guest_sample)}")
             await self.vm_manager.open_gui(run.guest_os)
             self._notify_ui(
                 f"Manual analysis started. VM will remain open. Log in as {user} / {password}; "
@@ -272,7 +320,32 @@ class Orchestrator:
             run.keep_vm = True
             await self.db.update_analysis(run.analysis_id, verdict="manual", yara_matches=run.static_matches)
             return
+        if run.windows:
+            if run.run_pcap and not run.host_pcap:
+                self._notify_ui("Packet capture on Windows guests needs the QEMU backend; skipping it.", "WARN")
+            if self.config["network"]["fake_internet"]:
+                self._notify_ui("The fake internet isn't available on Windows guests yet; the sample runs offline.")
+            await self.db.add_event(run.analysis_id, "process", 0.1, "INFO", {"msg": "Execution started"})
+            await run.windows.execute()
+            await run.windows.wait_for_exit()
+            try:
+                await run.windows.memory_scan()
+            except Exception as e:
+                self._notify_ui(f"Memory scan failed: {e}", "WARN")
+            self._notify_ui("Collecting behavioral logs...")
+            if run.host_pcap:
+                await self._collect_pcap(run, self.config["analysis"]["max_pcap_mb"])
+            try:
+                await run.windows.collect()
+                await self._store_events(run, len({e["pid"] for e in run.events}))
+            except Exception as e:
+                self._notify_ui(f"Procmon collection failed: {e}", "WARN")
+            if not run.events:
+                self._notify_ui("Procmon saw nothing from the sample; it may not have started.", "WARN")
+            return
         await self._execute(run)
+        await self._wait_for_exit(run)
+        # after the wait, so unpacked or injected code is in memory; long-lived processes are what's left
         await self._memory_scan(run)
         await self._collect(run)
 
@@ -283,15 +356,15 @@ class Orchestrator:
         if not ok:
             raise AnalysisAborted(f"VM verification failed: {msg}")
 
-        exposed = (
-            await vm.find_internet_facing_networks(run.guest_os) if hasattr(vm, "find_internet_facing_networks") else []
-        )
-        if exposed and not self.config["network"]["allow_internet"]:
-            self._notify_ui(
-                f"WARNING: {run.guest_os} is not isolated ({', '.join(exposed)} can reach the host "
-                "LAN/internet). Samples may contact live infrastructure.",
-                "CRITICAL",
-            )
+        exposed = await vm.find_internet_facing_networks(run.guest_os)
+        if exposed:
+            where = f"{run.guest_os} is not isolated ({', '.join(exposed)} can reach the host LAN/internet)"
+            if vm.nat_reaches_host:
+                # QEMU's NAT also reaches the host's own loopback services: never detonate there
+                raise AnalysisAborted(f"{where}. Move it to the isolated network first (rebuild the VM).")
+            if not self.config["network"]["allow_internet"]:
+                raise AnalysisAborted(f"{where}. Set [network].allow_internet = true to run samples online.")
+            self._notify_ui(f"WARNING: {where}. Samples may contact live infrastructure.", "CRITICAL")
 
         self._notify_ui(f"Reverting VM to snapshot {run.snapshot}...")
         try:
@@ -301,7 +374,10 @@ class Orchestrator:
             raise AnalysisAborted(f"Could not revert to snapshot '{run.snapshot}': {e}") from e
 
         self._notify_ui("Starting VM...")
-        if not await vm.start_vm(run.guest_os, display=run.run_gui):
+        if run.run_pcap and vm.host_capture:
+            # captured by QEMU on the host side of the NIC, where nothing in the guest can stop or edit it
+            run.host_pcap = str(paths.captures_dir() / f"{run.analysis_id}.pcap")
+        if not await vm.start_vm(run.guest_os, display=run.run_gui, capture=run.host_pcap):
             raise AnalysisAborted("Failed to start VM.")
 
         self._notify_ui("Waiting for guest agent...")
@@ -309,6 +385,11 @@ class Orchestrator:
             raise AnalysisAborted("The guest agent did not respond; cannot control the VM.")
 
         self._notify_ui("Injecting sample into VM...")
+        if vm.guest_os(run.guest_os) == "windows":
+            setup_paths(run)
+            run.windows = WindowsGuest(self, run)
+            await run.windows.inject()
+            return
         await self._cmd(run, f"mkdir -p -m 700 {q(run.workdir)}")
         injected = False
         if hasattr(vm, "inject_file_via_agent"):
@@ -327,16 +408,25 @@ class Orchestrator:
 
     async def _execute(self, run):
         if run.run_pcap:
-            self._notify_ui("Starting packet capture...")
-            await self._cmd(run, f"tcpdump -i any -U -w {q(run.guest_pcap)} >/dev/null 2>&1 &")
+            self._notify_ui("Starting packet capture..." + (" (on the host)" if run.host_pcap else ""))
+            if not run.host_pcap:
+                await self._cmd(run, f"tcpdump -i any -U -w {q(run.guest_pcap)} >/dev/null 2>&1 &")
+        if self.config["network"]["fake_internet"]:
+            await self._start_fakenet(run)
         await self._cmd(run, f"touch {q(run.marker)}")
         await self.db.add_event(run.analysis_id, "process", 0.1, "INFO", {"msg": "Execution started"})
         w, s, log = q(run.workdir), q(run.guest_sample), q(run.guest_strace)
+        user = AS_ROOT if self.config["analysis"]["run_as_root"] else AS_ANALYST
         if run.kind != "deb":
             self._notify_ui("Executing sample with strace monitoring...")
             # only the traced sample goes to the background: a backgrounded `a && b` list keeps the agent's
-            # output pipe open, so the agent would wait for the sample to finish
-            await self._cmd(run, f"chmod +x {s} && cd {w} && ({STRACE} -o {log} {s} </dev/null >/dev/null 2>&1 &)")
+            # output pipe open, so the agent would wait for the sample to finish. The folder stays root's, so
+            # an unprivileged sample can read itself but not touch the strace logs.
+            await self._cmd(
+                run,
+                f"{user}chmod 755 {w} {s} && cd {w} && "
+                f"({STRACE} $as_user -o {log} $session {s} </dev/null >/dev/null 2>&1 &)",
+            )
             run.launched = asyncio.get_running_loop().time()
             return
         # a package: install it (its maintainer scripts run as root, which is where packaged malware acts),
@@ -350,7 +440,7 @@ class Orchestrator:
         self._notify_ui("Executing sample with strace monitoring: installing the package with dpkg...")
         script = (
             f"cd {w}; {STRACE} -o {log} dpkg --force-depends -i {s} >{w}/install.log 2>&1; "
-            f"echo $? >{w}/install.rc; pkg=$(dpkg-deb -f {s} Package); {DESKTOP_SESSION}"
+            f"echo $? >{w}/install.rc; pkg=$(dpkg-deb -f {s} Package); {user}"
             'for b in $(dpkg -L "$pkg" 2>/dev/null | grep -E "/s?bin/[^/]+$|^/usr/games/" | head -n 10); '
             f'do [ -f "$b" ] && [ -x "$b" ] && echo "$b" >>{w}/launched && '
             f'({STRACE} $as_user -o {log} $session "$b" </dev/null >/dev/null 2>&1 &); done; touch {w}/done'
@@ -371,25 +461,82 @@ class Orchestrator:
             run.analysis_id, "process", 0.2, "INFO", {"msg": f"dpkg exited with {rc}", "output": log_tail}
         )
 
+    async def _start_fakenet(self, run):
+        if (
+            await self._cmd(run, "command -v python3 >/dev/null && command -v nft >/dev/null && echo ok")
+        ).strip() != "ok":
+            self._notify_ui("The fake internet needs python3 and nft in the guest; the sample runs offline.", "WARN")
+            return
+        fcfg = self.config["fakenet"]
+        script, settings, log = f"{run.workdir}/fakenet.py", f"{run.workdir}/fakenet.json", q(run.fakenet_log)
+        fd, local = tempfile.mkstemp(prefix="yemu-fakenet-", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(fcfg, f)
+        try:
+            copied = await self.vm_manager.inject_file_via_agent(
+                run.guest_os, str(FAKENET_SCRIPT), script
+            ) and await self.vm_manager.inject_file_via_agent(run.guest_os, local, settings)
+        finally:
+            os.remove(local)
+        if not copied:
+            self._notify_ui("Could not copy the fake internet into the guest; the sample runs offline.", "WARN")
+            return
+        ports = fcfg["tcp_ports"]
+        tcp_match = f"tcp dport {{ {', '.join(map(str, ports))} }}" if ports else "meta l4proto tcp"
+        await self._cmd(run, f"(nohup python3 {q(script)} {log} {q(settings)} 5353 8080 >/dev/null 2>&1 &)")
+        setup = FAKENET.replace("{tcp_match}", tcp_match)
+        ready = await self._cmd(run, f"for i in $(seq 40); do [ -f {log}.ready ] && break; sleep 0.25; done; {setup}")
+        if ready.strip().endswith("ok"):
+            run.fakenet = True
+            names = (
+                f"every name resolves to {fcfg['answer_ip']}"
+                if fcfg["unknown_names"] == "fake"
+                else "only overridden names resolve"
+            )
+            where = f"ports {', '.join(map(str, ports))}" if ports else "every TCP port"
+            self._notify_ui(f"Fake internet is up: {names}; {where} answered.")
+        else:
+            self._notify_ui(
+                f"The fake internet did not start ({ready.strip()[:200]}); the sample runs offline.", "WARN"
+            )
+
+    async def _collect_fakenet(self, run):
+        local = str(paths.captures_dir() / f"{run.analysis_id}-fakenet.jsonl")
+        if not await self.vm_manager.pull_file(
+            run.guest_os, run.fakenet_log, local, max_bytes=self.config["fakenet"]["max_log_mb"] << 20
+        ):
+            return
+        with open(local, encoding="utf-8", errors="replace") as f:
+            rows = [json.loads(line) for line in f if line.startswith("{")]
+        events = [("network", r.pop("time", 0), "INFO", {"action": r.pop("kind", "tcp"), **r, "source": "fakenet"})
+                  for r in rows]  # fmt: skip
+        await self.db.add_events(run.analysis_id, events)
+        self._notify_ui(f"Fake internet: {len(rows)} request(s) answered")
+
+    async def push_rules(self, run):
+        """Copy the compiled rules to run.guest_rules for the in-guest yara; False (and a warning) if it can't."""
+        if not self.yara_engine:
+            self._notify_ui("No YARA engine available; skipping memory scan.", "WARN")
+            return False
+        fd, local_rules = tempfile.mkstemp(prefix="yemu-rules-", suffix=".yarc")
+        os.close(fd)
+        try:
+            if not self.yara_engine.compile_to_file(local_rules):
+                self._notify_ui("Failed to compile YARA rules for in-guest scan.", "WARN")
+                return False
+            self._notify_ui("YARA rules compiled for in-guest scan.")
+            return await self.vm_manager.inject_file_via_agent(run.guest_os, local_rules, run.guest_rules)
+        finally:
+            try:
+                os.remove(local_rules)
+            except OSError:
+                pass
+
     async def _memory_scan(self, run):
         try:
             self._notify_ui("Running in-guest YARA memory scan...")
-            if not self.yara_engine:
-                self._notify_ui("No YARA engine available; skipping memory scan.", "WARN")
+            if not await self.push_rules(run):
                 return
-            fd, local_rules = tempfile.mkstemp(prefix="yemu-rules-", suffix=".yarc")
-            os.close(fd)
-            try:
-                if not self.yara_engine.compile_to_file(local_rules):
-                    self._notify_ui("Failed to compile YARA rules for in-guest scan.", "WARN")
-                    return
-                self._notify_ui("YARA rules compiled for in-guest scan.")
-                await self.vm_manager.inject_file_via_agent(run.guest_os, local_rules, run.guest_rules)
-            finally:
-                try:
-                    os.remove(local_rules)
-                except OSError:
-                    pass
 
             if not (await self._cmd(run, "command -v yara")).strip():
                 # the analysis network is offline, so it can't be installed now
@@ -401,18 +548,23 @@ class Orchestrator:
             # scan only the sample's own process tree (PIDs from its strace logs), one bounded call each;
             # a recursive scan of /proc takes minutes and mostly scans the guest OS
             listing = await self._cmd(run, f"ls -1 {q(run.workdir)}")
-            pids = sorted({m.group(1) for m in map(STRACE_LOG.match, listing.split()) if m}, key=int)[:MAX_SCAN_PIDS]
+            traced = " ".join(sorted({m.group(1) for m in map(STRACE_LOG.match, listing.split()) if m}, key=int))
+            alive = (await self._cmd(run, f"for p in {traced}; do [ -d /proc/$p ] && echo $p; done")).split()
+            pids = [p for p in alive if p.isdigit()][:MAX_SCAN_PIDS]
+            errors = f"{run.workdir}/yara.err"
             output = []
             for pid in pids:
                 output.append(
                     await self._cmd(
                         run,
-                        f"[ -d /proc/{pid} ] && timeout 25 "
-                        f"yara -C --print-meta --print-strings {q(run.guest_rules)} {pid} 2>/dev/null",
+                        f"timeout 25 yara -C --print-meta --print-strings {q(run.guest_rules)} {pid} 2>>{q(errors)}",
                     )
                 )
             if not pids:
                 self._notify_ui("The sample's processes had already exited; nothing left in memory to scan.")
+            err = (await self._cmd(run, f"head -n 3 {q(errors)} 2>/dev/null")).strip()
+            if err:
+                self._notify_ui(f"YARA reported errors in the guest: {err}", "WARN")
             run.memory_matches = self.yara_engine.parse_yara_cli_output("\n".join(output))
             for match in run.memory_matches:
                 match["source"] = "memory"
@@ -427,17 +579,23 @@ class Orchestrator:
         except Exception as e:
             self._notify_ui(f"Memory scan failed: {e}", "WARN")
 
-    async def _collect(self, run):
-        acfg = self.config["analysis"]
-        # let the sample run until everything it started has exited, up to execution_wait from launch;
-        # the [s] keeps the pattern from matching the shell that runs pgrep
+    async def _wait_for_exit(self, run):
+        """Let the sample run until everything it started has exited, up to execution_wait from launch."""
         loop = asyncio.get_running_loop()
-        traced = q(f"-o {run.workdir}/[s]trace")
-        while loop.time() < run.launched + acfg["execution_wait"]:
+        traced = q(f"-o {run.workdir}/[s]trace")  # the [s] keeps the pattern from matching pgrep's own shell
+        while loop.time() < run.launched + self.config["analysis"]["execution_wait"]:
             if not (await self._cmd(run, f"pgrep -f -- {traced} >/dev/null && echo running")).strip():
                 break
             await asyncio.sleep(2)
+
+    async def _collect(self, run):
+        acfg = self.config["analysis"]
         self._notify_ui("Collecting behavioral logs...")
+        if run.fakenet:
+            try:
+                await self._collect_fakenet(run)
+            except Exception as e:
+                self._notify_ui(f"Fake internet log collection failed: {e}", "WARN")
         if run.run_pcap:
             await self._collect_pcap(run, acfg["max_pcap_mb"])
         try:
@@ -446,43 +604,51 @@ class Orchestrator:
             await self._cmd(run, f"cd {q(run.workdir)} && tar -czf strace.tgz strace.* 2>/dev/null")
             # kept next to the PCAP: the raw logs, for anything the parsed events leave out
             local = str(paths.captures_dir() / f"{run.analysis_id}-strace.tgz")
-            if not await self.vm_manager.pull_file(run.guest_os, archive, local):
+            if not await self.vm_manager.pull_file(run.guest_os, archive, local, max_bytes=MAX_STRACE_MB << 20):
                 raise RuntimeError("could not copy the strace logs out of the guest")
             # CPU-bound unpacking and parsing run in a worker so the loop (and the analysis timeout) stays live
             logs = await asyncio.to_thread(_read_strace_archive, local)
             run.events = await asyncio.to_thread(_parse_strace_logs, logs)
-            keep = _keep_events(run.events, acfg["max_events"])
-            run.dropped_events = len(run.events) - len(keep)
-            await self.db.add_events(run.analysis_id, [(e["type"], e.get("timestamp", 0), "INFO", e) for e in keep])
-            counts = Counter(e["type"] for e in run.events)
-            summary = ", ".join(f"{n} {t}" for t, n in counts.most_common()) or "no events"
-            self._notify_ui(f"Behavior: {len(logs)} process(es), {summary}")
-            if run.dropped_events:
-                self._notify_ui(
-                    f"Stored {len(keep)} events; {run.dropped_events} more were dropped, failed calls and file "
-                    "reads first ([analysis].max_events).",
-                    "WARN",
-                )
+            await self._store_events(run, len(logs))
         except Exception as e:
             self._notify_ui(f"Strace collection failed: {e}", "WARN")
         await self._collect_changed_files(run)
 
-        execs = [e for e in run.events if e["type"] == "process" and e.get("action") == "execute"]
+        execs = [e for e in run.events if e.get("action") == "execute" and e.get("path") == run.guest_sample]
         if run.kind != "deb" and execs and all(e.get("result") for e in execs):
             raise AnalysisAborted(
                 f"The sample never ran: the guest refused to execute it ({execs[0]['result']}). "
                 "YEMU runs Linux ELF binaries, scripts with a #! line and .deb packages."
             )
 
+    async def _store_events(self, run, processes):
+        keep = _keep_events(run.events, self.config["analysis"]["max_events"])
+        run.dropped_events = len(run.events) - len(keep)
+        await self.db.add_events(run.analysis_id, [(e["type"], e.get("timestamp", 0), "INFO", e) for e in keep])
+        counts = Counter(e["type"] for e in run.events)
+        summary = ", ".join(f"{n} {t}" for t, n in counts.most_common()) or "no events"
+        self._notify_ui(f"Behavior: {processes} process(es), {summary}")
+        if run.dropped_events:
+            self._notify_ui(
+                f"Stored {len(keep)} events; {run.dropped_events} more were dropped, failed calls and file "
+                "reads first ([analysis].max_events).",
+                "WARN",
+            )
+
     async def _collect_changed_files(self, run):
         """Every file whose inode changed since the sample started (ctime: dpkg keeps the archive's mtimes).
         Covers writes strace can't attribute, but also includes whatever the guest OS changed meanwhile."""
         prune = " -o ".join(f"-path {q(p)}" for p in DIFF_PRUNE)
-        out = await self._cmd(
-            run,
-            f"find / -xdev \\( {prune} \\) -prune -o ! -type d -cnewer {q(run.marker)} -print 2>/dev/null "
-            f"| head -n {MAX_CHANGED_FILES + 1}",
-        )
+        try:
+            out = await self.vm_manager.run_command(
+                run.guest_os,
+                f"find / -xdev \\( {prune} \\) -prune -o ! -type d -cnewer {q(run.marker)} -print 2>/dev/null "
+                f"| head -n {MAX_CHANGED_FILES + 1}",
+                timeout=180,
+            )
+        except GuestCommandError as e:
+            self._notify_ui(f"Filesystem diff failed: {e}", "WARN")
+            return
         changed = [p for p in out.splitlines() if p.startswith("/")]
         if len(changed) > MAX_CHANGED_FILES:
             changed = changed[:MAX_CHANGED_FILES]
@@ -498,6 +664,14 @@ class Orchestrator:
     async def _collect_pcap(self, run, max_mb):
         try:
             self._notify_ui("Stopping packet capture and collecting PCAP...")
+            if run.host_pcap:
+                if not os.path.exists(run.host_pcap):
+                    raise RuntimeError("QEMU wrote no capture file")
+                if os.path.getsize(run.host_pcap) > max_mb << 20:
+                    os.remove(run.host_pcap)
+                    raise RuntimeError(f"the capture is over the {max_mb} MB limit; deleted")
+                await self._pcap_iocs(run, run.host_pcap)
+                return
             await self._cmd(run, "pkill -INT tcpdump; sleep 1; sync")
             size = (await self._cmd(run, f"stat -c %s {q(run.guest_pcap)} 2>/dev/null")).strip()
             if not size.isdigit():
@@ -509,30 +683,33 @@ class Orchestrator:
                 )
                 return
             local_pcap = str(paths.captures_dir() / f"{run.analysis_id}.pcap")
-            if not await self.vm_manager.pull_file(run.guest_os, run.guest_pcap, local_pcap) or not os.path.exists(
-                local_pcap
-            ):
+            if not await self.vm_manager.pull_file(run.guest_os, run.guest_pcap, local_pcap, max_bytes=max_mb << 20):
                 raise RuntimeError("no capture file came back from the guest")
-            from yemu.core.network_capture import NetworkCapture
-
-            iocs = await asyncio.to_thread(NetworkCapture().analyze_pcap, local_pcap)
-            await self.db.add_events(
-                run.analysis_id, [("network", 0, "INFO", {"type": t, "value": v, "source": "pcap"}) for t, v in iocs]
-            )
+            await self._pcap_iocs(run, local_pcap)
         except Exception as e:
             self._notify_ui(f"PCAP collection failed: {e}", "WARN")
 
+    async def _pcap_iocs(self, run, pcap):
+        from yemu.core.network_capture import NetworkCapture
+
+        iocs = await asyncio.to_thread(NetworkCapture().analyze_pcap, pcap)
+        await self.db.add_events(
+            run.analysis_id, [("network", 0, "INFO", {"type": t, "value": v, "source": "pcap"}) for t, v in iocs]
+        )
+
     async def _score_and_save(self, run, status):
-        from yemu.core.threat_scorer import ThreatScorer
+        from yemu.core.threat_scorer import ThreatScorer, rule_scores
 
         yara_matches = run.static_matches + run.memory_matches
         verdict, score = None, 0
         findings: dict[str, Any] = {"reasons": []}
         try:
             self._notify_ui("Computing threat score...")
-            findings = await asyncio.to_thread(heuristics.analyse, run.events, kind=run.kind)
+            findings = await asyncio.to_thread(
+                heuristics.analyse, run.events, kind=run.kind, fake_ips=fake_ips(self.config["fakenet"])
+            )
             scorer = ThreatScorer(self.config["scoring"])
-            score = scorer.compute({**findings, "yara_count": len(yara_matches)})
+            score = scorer.compute({**findings, "yara_scores": list(rule_scores(yara_matches).values())})
             verdict = scorer.get_verdict(score)
             if status != "completed":
                 self._notify_ui(f"Verdict is based on partial results (analysis {status}).", "WARN")

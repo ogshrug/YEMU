@@ -10,6 +10,7 @@ import base64
 import json
 import logging
 import random
+import sys
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +20,15 @@ STREAM_LIMIT = 4 * 1024 * 1024
 
 class AgentError(RuntimeError):
     pass
+
+
+async def _connect(host, port, timeout):
+    """port None: host is a unix socket path."""
+    if port is None:
+        if sys.platform == "win32":
+            raise AgentError("unix sockets are not supported here")
+        return await asyncio.wait_for(asyncio.open_unix_connection(host, limit=STREAM_LIMIT), timeout)
+    return await asyncio.wait_for(asyncio.open_connection(host, port, limit=STREAM_LIMIT), timeout)
 
 
 class GuestAgent:
@@ -42,9 +52,7 @@ class GuestAgent:
         return self._writer
 
     async def __aenter__(self):
-        self._reader, self._writer = await asyncio.wait_for(
-            asyncio.open_connection(self.host, self.port, limit=STREAM_LIMIT), self.timeout
-        )
+        self._reader, self._writer = await _connect(self.host, self.port, self.timeout)
         await self._sync()
         return self
 
@@ -111,7 +119,8 @@ class GuestAgent:
             if status.get("exited"):
                 out = base64.b64decode(status.get("out-data", "")).decode(errors="replace")
                 err = base64.b64decode(status.get("err-data", "")).decode(errors="replace")
-                return status.get("exitcode"), out, err
+                # no exitcode: ended by a signal (POSIX) or killed (Windows); not a timeout
+                return status.get("exitcode", -1), out, err
             await asyncio.sleep(poll_interval)
             waited += poll_interval
         return None, "", ""
@@ -127,13 +136,16 @@ class GuestAgent:
         finally:
             await self.execute("guest-file-close", {"handle": handle})
 
-    async def read_file(self, guest_path, local_path, chunk_size=48 * 1024):
+    async def read_file(self, guest_path, local_path, chunk_size=48 * 1024, max_bytes=None):
+        """max_bytes: the guest controls the file, so stop (AgentError) rather than fill the host's disk."""
         handle = await self.execute("guest-file-open", {"path": guest_path, "mode": "rb"})
         try:
             with open(local_path, "wb") as f:
                 while True:
                     data = await self.execute("guest-file-read", {"handle": handle, "count": chunk_size})
                     f.write(base64.b64decode(data.get("buf-b64", "")))
+                    if max_bytes is not None and f.tell() > max_bytes:
+                        raise AgentError(f"{guest_path} is over {max_bytes} bytes")
                     if data.get("eof") or not data.get("count"):
                         break
         finally:
@@ -153,9 +165,7 @@ class QMP:
         self.timeout = timeout
 
     async def command(self, command, arguments=None):
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(self.host, self.port, limit=STREAM_LIMIT), self.timeout
-        )
+        reader, writer = await _connect(self.host, self.port, self.timeout)
         try:
             await asyncio.wait_for(reader.readline(), self.timeout)  # greeting
             for cmd in (

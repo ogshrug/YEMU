@@ -9,6 +9,7 @@ Rule updates: re-sync the configured rule sources when any of them has never bee
 or was last synced more than [rules].update_interval_days ago.
 """
 
+import base64
 import datetime
 import hashlib
 import json
@@ -32,6 +33,9 @@ logger = logging.getLogger(__name__)
 RELEASES_API = "https://api.github.com/repos/ogshrug/YEMU/releases"
 RELEASES_PAGE = "https://github.com/ogshrug/YEMU/releases"
 MAX_UPDATE_BYTES = 600 * 1024 * 1024
+# the release workflow signs SHA256SUMS.txt with the matching private key (secret YEMU_SIGNING_KEY), so a
+# compromised release page can't swap both a download and its checksum
+RELEASE_PUBLIC_KEY = "hGabX+rnfgCP3vBENGRy8SVbbNVf9w3LogV5iDHCCSw="
 VERSION = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-.]?([A-Za-z]+)\.?(\d*))?$")
 
 
@@ -168,13 +172,16 @@ def download_update(release, asset_name, dest_dir=None, progress=None):
     """Download `asset_name` from the release and verify it against SHA256SUMS.txt. Returns the path."""
     if asset_name not in release["assets"]:
         raise UpdateError(f"{asset_name} is not part of release {release['tag']}")
-    if "SHA256SUMS.txt" not in release["assets"]:
-        raise UpdateError("The release has no SHA256SUMS.txt, so the download can't be verified")
+    if not {"SHA256SUMS.txt", "SHA256SUMS.txt.sig"} <= release["assets"].keys():
+        raise UpdateError("The release has no signed SHA256SUMS.txt, so the download can't be verified")
     dest_dir = Path(dest_dir or paths.cache_dir() / "updates")
     dest_dir.mkdir(parents=True, exist_ok=True)
 
     sums = requests.get(release["assets"]["SHA256SUMS.txt"], timeout=15)
     sums.raise_for_status()
+    sig = requests.get(release["assets"]["SHA256SUMS.txt.sig"], timeout=15)
+    sig.raise_for_status()
+    verify_signature(sums.content, sig.text)
     expected = None
     for line in sums.text.splitlines():
         parts = line.split()
@@ -197,6 +204,16 @@ def download_update(release, asset_name, dest_dir=None, progress=None):
     finally:
         partial.unlink(missing_ok=True)
     return target
+
+
+def verify_signature(data, signature, public_key=RELEASE_PUBLIC_KEY):
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    try:
+        Ed25519PublicKey.from_public_bytes(base64.b64decode(public_key)).verify(base64.b64decode(signature), data)
+    except (InvalidSignature, ValueError) as e:
+        raise UpdateError("SHA256SUMS.txt is not signed by the YEMU release key; the download was refused") from e
 
 
 def launch_installer(path):

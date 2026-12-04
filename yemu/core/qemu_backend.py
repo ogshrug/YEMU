@@ -4,7 +4,7 @@ falling back to TCG emulation.
 
 Each VM is a directory under <vm storage>/qemu/<name>/ holding:
   vm.json   the VMSpec plus the network mode
-  run.json  runtime state while the VM is up (pid, QMP/QGA/VNC ports)
+  run.json  runtime state while the VM is up (pid, QMP/QGA sockets or ports, VNC display)
   console.log  serial console, handy when a guest fails to boot
 
 Networking uses QEMU user-mode (slirp): "user" is NAT (provisioning only),
@@ -20,6 +20,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -27,9 +28,19 @@ from typing import Any
 from yemu import paths
 from yemu.core.qemu_tools import choose_accel, find_binary
 from yemu.core.qga import QMP, AgentError, GuestAgent
-from yemu.core.vm_backend import PROVISION_NETWORK, VMBackend, VMSpec
+from yemu.core.vm_backend import PROVISION_NETWORK, GuestCommandError, VMBackend, VMSpec, shell_args
 
 HOST = "127.0.0.1"
+# QMP and the guest agent take no password, so where the host can, they listen on unix sockets in a private
+# folder rather than on loopback TCP, which any local process (or a NAT guest, via 10.0.2.2) can reach
+WINDOWS_WHPX_CPU = "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+xsave,+avx,+aes,+pclmulqdq,-svm"
+UNIX_SOCKETS = sys.platform != "win32"
+
+
+def _endpoint(state, kind) -> tuple[str, int | None]:
+    """(address, port) of a running VM's "qmp" or "qga" channel; port None means a unix socket."""
+    path = state.get(f"{kind}_path")
+    return (path, None) if path else (HOST, state[f"{kind}_port"])
 
 
 def _free_port():
@@ -55,6 +66,8 @@ def _network_mode(network_name):
 
 class QemuBackend(VMBackend):
     name = "qemu"
+    nat_reaches_host = True  # slirp NAT maps 10.0.2.2 to the host's 127.0.0.1
+    host_capture = True
 
     def __init__(self, ui_callback=None, config=None):
         super().__init__(ui_callback=ui_callback)
@@ -128,17 +141,22 @@ class QemuBackend(VMBackend):
         if not state:
             return False
         try:
-            await QMP(HOST, state["qmp_port"], timeout=2).command("query-status")
+            await QMP(*_endpoint(state, "qmp"), timeout=2).command("query-status")
             return True
         except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError):
-            (self._vm_dir(vm_name) / "run.json").unlink(missing_ok=True)
+            self._clear_run(vm_name, state)
             return False
+
+    def _clear_run(self, vm_name, state):
+        if state.get("socket_dir"):
+            shutil.rmtree(state["socket_dir"], ignore_errors=True)
+        (self._vm_dir(vm_name) / "run.json").unlink(missing_ok=True)
 
     def _agent(self, vm_name, timeout=10):
         state = self._run_state(vm_name)
         if not state:
             raise AgentError(f"VM '{vm_name}' is not running")
-        return GuestAgent(HOST, state["qga_port"], timeout=timeout)
+        return GuestAgent(*_endpoint(state, "qga"), timeout=timeout)
 
     def _kill(self, pid):
         try:
@@ -164,8 +182,8 @@ class QemuBackend(VMBackend):
                 await qga.shutdown()
         except (OSError, asyncio.TimeoutError, AgentError):
             try:
-                await QMP(HOST, self._run_state(vm_name)["qmp_port"]).command("system_powerdown")
-            except (OSError, asyncio.TimeoutError, AgentError, TypeError):
+                await QMP(*_endpoint(self._run_state(vm_name), "qmp")).command("system_powerdown")
+            except (OSError, asyncio.TimeoutError, AgentError, AttributeError, KeyError):
                 pass
         if await self._wait_stopped(vm_name, timeout):
             return True
@@ -174,8 +192,10 @@ class QemuBackend(VMBackend):
 
     def build_command(self, vm, state):
         """QEMU argv for a VM definition and allocated ports (kept separate for testing)."""
-        accel = self.accel
-        accel_arg = "whpx,kernel-irqchip=off" if accel == "whpx" else accel
+        accel, windows = self.accel, vm.get("os_type") == "windows"
+        # Linux guests were brought up on WHPX with the userspace irqchip; Windows spins at boot without the
+        # in-kernel one
+        accel_arg = "whpx,kernel-irqchip=off" if accel == "whpx" and not windows else accel
         cmd = [
             self.qemu_system,
             "-name",
@@ -185,37 +205,59 @@ class QemuBackend(VMBackend):
             "-accel",
             accel_arg,
         ]
-        # WHPX crashes ("Unexpected VP exit code 4") with -cpu max; its default model works
+        # WHPX crashes ("Unexpected VP exit code 4") with -cpu max; its default model works for Linux, but
+        # Windows 11 24H2 triple-faults on it: Setup needs x86-64-v2 (SSE4.2, POPCNT), the installed system
+        # also XSAVE/AVX/AES. Vendor-neutral, so the same VM boots on Intel and AMD hosts
         if accel in ("kvm", "hvf"):
             cmd += ["-cpu", "host"]
         elif accel == "tcg":
             cmd += ["-cpu", "max"]
-        cmd += [
-            "-m",
-            str(vm["ram_mb"]),
-            "-smp",
-            str(vm["cpus"]),
-            "-drive",
-            f"file={vm['disk_path']},if=virtio,format=qcow2",
-        ]
-        for cd in (vm.get("iso_path"), vm.get("cloud_init_path")):
-            if cd:
-                cmd += ["-drive", f"file={cd},media=cdrom,readonly=on"]
+        elif windows:
+            cmd += ["-cpu", WINDOWS_WHPX_CPU]
+        if self.restarts_on_reboot(vm):
+            cmd += ["-no-reboot"]
+        cmd += ["-m", str(vm["ram_mb"]), "-smp", str(vm["cpus"])]
+        media = [vm.get(k) for k in ("iso_path", "cloud_init_path", "windows_auto_path", "virtio_win_path")]
+        if windows:
+            # SATA disk and e1000e NIC: Windows Setup has drivers for both, so it installs without virtio-win
+            cmd += [
+                "-drive",
+                f"file={vm['disk_path']},if=none,id=d0,format=qcow2",
+                "-device",
+                "ide-hd,drive=d0,bus=ide.0,bootindex=0",
+            ]
+            cmd += ["-rtc", "base=localtime"]
+            for i, cd in enumerate(m for m in media if m):
+                cmd += ["-drive", f"file={cd},if=none,id=cd{i},media=cdrom,readonly=on"]
+                # the disk boots first; while it's still empty, the BIOS falls through to the install ISO
+                cmd += ["-device", f"ide-cd,drive=cd{i},bus=ide.{i + 1}" + (",bootindex=1" if i == 0 else "")]
+        else:
+            cmd += ["-drive", f"file={vm['disk_path']},if=virtio,format=qcow2"]
+            for cd in media:
+                if cd:
+                    cmd += ["-drive", f"file={cd},media=cdrom,readonly=on"]
         mode = vm.get("network_mode", "restricted")
         if mode != "none":
             restrict = ",restrict=on" if mode == "restricted" else ""
-            cmd += ["-netdev", f"user,id=n0{restrict}", "-device", "virtio-net-pci,netdev=n0"]
+            nic = "e1000e" if windows else "virtio-net-pci"
+            cmd += ["-netdev", f"user,id=n0{restrict}", "-device", f"{nic},netdev=n0"]
+            if state.get("capture"):
+                cmd += ["-object", f"filter-dump,id=cap0,netdev=n0,file={state['capture'].replace(',', ',,')}"]
         else:
             cmd += ["-nic", "none"]
+        if state.get("qga_path"):
+            qga, qmp = f"path={state['qga_path']}", f"unix:{state['qmp_path']}"
+        else:
+            qga, qmp = f"host={HOST},port={state['qga_port']}", f"tcp:{HOST}:{state['qmp_port']}"
         cmd += [
             "-chardev",
-            f"socket,id=qga0,host={HOST},port={state['qga_port']},server=on,wait=off",
+            f"socket,id=qga0,{qga},server=on,wait=off",
             "-device",
             "virtio-serial-pci",
             "-device",
             "virtserialport,chardev=qga0,name=org.qemu.guest_agent.0",
             "-qmp",
-            f"tcp:{HOST}:{state['qmp_port']},server=on,wait=off",
+            f"{qmp},server=on,wait=off",
             "-vnc",
             f"{HOST}:{state['vnc_display']}",
             "-serial",
@@ -256,6 +298,9 @@ class QemuBackend(VMBackend):
     async def vm_state(self, vm_name):
         return "running" if await self.is_running(vm_name) else "stopped"
 
+    def guest_os(self, vm_name):
+        return "windows" if (self._load(vm_name) or {}).get("os_type") == "windows" else "linux"
+
     async def verify_environment(self, vm_name):
         if not self.available():
             return False, "QEMU not found (install QEMU or set [qemu].bin_dir)"
@@ -270,13 +315,18 @@ class QemuBackend(VMBackend):
         return []
 
     # --- lifecycle ---
-    async def start_vm(self, vm_name, display=False):
+    async def start_vm(self, vm_name, display=False, capture=None):
         vm = self._require(vm_name)
         if await self.is_running(vm_name):
             return True
         vm_dir = self._vm_dir(vm_name)
-        state = {"qmp_port": _free_port(), "qga_port": _free_port(), "display": bool(display)}
-        state["vnc_display"] = _free_vnc_display()
+        state: dict[str, Any] = {"display": bool(display), "vnc_display": _free_vnc_display(), "capture": capture}
+        if UNIX_SOCKETS:
+            # mkdtemp: mode 0700, and a short path (unix socket paths max out near 100 bytes)
+            state["socket_dir"] = sock = tempfile.mkdtemp(prefix="yemu-")
+            state["qmp_path"], state["qga_path"] = f"{sock}/qmp", f"{sock}/qga"
+        else:
+            state["qmp_port"], state["qga_port"] = _free_port(), _free_port()
         cmd = self.build_command(vm, state)
         self.logger.info(f"Starting QEMU ({self.accel}): {' '.join(cmd)}")
         log = open(vm_dir / "qemu.log", "ab")
@@ -288,6 +338,7 @@ class QemuBackend(VMBackend):
         try:
             proc = subprocess.Popen(cmd, **kwargs)
         except OSError as e:
+            self._clear_run(vm_name, state)
             self._notify_ui(f"Failed to launch QEMU: {e}", "CRITICAL")
             return False
         finally:
@@ -299,12 +350,17 @@ class QemuBackend(VMBackend):
             if proc.poll() is not None:
                 tail = (vm_dir / "qemu.log").read_text(encoding="utf-8", errors="replace")[-800:]
                 self._notify_ui(f"QEMU exited during start: {tail.strip()}", "CRITICAL")
-                (vm_dir / "run.json").unlink(missing_ok=True)
+                self._clear_run(vm_name, state)
                 return False
-            if await self.is_running(vm_name):
+            try:
+                # probe directly: is_running would drop run.json while QEMU is still opening the socket
+                await QMP(*_endpoint(state, "qmp"), timeout=2).command("query-status")
                 return True
-            await asyncio.sleep(1)
+            except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError):
+                await asyncio.sleep(1)
         self._notify_ui("QEMU did not open its QMP socket in time.", "CRITICAL")
+        self._kill(proc.pid)
+        self._clear_run(vm_name, state)
         return False
 
     async def stop_vm(self, vm_name):
@@ -312,13 +368,13 @@ class QemuBackend(VMBackend):
         if not state:
             return True
         try:
-            await QMP(HOST, state["qmp_port"]).command("quit")
-        except (OSError, asyncio.TimeoutError, AgentError):
+            await QMP(*_endpoint(state, "qmp")).command("quit")
+        except (OSError, asyncio.TimeoutError, AgentError, KeyError):
             pass
         if not await self._wait_stopped(vm_name, 10):
             self._kill(state.get("pid"))
             await asyncio.sleep(1)
-        (self._vm_dir(vm_name) / "run.json").unlink(missing_ok=True)
+        self._clear_run(vm_name, state)
         return True
 
     async def revert_to_snapshot(self, vm_name, snapshot_name="clean-baseline"):
@@ -343,10 +399,20 @@ class QemuBackend(VMBackend):
             self.logger.error(f"Failed to create snapshot: {e}")
             return False
 
+    def restarts_on_reboot(self, vm):
+        """WHPX crashes ("Unexpected VP exit code 4") when a Windows guest reboots itself, so those VMs run with
+        -no-reboot: QEMU exits instead, and the agent wait cold-starts them again."""
+        return self.accel == "whpx" and vm.get("os_type") == "windows"
+
     async def wait_for_guest_agent(self, vm_name, timeout=300):
         self.logger.info(f"Waiting for guest agent on {vm_name} (timeout {timeout}s)...")
+        state = self._run_state(vm_name) or {}
         for _ in range(max(1, timeout // 5)):
             if not await self.is_running(vm_name):
+                if self.restarts_on_reboot(self._load(vm_name) or {}):
+                    self.logger.info(f"{vm_name} rebooted; starting it again")
+                    if await self.start_vm(vm_name, display=state.get("display", False), capture=state.get("capture")):
+                        continue
                 self.logger.warning(f"VM {vm_name} is not running")
                 return False
             try:
@@ -376,19 +442,17 @@ class QemuBackend(VMBackend):
         return True
 
     # --- guest I/O ---
-    async def run_command(self, vm_name, command, shell="/bin/sh"):
+    async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         self.logger.info(f"Running command in {vm_name}: {command}")
         try:
             async with self._agent(vm_name, timeout=30) as qga:
-                code, out, err = await qga.exec(shell, ["/c" if "cmd" in shell else "-c", command])
-            if code is None:
-                self.logger.warning(f"Command '{command}' timed out in guest.")
-                return "TIMEOUT"
-            return out
+                code, out, err = await qga.exec(shell, shell_args(shell, command), timeout=timeout)
         except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError, ValueError) as e:
             # ValueError: a reply over the stream limit (copy large guest files with pull_file instead)
-            self.logger.error(f"run_command failed: {e}")
-            return ""
+            raise GuestCommandError(f"guest agent failed: {e}") from e
+        if code is None:
+            raise GuestCommandError(f"timed out after {timeout}s in the guest: {command[:80]}")
+        return out
 
     async def inject_file_via_agent(self, vm_name, local_path, guest_path):
         try:
@@ -406,13 +470,14 @@ class QemuBackend(VMBackend):
                 return False
         return await self.inject_file_via_agent(vm_name, local_path, guest_path)
 
-    async def pull_file(self, vm_name, guest_path, local_path):
+    async def pull_file(self, vm_name, guest_path, local_path, max_bytes=None):
         try:
             async with self._agent(vm_name, timeout=30) as qga:
-                await qga.read_file(guest_path, local_path)
+                await qga.read_file(guest_path, local_path, max_bytes=max_bytes)
             return True
         except (OSError, asyncio.TimeoutError, AgentError) as e:
             self.logger.error(f"Pull failed: {e}")
+            Path(local_path).unlink(missing_ok=True)
             return False
 
     # --- provisioning ---
@@ -436,9 +501,6 @@ class QemuBackend(VMBackend):
             return False
 
     async def define_vm(self, spec: VMSpec):
-        if spec.os_type != "linux":
-            self._notify_ui("The QEMU backend currently supports Linux guests only.", "CRITICAL")
-            return False
         if await self.is_running(spec.name):
             await self.stop_vm(spec.name)
         data = asdict(spec)
@@ -451,8 +513,9 @@ class QemuBackend(VMBackend):
         await self._graceful_stop(vm_name)
         vm["network"] = to_network
         vm["network_mode"] = _network_mode(to_network)
-        # The cloud-init seed is only needed on first boot
-        vm["cloud_init_path"] = None
+        # install media (cloud-init seed, Windows ISOs) are only needed on first boot
+        for key in ("cloud_init_path", "iso_path", "windows_auto_path", "virtio_win_path"):
+            vm[key] = None
         self._save(vm_name, vm)
         return True
 

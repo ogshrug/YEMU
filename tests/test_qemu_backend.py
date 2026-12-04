@@ -195,7 +195,7 @@ class RecordingMock(MockVMManager):
         self.calls = []
         self.failed_step = failed_step
 
-    async def run_command(self, vm_name, command, shell="/bin/sh"):
+    async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         for marker in ("YEMU_TOOLS_OK", "YEMU_DESKTOP_OK"):
             if marker in command:
                 return marker
@@ -245,7 +245,7 @@ async def test_provisioning_reports_the_failed_guest_step():
 @pytest.mark.asyncio
 async def test_provisioning_stops_when_the_agent_refuses_commands(monkeypatch):
     class Refusing(RecordingMock):
-        async def run_command(self, vm_name, command, shell="/bin/sh"):
+        async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
             return ""  # what run_command returns when guest-exec is blocked
 
     async def no_sleep(_):
@@ -272,3 +272,50 @@ def test_catalog_user_data_installs_the_agent_first_and_logs_in_the_analyst(key)
         "lightdm"
         not in yaml.safe_load(VMProvisioner().get_default_user_data(key, desktop=False))["write_files"][0]["content"]
     )
+
+
+def test_build_command_uses_unix_sockets_when_given():
+    cmd = _backend_with("tcg").build_command(
+        {"name": "t", "ram_mb": 512, "cpus": 1, "disk_path": "d.qcow2"},
+        {"qmp_path": "/s/qmp", "qga_path": "/s/qga", "vnc_display": 100},
+    )
+    assert "socket,id=qga0,path=/s/qga,server=on,wait=off" in cmd
+    assert cmd[cmd.index("-qmp") + 1] == "unix:/s/qmp,server=on,wait=off"
+    assert not any("tcp:" in a or "port=" in a for a in cmd)
+
+
+@pytest.mark.asyncio
+async def test_run_command_raises_on_guest_timeout(monkeypatch):
+    from yemu.core.vm_backend import GuestCommandError
+
+    class Hung:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            pass
+
+        async def exec(self, *args, **kwargs):
+            return None, "", ""  # what GuestAgent.exec returns when the command outlives its timeout
+
+    b = _backend_with("tcg")
+    monkeypatch.setattr(b, "_agent", lambda *a, **k: Hung())
+    with pytest.raises(GuestCommandError):
+        await b.run_command("t", "sleep 999", timeout=1)
+
+
+def test_build_command_captures_on_the_host():
+    cmd = _backend_with("tcg").build_command(
+        {"name": "t", "ram_mb": 512, "cpus": 1, "disk_path": "d.qcow2"},
+        {"qmp_port": 1, "qga_port": 2, "vnc_display": 100, "capture": "C:/a,b/1.pcap"},
+    )
+    assert "filter-dump,id=cap0,netdev=n0,file=C:/a,,b/1.pcap" in cmd  # commas escaped for QEMU
+
+
+@pytest.mark.asyncio
+async def test_read_file_stops_at_max_bytes(agent_server, tmp_path):
+    agent_server.files["/big"] = b"x" * 200_000
+    out = tmp_path / "big"
+    async with GuestAgent("127.0.0.1", agent_server.port) as qga:
+        with pytest.raises(AgentError):
+            await qga.read_file("/big", str(out), max_bytes=100_000)

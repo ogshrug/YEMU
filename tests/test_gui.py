@@ -293,3 +293,43 @@ def test_shutdown_logs_a_failed_database_close(qapp, monkeypatch, caplog):
     monkeypatch.setattr(ctx.runner, "run", fail)
     ctx.shutdown()
     assert any(r.levelname == "WARNING" and "database is locked" in r.message for r in caplog.records)
+
+
+def test_fake_internet_page_round_trips_every_setting(gui, monkeypatch):
+    app, ctx, win = gui
+    page = win.pages["fakenet"]
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
+    page.enabled.setChecked(False)
+    page.answer_ip.setText("198.18.0.10")
+    page.unknown.setCurrentIndex(page.unknown.findData("nxdomain"))
+    page.ttl.setValue(30)
+    page._add_row(page.dns, ["*.Evil.example", "10.6.6.6"])
+    page._add_row(page.dns, ["dead.example", ""])
+    page.status.setValue(302)
+    page.headers.setPlainText("Server: nginx\nLocation: http://x.example/")
+    page.body.setPlainText("<html>moved</html>")
+    page._add_rule()
+    page.rule_body.setPlainText("OK")
+    page.some_ports.setChecked(True)
+    page.ports.setText("80, 443 4444")
+    page.tls.setCurrentIndex(page.tls.findData("hold"))
+    page._add_preset(page.preset.findText("SMTP (25)"))
+    page.capture.setValue(256)
+    page.save()
+    assert not warnings
+    saved = yemu_config.load()
+    f = saved["fakenet"]
+    assert saved["network"]["fake_internet"] is False
+    assert f["answer_ip"] == "198.18.0.10" and f["unknown_names"] == "nxdomain" and f["dns_ttl"] == 30
+    assert f["dns_overrides"] == [{"name": "*.evil.example", "ip": "10.6.6.6"}, {"name": "dead.example", "ip": ""}]
+    assert f["http_status"] == 302 and f["http_headers"] == ["Server: nginx", "Location: http://x.example/"]
+    assert f["http_rules"] == [{"host": "*", "path": "/*", "status": 200, "content_type": "text/plain", "body": "OK"}]
+    assert f["tcp_ports"] == [80, 443, 4444] and f["tls"] == "hold" and f["capture_bytes"] == 256
+    assert f["banners"] == [{"port": 25, "text": "220 mail.example.com ESMTP Postfix\r\n"}]
+
+    page.answer_ip.setText("127.0.0.1")  # loopback skips the redirect: refused, nothing written
+    page.save()
+    assert warnings and yemu_config.load()["fakenet"]["answer_ip"] == "198.18.0.10"
+    page.load(dict(yemu_config.DEFAULTS["fakenet"]), True)  # Restore defaults fills the form only
+    assert page.dns.rowCount() == 0 and page.all_ports.isChecked() and page.enabled.isChecked()

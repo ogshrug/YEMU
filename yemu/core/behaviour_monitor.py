@@ -3,8 +3,9 @@ import os
 import posixpath
 import re
 
-# one strace -tt line: "10:15:30.123456 openat(AT_FDCWD, "/etc/passwd", O_RDONLY|O_CLOEXEC) = 3"
-LINE = re.compile(r"^(?:(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)\s+)?(\w+)\((.*)$")
+# one strace line, -ttt (epoch) or the older -tt (time of day):
+#   "1796329845.123456 openat(AT_FDCWD, "/etc/passwd", O_RDONLY|O_CLOEXEC) = 3"
+LINE = re.compile(r"^(?:(\d{5,}\.\d+)\s+|(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)\s+)?(\w+)\((.*)$")
 RESULT = re.compile(r"\)\s+=\s+(-?\d+|\?)(?:\s+(\w+))?")
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 WRITE_FLAGS = re.compile(r"O_(WRONLY|RDWR|CREAT|TRUNC|APPEND)")
@@ -76,8 +77,8 @@ class BehaviourMonitor:
             m = LINE.match(line.strip()) if line else None
             if not m:
                 continue
-            h, mi, s, syscall, rest = m.groups()
-            timestamp = int(h) * 3600 + int(mi) * 60 + float(s) if h else 0.0
+            epoch, h, mi, s, syscall, rest = m.groups()
+            timestamp = float(epoch) if epoch else int(h) * 3600 + int(mi) * 60 + float(s) if h else 0.0
             r = RESULT.search(rest)
             result, errno = (r.group(1), r.group(2)) if r else ("?", None)
             ok = result != "?" and not result.startswith("-")
