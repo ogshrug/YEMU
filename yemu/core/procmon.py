@@ -42,18 +42,37 @@ def parse_procmon_csv(lines, sample_path, day=None):
             seen.add(key)
             events.append({**base, "type": etype, "action": action, "path": target, **extra})
 
+    def executed(pid, row, image):
+        # like strace's execve, the event belongs to the new process, so the tree shows its own command line
+        proc = procs[pid]
+        name = proc.get("process_name") or image.replace("/", "\\").rsplit("\\", 1)[-1]
+        base = {
+            "pid": pid,
+            "ppid": proc["ppid"],
+            "process_name": name,
+            "exe_path": image or "[unreadable]",
+            "cmdline": proc["cmdline"],
+            "timestamp": _epoch(row.get("Time of Day", ""), day),
+            "syscall": row.get("Operation", ""),
+            "raw": f"{row.get('Operation', '')} {image}"[:400],
+        }
+        add(base, "process", "execute", image, cmdline=proc["cmdline"])
+
     for row in csv.DictReader(lines):
         op, pid = row.get("Operation", ""), row.get("PID", "")
         path, result, detail = row.get("Path", "") or "", row.get("Result", ""), row.get("Detail", "") or ""
         if op == "Process Start":
             m = START.search(detail)
             cmdline = m.group(2) if m else ""
-            if pid not in procs and needle in cmdline.lower():  # a root: started on the sample
+            root = pid not in procs and needle in cmdline.lower()  # started on the sample
+            if root:
                 procs[pid] = {"ppid": m.group(1) if m else "unknown", "cmdline": cmdline}
             if pid in procs:
                 procs[pid]["process_name"] = row.get("Process Name", "")
                 if row.get("Image Path"):  # not a default column; Process Create rows give it otherwise
                     procs[pid]["exe_path"] = row["Image Path"]
+            if root:
+                executed(pid, row, procs[pid].get("exe_path") or row.get("Process Name", ""))
             continue
         if pid not in procs:
             continue
@@ -75,7 +94,7 @@ def parse_procmon_csv(lines, sample_path, day=None):
             m = CHILD.search(detail)
             if m and result == "SUCCESS":
                 procs[m.group(1)] = {"ppid": pid, "cmdline": m.group(2), "exe_path": path}
-            add(base, "process", "execute", path, cmdline=m.group(2) if m else path)
+                executed(m.group(1), row, path)
         elif op == "CreateFile":
             if CREATED.search(detail):
                 add(base, "file", "write", path, created=True)

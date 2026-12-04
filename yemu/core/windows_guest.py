@@ -154,6 +154,24 @@ class WindowsGuest:
         while loop.time() < self.run.launched + wait and await self.tree_pids():
             await asyncio.sleep(3)
 
+    async def process_info(self, pids):
+        """pid -> (name, exe, cmdline) in one WMI query. Best effort: WMI can stall on a process that is exiting,
+        and a missing name must not cost the scan its matches."""
+        pids = sorted(p for p in pids if p.isdigit())
+        if not pids:
+            return {}
+        where = " OR ".join(f"ProcessId={p}" for p in pids)
+        try:
+            out = await self.ps(
+                f"Get-CimInstance Win32_Process -Filter '{where}' -OperationTimeoutSec 20 | "
+                'ForEach-Object { "$($_.ProcessId)`t$($_.Name)`t$($_.ExecutablePath)`t$($_.CommandLine)" }'
+            )
+        except GuestCommandError as e:
+            self.orch._notify_ui(f"Could not look up the matched processes: {e}", "WARN")
+            return {}
+        rows = (line.split("\t", 3) for line in out.splitlines())
+        return {r[0]: (r[1], r[2], r[3]) for r in rows if len(r) == 4}
+
     async def memory_scan(self):
         run, orch = self.run, self.orch
         orch._notify_ui("Running in-guest YARA memory scan...")
@@ -179,18 +197,13 @@ class WindowsGuest:
         if err:
             orch._notify_ui(f"YARA reported errors in the guest: {err}", "WARN")
         run.memory_matches = orch.yara_engine.parse_yara_cli_output("\n".join(output))
+        info = await self.process_info({str(m.get("pid", "")) for m in run.memory_matches})
         for match in run.memory_matches:
             match["source"] = "memory"
-            pid = str(match.get("pid", ""))
-            if pid.isdigit():
-                info = await self.ps(
-                    f"$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; "
-                    "$p.Name; $p.ExecutablePath; $p.CommandLine"
-                )
-                name, exe, cmd = [*info.splitlines(), "", "", ""][:3]
-                match.update(
-                    process_name=name or "[unreadable]", exe_path=exe or "[unreadable]", cmdline=cmd or "[unreadable]"
-                )
+            name, exe, cmd = info.get(str(match.get("pid", "")), ("", "", ""))
+            match.update(
+                process_name=name or "[unreadable]", exe_path=exe or "[unreadable]", cmdline=cmd or "[unreadable]"
+            )
             orch._notify_ui(f"YARA Memory Match: {match['rule']} (PID: {match['pid']})", "WARN")
         await orch.db.add_events(run.analysis_id, [("yara", 0, "WARN", m) for m in run.memory_matches])
 
