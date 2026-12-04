@@ -189,6 +189,7 @@ async def test_whpx_windows_guest_is_restarted_after_it_reboots(monkeypatch):
     import contextlib
 
     b = QemuBackend(config={"qemu": {"bin_dir": "", "accel": "whpx", "extra_args": []}})
+    b._accel = "whpx"  # don't probe the QEMU installed on this machine (CI has none)
     running, starts = iter([True, False, True]), []
     vm = {"os_type": "windows"}
 
