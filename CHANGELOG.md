@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (2026-12-06)
 
 ### Upgrading
 - Samples now run as the unprivileged `analyst` account. Set `[analysis].run_as_root = true` for the old behaviour.
