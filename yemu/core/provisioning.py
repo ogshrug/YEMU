@@ -12,6 +12,7 @@ import asyncio
 import os
 import zipfile
 
+from yemu import paths
 from yemu.core.vm_backend import POWERSHELL, PROVISION_NETWORK, GuestCommandError, VMSpec
 from yemu.core.vm_catalog import CATALOG, DONE_MARKER
 from yemu.core.vm_provisioner import VMProvisioner
@@ -22,6 +23,7 @@ DESKTOP_CHECK = "systemctl is-active display-manager lightdm 2>/dev/null | grep 
 PROVISION_TIMEOUT = 2 * 3600  # a desktop install under software emulation can take an hour or more
 WINDOWS_INSTALL_TIMEOUT = 3 * 3600  # Windows Setup, its reboots and the first logon
 WINDOWS_TOOLS = r"C:\yemu-tools"
+WINDOWS_DEBLOAT = paths.PACKAGE_DIR / "guest" / "windows-debloat.ps1"
 # Defender would quarantine samples, so real-time scanning goes off and every drive is excluded (exclusions
 # still apply where Tamper Protection keeps the real-time switch on); no Windows Update on a snapshot VM; a
 # VM that was powered off mid-run boots normally instead of stopping at the recovery screen
@@ -35,8 +37,14 @@ bcdedit /set '{default}' bootstatuspolicy IgnoreAllFailures | Out-Null
 bcdedit /set '{default}' recoveryenabled No | Out-Null
 # yara64 needs the Visual C++ runtime, which a fresh install lacks
 Start-Process C:\yemu-tools\vc_redist.x64.exe -ArgumentList '/install','/quiet','/norestart' -Wait
-& C:\yemu-tools\yara64.exe --version | Out-Null
-if ((Test-Path C:\yemu-tools\Procmon64.exe) -and $LASTEXITCODE -eq 0) { 'YEMU_TOOLS_OK' }
+& C:\yemu-tools\yara64.exe --version | Out-Null; $yara = $LASTEXITCODE
+# the fake internet (yemu/guest/fakenet.py) runs on Python's embeddable build
+Expand-Archive C:\yemu-tools\python-embed.zip C:\yemu-tools\python -Force
+Remove-Item C:\yemu-tools\python-embed.zip
+New-NetFirewallRule -DisplayName 'YEMU fake internet' -Direction Inbound -Action Allow `
+    -Program C:\yemu-tools\python\python.exe | Out-Null
+& C:\yemu-tools\python\python.exe -c 'import asyncio'; $python = $LASTEXITCODE
+if ((Test-Path C:\yemu-tools\Procmon64.exe) -and $yara -eq 0 -and $python -eq 0) { 'YEMU_TOOLS_OK' }
 if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'DEFENDER_STILL_ON' }
 """
 
@@ -63,7 +71,7 @@ def _extract(zip_path, member, dest_dir):
     return out
 
 
-async def _setup_windows(backend, vm_name, tools, report):
+async def _setup_windows(backend, vm_name, tools, report, debloat=True):
     report("Installing Process Monitor and YARA in the Windows guest...")
     await _guest(backend, vm_name, f"New-Item -ItemType Directory -Force {WINDOWS_TOOLS} | Out-Null", POWERSHELL)
     for path in tools:
@@ -71,9 +79,20 @@ async def _setup_windows(backend, vm_name, tools, report):
             raise ProvisioningError(f"Could not copy {os.path.basename(path)} into the guest.")
     out = await _guest(backend, vm_name, WINDOWS_SETUP, POWERSHELL, timeout=600)
     if "YEMU_TOOLS_OK" not in out:
-        raise ProvisioningError("Procmon/YARA could not be installed in the Windows guest (yara64 does not run).")
+        raise ProvisioningError(
+            "The analysis tools could not be installed in the Windows guest (yara64 or Python fails)."
+        )
     if "DEFENDER_STILL_ON" in out:
         report("Defender real-time protection is still on (Tamper Protection); every drive is excluded instead.")
+    if not debloat:
+        return
+    report("Removing consumer apps, telemetry and background maintenance so the VM boots faster...")
+    script = rf"{WINDOWS_TOOLS}\debloat.ps1"
+    if not await backend.inject_file_via_agent(vm_name, str(WINDOWS_DEBLOAT), script):
+        raise ProvisioningError("Could not copy the debloat script into the guest.")
+    out = await _guest(backend, vm_name, f"Set-ExecutionPolicy -Scope Process Bypass; & '{script}'", POWERSHELL, 1800)
+    if "YEMU_DEBLOAT_OK" not in out:
+        report("The debloat script did not finish; the VM works but boots slower.")
 
 
 async def provision_vm(
@@ -90,11 +109,13 @@ async def provision_vm(
     progress=None,
     provisioner=None,
     windows_iso=None,
+    debloat=True,
 ):
     """
     Create a ready-to-analyse VM. progress(message, fraction) is called as it goes
     (fraction is None for pure log lines). Returns the guest console password.
     windows_iso: a local Windows 11 ISO to install from instead of downloading the evaluation.
+    debloat: Windows only; run yemu/guest/windows-debloat.ps1 before the snapshot (on by default).
     """
     provisioner = provisioner or VMProvisioner()
 
@@ -140,7 +161,7 @@ async def provision_vm(
             provisioner.create_cloud_init_iso, vm_name, provisioner.get_default_user_data(distro, desktop)
         )
     else:
-        report("Downloading the Windows 11 evaluation ISO (5 GB, cached), VirtIO tools, Procmon, YARA, VC++ runtime...")
+        report("Downloading the Windows 11 evaluation ISO (5 GB, cached), VirtIO tools and analysis tools...")
         spec.iso_path = windows_iso or await asyncio.to_thread(provisioner.download_iso, "windows")
         spec.virtio_win_path = await asyncio.to_thread(provisioner.download_virtio_win)
         spec.windows_auto_path = await asyncio.to_thread(
@@ -154,6 +175,7 @@ async def provision_vm(
             _extract(procmon_zip, "Procmon64.exe", tools_dir),
             _extract(yara_zip, "yara64.exe", tools_dir),
             await asyncio.to_thread(provisioner.download_vc_redist),
+            await asyncio.to_thread(provisioner.download_python_embed),
         ]
     report("Downloads complete.", 0.4)
 
@@ -178,7 +200,7 @@ async def provision_vm(
     report("Guest agent is up.", 0.7)
 
     if windows:
-        await _setup_windows(backend, vm_name, windows_tools, report)
+        await _setup_windows(backend, vm_name, windows_tools, report, debloat)
 
     if distro in LINUX_DISTROS:
         what = "tools and the XFCE desktop" if desktop else "tools"

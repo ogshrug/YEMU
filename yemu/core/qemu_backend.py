@@ -27,10 +27,12 @@ from typing import Any
 
 from yemu import paths
 from yemu.core.qemu_tools import choose_accel, find_binary
-from yemu.core.qga import QMP, AgentError, GuestAgent
+from yemu.core.qga import QMP, AgentError, GuestAgent, forget
 from yemu.core.vm_backend import PROVISION_NETWORK, GuestCommandError, VMBackend, VMSpec, shell_args
 
 HOST = "127.0.0.1"
+# guest port the host-side internet relay connects into (yemu/core/relay.py); forwarded from 127.0.0.1 only
+RELAY_GUEST_PORT = 65000
 # QMP and the guest agent take no password, so where the host can, they listen on unix sockets in a private
 # folder rather than on loopback TCP, which any local process (or a NAT guest, via 10.0.2.2) can reach
 WINDOWS_WHPX_CPU = "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+xsave,+avx,+aes,+pclmulqdq,-svm"
@@ -148,6 +150,8 @@ class QemuBackend(VMBackend):
             return False
 
     def _clear_run(self, vm_name, state):
+        if state.get("qga_port") or state.get("qga_path"):
+            forget(*_endpoint(state, "qga"))
         if state.get("socket_dir"):
             shutil.rmtree(state["socket_dir"], ignore_errors=True)
         (self._vm_dir(vm_name) / "run.json").unlink(missing_ok=True)
@@ -240,7 +244,13 @@ class QemuBackend(VMBackend):
         if mode != "none":
             restrict = ",restrict=on" if mode == "restricted" else ""
             nic = "e1000e" if windows else "virtio-net-pci"
-            cmd += ["-netdev", f"user,id=n0{restrict}", "-device", f"{nic},netdev=n0"]
+            # the relay forward reaches into the guest only; nothing in the guest can use it to get out
+            relay = (
+                f",hostfwd=tcp:{HOST}:{state['relay_port']}-:{RELAY_GUEST_PORT}"
+                if state.get("relay_port") and mode == "restricted"
+                else ""
+            )
+            cmd += ["-netdev", f"user,id=n0{restrict}{relay}", "-device", f"{nic},netdev=n0"]
             if state.get("capture"):
                 cmd += ["-object", f"filter-dump,id=cap0,netdev=n0,file={state['capture'].replace(',', ',,')}"]
         else:
@@ -327,6 +337,7 @@ class QemuBackend(VMBackend):
             state["qmp_path"], state["qga_path"] = f"{sock}/qmp", f"{sock}/qga"
         else:
             state["qmp_port"], state["qga_port"] = _free_port(), _free_port()
+        state["relay_port"] = _free_port()
         cmd = self.build_command(vm, state)
         self.logger.info(f"Starting QEMU ({self.accel}): {' '.join(cmd)}")
         log = open(vm_dir / "qemu.log", "ab")

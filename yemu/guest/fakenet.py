@@ -1,10 +1,16 @@
 """
-YEMU's fake internet, run as root inside the guest (stdlib only). nft sends DNS queries and outgoing TCP
-connections here, and they are answered as the [fakenet] settings say: names resolve to a fake address (or
+YEMU's fake internet, run as root/SYSTEM inside the guest (stdlib only). On Linux nft sends DNS queries and
+outgoing TCP connections here; on Windows the fake addresses are the guest's own, so it listens on them. They
+are answered as the [fakenet] settings say: names resolve to a fake address (or
 an override, or NXDOMAIN), HTTP gets the matching response rule, TLS is closed or held after the ClientHello,
 and other ports can greet with a banner. Each request is written to the log as a JSON line for the host.
 
-usage: python3 fakenet.py <log> <settings.json> <dns port> <tcp port>
+During a run the host can add addresses through the "control" file named in the settings: "listen ip:port" answers
+one more address, "relay ip:port" hands its connections to the host (one of the connections the host keeps open
+to "relay_port"), which sends them on to the real internet through the analyst's proxy if it was approved there.
+
+usage: python3 fakenet.py <log> <settings.json> <dns host:port> <tcp host:port[,host:port...]>
+The <log>.ready file appears once it is listening, and lists any TCP address it could not bind.
 """
 
 import asyncio
@@ -39,6 +45,9 @@ DEFAULTS: dict[str, Any] = {
 }
 CFG: dict[str, Any] = dict(DEFAULTS)
 LOG = ""
+RELAYED: set[tuple[str, int]] = set()  # addresses whose connections go to the host relay
+POOL: asyncio.Queue = asyncio.Queue()  # idle connections from the host relay
+SERVERS: list = []
 
 
 def log(record):
@@ -132,8 +141,10 @@ async def handle(reader, writer):
     try:
         raw = sock.getsockopt(socket.SOL_IP, SO_ORIGINAL_DST, 16)
         port, ip = struct.unpack("!H", raw[2:4])[0], socket.inet_ntoa(raw[4:8])
-    except OSError:
-        ip, port = "?", 0
+    except (OSError, AttributeError):  # not redirected (Windows): the sample connected to this listener
+        ip, port = sock.getsockname()[:2]
+    if (ip, port) in RELAYED:
+        return await relay(reader, writer, ip, port)
     record, keep = {"dst_ip": ip, "dst_port": port}, CFG["capture_bytes"]
     banner = next((b["text"] for b in CFG["banners"] if b.get("port") == port), "")
     if banner:  # server-speaks-first protocols (SMTP, FTP, POP3...) wait for a greeting
@@ -168,16 +179,88 @@ async def handle(reader, writer):
         pass
 
 
-async def main(dns_port, tcp_port):
+async def pipe(src, dst):
+    sent = 0
+    try:
+        while data := await src.read(65536):
+            sent += len(data)
+            dst.write(data)
+            await dst.drain()
+    except OSError:
+        pass
+    try:
+        dst.close()
+    except OSError:
+        pass
+    return sent
+
+
+async def relay(reader, writer, ip, port):
+    """Splice the sample's connection onto one from the host, which decides whether it goes anywhere."""
+    record = {"kind": "relay", "dst_ip": ip, "dst_port": port}
+    try:
+        host_reader, host_writer = await asyncio.wait_for(POOL.get(), 10)
+    except asyncio.TimeoutError:
+        log({**record, "error": "no connection from the host relay"})
+        writer.close()
+        return
+    host_writer.write(f"{ip}:{port}\n".encode())
+    sent, received = await asyncio.gather(pipe(reader, host_writer), pipe(host_reader, writer))
+    log({**record, "bytes_out": sent, "bytes_in": received})
+
+
+async def from_host(reader, writer):
+    await POOL.put((reader, writer))
+
+
+async def follow(path):
+    """Pick up the addresses the host adds during the run."""
+    done = 0
+    while True:
+        await asyncio.sleep(0.5)
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        for line in lines[done:]:
+            verb, _, spec = line.partition(" ")
+            for host, port in addresses(spec):
+                if verb == "relay":
+                    RELAYED.add((host, port))
+                try:
+                    SERVERS.append(await asyncio.start_server(handle, host, port))
+                except OSError:  # already answered
+                    pass
+        done = len(lines)
+
+
+def addresses(spec):
+    return [(host, int(port)) for host, _, port in (a.rpartition(":") for a in spec.split(",") if a)]
+
+
+async def main(dns, tcp):
     loop = asyncio.get_running_loop()
-    await loop.create_datagram_endpoint(DNS, local_addr=("127.0.0.1", dns_port))
-    server = await asyncio.start_server(handle, "127.0.0.1", tcp_port)
-    open(LOG + ".ready", "w").close()
-    await server.serve_forever()
+    for host, port in addresses(dns):
+        await loop.create_datagram_endpoint(DNS, local_addr=(host, port))
+    failed = []
+    for host, port in addresses(tcp):
+        try:
+            SERVERS.append(await asyncio.start_server(handle, host, port))
+        except OSError:  # a port the guest OS already uses
+            failed.append(f"{host}:{port}")
+    if CFG.get("relay_port"):
+        SERVERS.append(await asyncio.start_server(from_host, "0.0.0.0", CFG["relay_port"]))
+    if CFG.get("control"):
+        SERVERS.append(asyncio.ensure_future(follow(CFG["control"])))
+    open(LOG, "a").close()  # an empty log means nothing was asked, not that the fake internet never ran
+    with open(LOG + ".ready", "w", encoding="utf-8") as f:
+        f.write(" ".join(failed))
+    await asyncio.Event().wait()  # the servers are already serving; DNS keeps running even if no TCP port bound
 
 
 if __name__ == "__main__":
     LOG = sys.argv[1]
     with open(sys.argv[2], encoding="utf-8") as f:
         CFG.update(json.load(f))
-    asyncio.run(main(int(sys.argv[3]), int(sys.argv[4])))
+    asyncio.run(main(sys.argv[3], sys.argv[4]))

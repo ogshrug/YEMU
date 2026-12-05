@@ -64,7 +64,7 @@ version = { attr = "yemu.__version__" }
 include = ["yemu*"]
 
 [tool.setuptools.package-data]
-yemu = ["rules/*.yar", "gui/assets/*", "guest/*.py", "guest/*.xml"]
+yemu = ["rules/*.yar", "gui/assets/*", "guest/*.py", "guest/*.xml", "guest/*.ps1"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

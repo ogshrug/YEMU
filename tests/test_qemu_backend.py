@@ -5,6 +5,7 @@ import json
 import pytest
 import pytest_asyncio
 
+from yemu.core import qga
 from yemu.core.provisioning import ProvisioningError, provision_vm
 from yemu.core.qemu_backend import QemuBackend
 from yemu.core.qga import AgentError, GuestAgent
@@ -20,8 +21,10 @@ class FakeAgent:
         self.files = {}
         self.handles = {}
         self.commands = []
+        self.connections = []
 
     async def handle(self, reader, writer):
+        self.connections.append(writer)
         while line := await reader.readline():
             req = json.loads(line)
             cmd, args = req["execute"], req.get("arguments", {})
@@ -72,6 +75,7 @@ async def agent_server():
     server = await asyncio.start_server(agent.handle, "127.0.0.1", 0, limit=4 * 1024 * 1024)
     agent.port = server.sockets[0].getsockname()[1]
     yield agent
+    qga.forget()
     server.close()
     await server.wait_closed()
 
@@ -109,6 +113,20 @@ async def test_guest_agent_sync_skips_a_stale_reply_larger_than_the_buffer():
             pass  # connected and synced past the stale data
     finally:
         server.close()
+
+
+@pytest.mark.asyncio
+async def test_guest_agent_keeps_one_connection_and_replaces_a_broken_one(agent_server):
+    # QEMU on Windows keeps a socket for every client that ever hung up, so operations share one connection
+    for _ in range(3):
+        async with GuestAgent("127.0.0.1", agent_server.port) as qga_conn:
+            await qga_conn.ping()
+    assert len(agent_server.connections) == 1
+    agent_server.connections[0].close()  # e.g. QEMU restarted
+    await asyncio.sleep(0.1)
+    async with GuestAgent("127.0.0.1", agent_server.port) as qga_conn:
+        await qga_conn.ping()
+    assert len(agent_server.connections) == 2
 
 
 @pytest.mark.asyncio

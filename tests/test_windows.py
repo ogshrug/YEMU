@@ -15,7 +15,7 @@ from yemu.core.qemu_backend import QemuBackend
 from yemu.core.vm_backend import POWERSHELL, GuestCommandError, shell_args
 from yemu.core.vm_manager import MockVMManager
 from yemu.core.vm_provisioner import VMProvisioner
-from yemu.core.windows_guest import WindowsGuest, launch, pe_kind
+from yemu.core.windows_guest import COMMON_PORTS, WindowsGuest, launch, pe_kind
 from yemu.storage.db import Database
 
 SAMPLE = r"C:\yemu-1a2b3c4d\evil.exe"
@@ -275,3 +275,83 @@ async def test_matched_process_lookup_is_one_query_and_survives_a_stall():
     VM.stall = True
     assert await guest.process_info({"7492"}) == {}  # the matches are kept without names
     assert "Could not look up" in guest.orch.notes[-1]
+
+
+@pytest.mark.asyncio
+async def test_windows_fake_internet_listens_on_its_own_fake_addresses():
+    sent = []
+
+    class VM:
+        async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+            sent.append(command)
+            return "unbound: 198.18.0.10:135\nok"
+
+    class Run:
+        guest_os, fakenet_log = "w", r"C:\yemu-1\fakenet.log"
+
+    guest = WindowsGuest(type("Orch", (), {"vm_manager": VM()})(), Run())
+    out = await guest.start_fakenet(["10.6.6.6", "198.18.0.10"], [], r"C:\yemu-1\fakenet.py", r"C:\yemu-1\f.json")
+    assert out.endswith("ok")
+    script = sent[0]
+    assert "foreach ($ip in @('10.6.6.6','198.18.0.10'))" in script
+    assert "'127.0.0.1:53'" in script and r"'C:\yemu-1\fakenet.log.ready'" in script
+    listen = script.split("'127.0.0.1:53','", 1)[1].split("'", 1)[0].split(",")
+    assert len(listen) == 2 * len(COMMON_PORTS) and "10.6.6.6:4444" in listen  # no tcp_ports: the common ones
+    await guest.start_fakenet(["198.18.0.10"], [80, 25], "s", "c")
+    assert "'198.18.0.10:80,198.18.0.10:25'" in sent[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("debloat", [True, False])
+async def test_windows_debloat_is_optional(debloat):
+    from yemu.core.provisioning import _setup_windows
+
+    copied, ran = [], []
+
+    class Backend:
+        async def inject_file_via_agent(self, vm_name, local, guest):
+            copied.append(guest)
+            return True
+
+        async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+            ran.append(command)
+            return "YEMU_TOOLS_OK\nYEMU_DEBLOAT_OK"
+
+    await _setup_windows(Backend(), "w", [], lambda *a: None, debloat=debloat)
+    assert any(g.endswith("debloat.ps1") for g in copied) is debloat
+    assert any("debloat.ps1" in c for c in ran) is debloat
+
+
+class DefenderWindows(FakeWindows):
+    async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+        if "Set-MpPreference" in command:
+            self.scripts.append(command)
+            return "service=True realtime=True tamper=True\n"
+        if "Get-MpThreatDetection" in command:
+            self.scripts.append(command)
+            return "Trojan:Win32/Wacatac.B!ml\tfile:_C:\\yemu-1\\invoice.exe\n"
+        return await super().run_command(vm_name, command, shell, timeout)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("realtime,scan", [(False, False), (True, True), (False, True)])
+async def test_defender_is_switched_per_run_and_its_detections_score(db, tmp_path, realtime, scan):
+    sample = tmp_path / "invoice"
+    sample.write_bytes(b"MZ" + bytes(510))
+    cfg = yemu_config.load()
+    cfg["analysis"].update(execution_wait=0, windows_defender=realtime, windows_defender_scan=scan)
+    notes = []
+    vm = DefenderWindows()
+    orch = Orchestrator(db, vm_manager=vm, config=cfg, ui_callback=lambda m, s="INFO": notes.append(m))
+    aid = await orch.run_analysis(str(sample), guest_os="win11")
+    details = await db.get_analysis_details(aid)
+    defender_scripts = [s for s in vm.scripts if "MpPreference" in s or "MpThreat" in s]
+    if not (realtime or scan):  # the snapshot already has it off: no time spent waiting for Defender
+        assert not defender_scripts
+        return
+    setup = next(s for s in defender_scripts if "Set-MpPreference" in s)
+    assert ("if ($true)" if scan else "if ($false)") in setup and "-ExclusionPath 'C:\\yemu-tools'" in setup
+    assert "Defender: Trojan:Win32/Wacatac.B!ml" in details["yara_matches"]
+    assert any("Defender detected Trojan:Win32/Wacatac.B!ml" in n for n in notes)
+    # asked for real-time protection off, but Tamper Protection kept it on: say so
+    assert any("Tamper Protection" in n for n in notes) == (not realtime)

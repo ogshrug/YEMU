@@ -1,8 +1,9 @@
 """
 Minimal async client for the QEMU guest agent (QGA) and QMP over TCP.
 
-Each operation opens its own connection, so a client can be used from any event
-loop (GUI worker, CLI, tests) without the loop-binding problems of a shared socket.
+The guest agent connection is kept open per event loop and reused, one operation at a time: QEMU's Windows build
+never notices a client hang up, so a connection per operation leaves a socket behind each time until QEMU stops
+answering. Keying by loop keeps it free of the loop-binding problems of a socket shared between loops.
 """
 
 import asyncio
@@ -11,6 +12,7 @@ import json
 import logging
 import random
 import sys
+import weakref
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +22,12 @@ STREAM_LIMIT = 4 * 1024 * 1024
 
 class AgentError(RuntimeError):
     pass
+
+
+# event loop -> {(host, port): {"lock": asyncio.Lock, "rw": (reader, writer) or None}}
+_OPEN: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict]" = weakref.WeakKeyDictionary()
+# a connection that broke: worth one fresh try (a timeout is not, the guest may just not be up)
+_BROKEN = (ConnectionError, OSError, asyncio.IncompleteReadError, EOFError)
 
 
 async def _connect(host, port, timeout):
@@ -37,6 +45,7 @@ class GuestAgent:
         self.port = port
         self.timeout = timeout
         self._reader: asyncio.StreamReader | None = None
+        self._entry: dict = {}
         self._writer: asyncio.StreamWriter | None = None
 
     @property
@@ -52,17 +61,37 @@ class GuestAgent:
         return self._writer
 
     async def __aenter__(self):
-        self._reader, self._writer = await _connect(self.host, self.port, self.timeout)
-        await self._sync()
-        return self
+        entry = _OPEN.setdefault(asyncio.get_running_loop(), {}).setdefault(
+            (self.host, self.port), {"lock": asyncio.Lock(), "rw": None}
+        )
+        await entry["lock"].acquire()
+        self._entry = entry
+        try:
+            if entry["rw"]:
+                self._reader, self._writer = entry["rw"]
+                try:
+                    await self._sync()
+                    return self
+                except _BROKEN:  # QEMU restarted or dropped it: connect again below
+                    self._drop()
+            self._reader, self._writer = await _connect(self.host, self.port, self.timeout)
+            entry["rw"] = (self._reader, self._writer)
+            await self._sync()
+            return self
+        except BaseException:
+            self._drop()
+            entry["lock"].release()
+            raise
 
-    async def __aexit__(self, *exc):
-        if self._writer:
-            self._writer.close()
-            try:
-                await self._writer.wait_closed()
-            except (ConnectionError, OSError):
-                pass
+    async def __aexit__(self, exc_type, *exc):
+        if exc_type is not None:  # a reply may still be on its way: don't let the next operation read it
+            self._drop()
+        self._entry["lock"].release()
+
+    def _drop(self):
+        if self._entry["rw"]:
+            self._entry["rw"][1].close()
+        self._entry["rw"] = None
 
     async def _send(self, payload):
         self.writer.write((json.dumps(payload) + "\n").encode())
@@ -81,6 +110,8 @@ class GuestAgent:
                 await asyncio.wait_for(self.reader.readexactly(e.consumed), self.timeout)
                 continue
             line = await asyncio.wait_for(self.reader.readline(), self.timeout)
+            if not line:
+                raise EOFError("the guest agent connection closed")
             try:
                 if json.loads(line).get("return") == token:
                     return
@@ -154,6 +185,7 @@ class GuestAgent:
     async def shutdown(self):
         # guest-shutdown never replies on success
         await self.execute("guest-shutdown", {"mode": "powerdown"}, expect_reply=False)
+        self._drop()
 
 
 class QMP:
@@ -192,3 +224,13 @@ class QMP:
                 await writer.wait_closed()
             except (ConnectionError, OSError):
                 pass
+
+
+def forget(host=None, port=None):
+    """Close the kept guest agent connections (to one endpoint, or all of them), e.g. once the VM stops."""
+    for loop, conns in list(_OPEN.items()):
+        for key, entry in conns.items():
+            if entry["rw"] and (host is None or key == (host, port)):
+                if not loop.is_closed():  # a writer may only be closed on its own loop
+                    loop.call_soon_threadsafe(entry["rw"][1].close)
+                entry["rw"] = None

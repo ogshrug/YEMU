@@ -27,6 +27,7 @@ class VMProvisioner:
     VIRTIO_WIN_URL = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso"
     PROCMON_URL = "https://download.sysinternals.com/files/ProcessMonitor.zip"
     # the guest's yara must load rules compiled by the host's yara-python, so the versions match
+    PYTHON_EMBED_URL = "https://www.python.org/ftp/python/3.13.9/python-3.13.9-embed-amd64.zip"
     VC_REDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
     YARA_WIN_URL = "https://github.com/VirusTotal/yara/releases/download/v4.5.4/yara-v4.5.4-2355-win64.zip"
 
@@ -93,6 +94,10 @@ class VMProvisioner:
     def download_vc_redist(self):
         """Microsoft's Visual C++ runtime installer; yara64.exe won't start without it."""
         return self.download_file(self.VC_REDIST_URL, "vc_redist.x64.exe")
+
+    def download_python_embed(self):
+        """Python's embeddable build (stdlib only, no installer), for the fake internet in Windows guests."""
+        return self.download_file(self.PYTHON_EMBED_URL, "python-embed.zip")
 
     @staticmethod
     def _find_mkisofs():

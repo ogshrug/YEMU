@@ -1,6 +1,10 @@
+import asyncio
 import importlib.util
+import json
 import socket
 import struct
+
+import pytest
 
 from yemu.core import heuristics, report_model
 from yemu.core.orchestrator import FAKENET_SCRIPT
@@ -104,3 +108,33 @@ def test_custom_fake_addresses_count_as_reaching_out():
     assert heuristics.analyse([ev])["network_alerts"] == 0  # a private address on its own is not "out"
     ips = fake_ips({"answer_ip": "198.18.0.1", "dns_overrides": [{"name": "*.evil.example", "ip": "10.6.6.6"}]})
     assert heuristics.analyse([ev], fake_ips=ips)["network_alerts"] == 1
+
+
+def test_listen_addresses():
+    fn = _fakenet()
+    assert fn.addresses("127.0.0.1:53") == [("127.0.0.1", 53)]
+    assert fn.addresses("198.18.0.10:80,198.18.0.10:443,") == [("198.18.0.10", 80), ("198.18.0.10", 443)]
+
+
+@pytest.mark.asyncio
+async def test_a_connection_that_was_not_redirected_is_logged_with_its_own_address(tmp_path):
+    # Windows guests have no nft redirect: the sample connects to the listener on the fake address itself
+    fn = _fakenet()
+    fn.LOG = str(tmp_path / "fakenet.log")
+    fn.CFG.update(read_timeout=2)
+    server = await asyncio.start_server(fn.handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(b"GET /gate.php HTTP/1.1\r\nHost: c2.example\r\n\r\n")
+    await writer.drain()
+    assert (await reader.read()).startswith(b"HTTP/1.1 200")
+    writer.close()
+    server.close()
+    with open(fn.LOG, encoding="utf-8") as f:
+        record = json.loads(f.readline())
+    assert (record["kind"], record["dst_ip"], record["dst_port"], record["host"]) == (
+        "http",
+        "127.0.0.1",
+        port,
+        "c2.example",
+    )

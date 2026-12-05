@@ -36,15 +36,90 @@ SCRIPT_HOSTS = {
     ".dll": ("rundll32.exe", "{},#1"),
 }
 # PIDs started on the sample (its path is in their command line) plus all their descendants, still running
-TREE_PIDS = (
+TREE_IDS = (  # $ids: the sample's processes and everything they started
     "$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CommandLine; "
     "$ids = @($all | Where-Object { $_.CommandLine -and $_.CommandLine.ToLower().Contains({sample}) } "
     "| ForEach-Object ProcessId); "
     "do { $n = $ids.Count; "
     "$ids = @($ids + @($all | Where-Object { $ids -contains $_.ParentProcessId } | ForEach-Object ProcessId) "
     "| Select-Object -Unique) } while ($ids.Count -gt $n); "
-    "$ids -join ' '"
 )
+TREE_PIDS = TREE_IDS + "$ids -join ' '"
+# The sample's outgoing TCP connection attempts since a record id, from the firewall audit (event 5156/5157):
+# unlike Procmon it also sees the ones that fail, such as a hard-coded address nothing answers
+ATTEMPTS = TREE_IDS + (
+    "$x = \"*[System[(EventID=5156 or EventID=5157) and EventRecordID > {last}]]\"; $top = {last}; "
+    "foreach ($e in @(Get-WinEvent -LogName Security -FilterXPath $x -EA SilentlyContinue)) { "
+    "$top = [Math]::Max($top, $e.RecordId); $d = @{}; "
+    "([xml]$e.ToXml()).Event.EventData.Data | ForEach-Object { $d[$_.Name] = $_.'#text' }; "
+    "if ($d.Direction -eq '%%14593' -and $d.Protocol -eq '6' -and $ids -contains [int]$d.ProcessID) { "
+    "\"$($d.DestAddress) $($d.DestPort) $($d.ProcessID) $($d.Application)\" } }; \"last $top\""
+)
+# Puts Defender in the state the analysis asked for. The snapshot has every drive excluded and real-time
+# protection off where Windows allows it; the service starts up to a minute after boot, and Tamper Protection
+# (which only a person can switch off, in Windows Security) keeps real-time protection on whatever a script says
+DEFENDER = r"""
+for ($n = 0; $n -lt 45 -and -not (Get-MpComputerStatus).AMServiceEnabled; $n++) { Start-Sleep 2 }
+foreach ($d in (Get-PSDrive -PSProvider FileSystem).Root) {
+    if ({scan}) { Remove-MpPreference -ExclusionPath $d } else { Add-MpPreference -ExclusionPath $d }
+}
+Add-MpPreference -ExclusionPath {tools}
+$off = -not {realtime}
+Set-MpPreference -DisableRealtimeMonitoring $off -DisableBehaviorMonitoring $off -DisableIOAVProtection $off `
+    -DisableScriptScanning $off
+Start-Sleep 2
+$s = Get-MpComputerStatus
+"service=$($s.AMServiceEnabled) realtime=$($s.RealTimeProtectionEnabled) tamper=$($s.IsTamperProtected)"
+"""
+# What Defender found during the run: threat name, then the files or processes it named
+DEFENDER_FINDINGS = (
+    "Get-MpThreatDetection | ForEach-Object { $t = Get-MpThreat -ThreatID $_.ThreatID; "
+    "\"$($t.ThreatName)`t$(@($_.Resources) -join ' | ')\" }"
+)
+# Answers one more address during the run: it becomes the guest's own, then fakenet.py picks up the control line
+OPEN_ADDRESS = r"""
+$i = (Get-NetIPConfiguration | Where-Object { $_.IPv4Address } | Select-Object -First 1).InterfaceIndex
+New-NetIPAddress -InterfaceIndex $i -IPAddress {ip} -PrefixLength 32 -ErrorAction SilentlyContinue | Out-Null
+for ($n = 0; $n -lt 40 -and (Get-NetIPAddress -IPAddress {ip}).AddressState -ne 'Preferred'; $n++) {
+    Start-Sleep -Milliseconds 250
+}
+Add-Content -Path {control} -Value {line}
+"""
+PYTHON = TOOLS + r"\python\python.exe"
+# Windows has no nft to redirect traffic, so the fake addresses become the guest's own and fakenet.py listens on
+# them. Adding one turns DHCP off and drops the leased address, so that goes back as a static one; a SkipAsSource
+# address can't even be reached locally. Names resolve through the fake DNS on 127.0.0.1.
+FAKENET = r"""
+$c = Get-NetIPConfiguration | Where-Object { $_.IPv4Address } | Select-Object -First 1
+$i = $c.InterfaceIndex; $a = $c.IPv4Address[0]
+Set-NetIPInterface -InterfaceIndex $i -Dhcp Disabled -DadTransmits 0
+$nic = @{ InterfaceIndex = $i; ErrorAction = 'SilentlyContinue' }
+New-NetIPAddress @nic -IPAddress $a.IPAddress -PrefixLength $a.PrefixLength | Out-Null
+foreach ($ip in @({ips})) { New-NetIPAddress @nic -IPAddress $ip -PrefixLength 32 | Out-Null }
+# a new address is "tentative" for a moment, and nothing can bind to it until it's usable
+for ($n = 0; $n -lt 40; $n++) {
+    if (-not (Get-NetIPAddress @nic -AddressFamily IPv4 | Where-Object AddressState -ne Preferred)) { break }
+    Start-Sleep -Milliseconds 250
+}
+Set-DnsClientServerAddress -InterfaceIndex $i -ServerAddresses 127.0.0.1
+Clear-DnsClientCache
+# a connect to an address no name resolved to needs a route out to be seen at all: the isolated network refuses
+# it, and the firewall audit records who tried (QEMU's gateway is .2, libvirt's .1)
+$gw = $c.IPv4DefaultGateway.NextHop
+$last = if ($a.IPAddress -like '10.0.2.*') { 2 } else { 1 }
+if (-not $gw) { $o = $a.IPAddress.Split('.'); $gw = "$($o[0]).$($o[1]).$($o[2]).$last" }
+New-NetRoute -DestinationPrefix 0.0.0.0/0 @nic -NextHop $gw | Out-Null
+auditpol /set /subcategory:'{0CCE9226-69AE-11D9-BED3-505054503030}' /success:enable /failure:enable | Out-Null
+Start-Process {python} -WindowStyle Hidden -ArgumentList {args}
+for ($n = 0; $n -lt 40 -and -not (Test-Path {ready}); $n++) { Start-Sleep -Milliseconds 250 }
+if (Test-Path {ready}) { 'unbound: ' + (Get-Content {ready} -Raw); 'ok' }
+"""
+# answered when [fakenet].tcp_ports is empty: Windows can't redirect every port, so the ones malware favours
+COMMON_PORTS = (
+    21, 22, 23, 25, 53, 80, 81, 110, 143, 443, 465, 587, 993, 995, 1080, 1433, 1604, 2222, 3128, 3306, 3389, 4443,
+    4444, 4782, 5000, 5552, 5555, 6606, 6666, 6667, 7000, 7777, 8000, 8008, 8080, 8081, 8443, 8888, 9001, 9050,
+    9999, 12345, 31337,
+)  # fmt: skip
 ANALYST_LOGGED_ON = "@(Get-Process explorer -IncludeUserName | Where-Object UserName -like '*\\analyst').Count"
 
 
@@ -76,6 +151,8 @@ def setup_paths(run):
     run.guest_sample = rf"{run.workdir}\{name}"
     run.guest_rules = rf"{run.workdir}\rules.yarc"
     run.trace = rf"{run.workdir}\trace"
+    run.fakenet_log = rf"{run.workdir}\fakenet.log"
+    run.fakenet_control = rf"{run.workdir}\fakenet.ctl"
 
 
 def launch(sample):
@@ -130,11 +207,20 @@ class WindowsGuest:
         else:
             self.orch._notify_ui("The analyst account isn't logged on; the sample may fail to start.", "WARN")
         procmon = q(PROCMON)
-        await self.ps(
+        # /WaitForIdle can hang for good on some installs, so it gets 30 s; what matters is the driver being loaded
+        capturing = await self.ps(
+            # numeric addresses: the fake ones are the guest's own, which Procmon would show as its computer name
+            "$k = 'HKCU:\\Software\\Sysinternals\\Process Monitor'; New-Item $k -Force | Out-Null; "
+            "New-ItemProperty $k -Name ResolveAddresses -Value 0 -PropertyType DWord -Force | Out-Null; "
             f"Start-Process {procmon} -ArgumentList '/AcceptEula','/Quiet','/Minimized','/BackingFile',"
-            f"{q(run.trace + '.pml')}; Start-Process {procmon} -ArgumentList '/WaitForIdle' -Wait",
+            f"{q(run.trace + '.pml')}; $w = Start-Process {procmon} -ArgumentList '/WaitForIdle' -PassThru; "
+            "if (-not $w.WaitForExit(30000)) { Stop-Process -Id $w.Id -Force }; "
+            "for ($n = 0; $n -lt 20 -and -not (fltmc filters | Select-String PROCMON); $n++) { Start-Sleep 1 }; "
+            "[bool](fltmc filters | Select-String PROCMON)",
             timeout=120,
         )
+        if capturing.strip() != "True":
+            self.orch._notify_ui("Procmon's driver did not load; the sample's behaviour may be missing.", "WARN")
         program, arguments = launch(run.guest_sample)
         task = q(f"yemu-{secrets.token_hex(4)}")
         await self.ps(
@@ -153,6 +239,52 @@ class WindowsGuest:
         await asyncio.sleep(3)  # the task takes a moment to start the process
         while loop.time() < self.run.launched + wait and await self.tree_pids():
             await asyncio.sleep(3)
+
+    async def start_fakenet(self, ips, ports, script, settings):
+        """Serve the fake internet from the guest; the command's output ends in 'ok' once it listens."""
+        log = self.run.fakenet_log
+        listen = ",".join(f"{ip}:{port}" for ip in ips for port in ports or COMMON_PORTS)
+        args = ",".join(q(a) for a in (script, log, settings, "127.0.0.1:53", listen))
+        script = FAKENET.replace("{ips}", ",".join(q(ip) for ip in ips)).replace("{python}", q(PYTHON))
+        return await self.ps(script.replace("{args}", args).replace("{ready}", q(log + ".ready")))
+
+    async def set_defender(self, realtime, scan):
+        """Real-time protection and scanning of the drives on or off; returns what Defender reports afterwards."""
+        flag = {True: "$true", False: "$false"}
+        script = DEFENDER.replace("{scan}", flag[bool(scan)]).replace("{realtime}", flag[bool(realtime)])
+        out = await self.ps(script.replace("{tools}", q(TOOLS)), timeout=180)
+        return dict(p.split("=", 1) for p in out.split() if "=" in p)
+
+    async def defender_findings(self):
+        """Defender's detections as YARA-style matches, so they score and show with the other hits."""
+        found = []
+        for line in (await self.ps(DEFENDER_FINDINGS, timeout=60)).splitlines():
+            name, _, resources = line.strip().partition("\t")
+            if name:
+                meta = {"score": "90", "description": "Microsoft Defender detection"}
+                found.append(
+                    {"rule": f"Defender: {name}", "meta": meta, "tags": ["defender"], "strings": [], "pid": "N/A",
+                     "target": resources, "source": "defender"}
+                )  # fmt: skip
+        return found
+
+    async def attempts(self, last):
+        """([(ip, port, pid, program)], newest record id): the sample's TCP connection attempts since `last`."""
+        script = ATTEMPTS.replace("{sample}", q(self.run.guest_sample.lower())).replace("{last}", str(int(last)))
+        found, top = [], last
+        for line in (await self.ps(script)).splitlines():
+            parts = line.strip().split(" ", 3)
+            if len(parts) == 2 and parts[0] == "last" and parts[1].isdigit():
+                top = int(parts[1])
+            elif len(parts) == 4 and parts[1].isdigit():
+                found.append((parts[0], int(parts[1]), parts[2], parts[3]))
+        return found, top
+
+    async def open_address(self, ip, ports, relay=False):
+        """Answer ip on these ports from now on: with the fake internet, or (relay) through the host relay."""
+        line = ("relay " if relay else "listen ") + ",".join(f"{ip}:{port}" for port in ports)
+        script = OPEN_ADDRESS.replace("{ip}", q(ip)).replace("{control}", q(self.run.fakenet_control))
+        await self.ps(script.replace("{line}", q(line)))
 
     async def process_info(self, pids):
         """pid -> (name, exe, cmdline) in one WMI query. Best effort: WMI can stall on a process that is exiting,

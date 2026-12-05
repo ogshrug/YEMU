@@ -123,6 +123,7 @@ def test_vms_rules_and_settings_pages(gui):
 
     settings = win.pages["settings"]
     settings.exec_wait.setValue(7)
+    settings.defender_scan.setChecked(True)
     settings.theme.setCurrentText("dark")
     assert not settings.repo.isEnabled()  # repo fields only apply to a custom GitHub source
     assert settings.source_list.count() == 1 and not settings.remove_source.isEnabled()
@@ -136,6 +137,7 @@ def test_vms_rules_and_settings_pages(gui):
     settings.save()
     saved = yemu_config.load()
     assert saved["analysis"]["execution_wait"] == 7
+    assert saved["analysis"]["windows_defender_scan"] is True and saved["analysis"]["windows_defender"] is False
     assert saved["ui"]["theme"] == "dark"
     assert saved["rules"]["sources"] == [{"source": "yara-forge", "package": "core", "ref": ""}]
     assert saved["rules"]["update_interval_days"] == 3
@@ -333,3 +335,27 @@ def test_fake_internet_page_round_trips_every_setting(gui, monkeypatch):
     assert warnings and yemu_config.load()["fakenet"]["answer_ip"] == "198.18.0.10"
     page.load(dict(yemu_config.DEFAULTS["fakenet"]), True)  # Restore defaults fills the form only
     assert page.dns.rowCount() == 0 and page.all_ports.isChecked() and page.enabled.isChecked()
+
+
+def test_create_vm_dialog_offers_debloat_only_for_windows(gui):
+    app, ctx, win = gui
+    from yemu.gui.pages.vms import CreateVMDialog
+
+    dialog = CreateVMDialog(ctx, win)
+    assert dialog.debloat.isHidden() and not dialog.desktop.isHidden()
+    dialog.distro.setCurrentIndex(dialog.distro.findData("windows"))
+    assert not dialog.debloat.isHidden() and dialog.desktop.isHidden() and dialog.debloat.isChecked()
+    dialog.deleteLater()
+
+
+def test_analyze_page_asks_about_a_hard_coded_address(gui):
+    app, ctx, win = gui
+    page = win.pages["analyze"]
+    question = {"text": "x.exe is connecting to 45.33.32.156:4444.", "choices": ["fake", "fail"]}
+    future = ctx.runner.submit(page._ask(question))
+    assert pump(app, lambda: not page.ask_card.isHidden())
+    assert "45.33.32.156:4444" in page.ask_text.text()
+    assert page.ask_buttons["real"].isHidden() and not page.ask_buttons["fake"].isHidden()
+    page.ask_buttons["fake"].click()
+    assert future.result(timeout=10) == "fake"
+    assert pump(app, lambda: page.ask_card.isHidden())

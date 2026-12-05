@@ -70,6 +70,9 @@ def cmd_analyze(args, cfg):
         return 2
 
     callback = _printer(quiet=args.json)
+    for key, value in (("windows_defender", args.defender), ("windows_defender_scan", args.defender_scan)):
+        if value is not None:
+            cfg["analysis"][key] = value == "on"
     backend = create_backend(args.backend or cfg["vm"]["backend"], ui_callback=callback, config=cfg)
 
     async def run(db):
@@ -192,6 +195,7 @@ def cmd_vm_create(args, cfg):
                 snapshot_name=cfg["vm"]["default_snapshot"],
                 progress=progress,
                 windows_iso=args.iso,
+                debloat=not args.keep_bloat,
             )
         )
     except (ProvisioningError, RuntimeError, OSError) as e:
@@ -480,6 +484,8 @@ def build_parser():
     p.add_argument("--pcap", action="store_true", help="capture guest traffic")
     p.add_argument("--backend", choices=BACKENDS, help="override [vm].backend")
     p.add_argument("--json", action="store_true", help="print the analysis record as JSON")
+    p.add_argument("--defender", choices=("on", "off"), help="Windows guests: Defender real-time protection")
+    p.add_argument("--defender-scan", choices=("on", "off"), help="Windows guests: Defender may scan the sample")
     p.set_defaults(func=cmd_analyze)
 
     p = sub.add_parser("reports", help="list recent analyses")
@@ -511,6 +517,11 @@ def build_parser():
         help="base image: " + ", ".join(f"{k} ({d.label}, {d.base} family)" for k, d in CATALOG.items()),
     )
     p.add_argument("--no-desktop", action="store_true", help="skip the XFCE desktop (faster to build and boot)")
+    p.add_argument(
+        "--keep-bloat",
+        action="store_true",
+        help="Windows only: keep the consumer apps, telemetry and background tasks YEMU normally removes",
+    )
     p.add_argument("--iso", help="Windows only: install from this Windows 11 ISO instead of the evaluation download")
     p.add_argument("--ram", type=int, default=3072, help="MiB")
     p.add_argument("--cpus", type=int, default=2)
