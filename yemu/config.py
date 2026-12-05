@@ -75,6 +75,10 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "max_events": 20000,  # behaviour events stored per analysis (the rest are counted, not stored)
         "max_pcap_mb": 200,  # captures larger than this are not copied back to the host
         "run_as_root": False,  # run samples as root in the guest instead of the analyst account
+        # Windows guests: Microsoft Defender's real-time protection, and whether it may scan (and quarantine) the
+        # sample; both off by default so it can't remove the sample before it runs
+        "windows_defender": False,
+        "windows_defender_scan": False,
     },
     "scoring": {
         "yara_match": 40,
@@ -159,6 +163,8 @@ max_sample_mb = 256
 max_events = 20000
 max_pcap_mb = 200
 run_as_root = false         # true: run samples as root in the guest (they can then tamper with the monitoring)
+windows_defender = false    # Windows guests: Defender's real-time protection on during the run
+windows_defender_scan = false  # Windows guests: Defender may scan (and quarantine) the sample
 
 [scoring]
 yara_match = 40

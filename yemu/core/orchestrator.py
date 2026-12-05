@@ -338,6 +338,9 @@ class Orchestrator:
         if run.windows:
             if run.run_pcap and not run.host_pcap:
                 self._notify_ui("Packet capture on Windows guests needs the QEMU backend; skipping it.", "WARN")
+            defender = self._defender_wanted()
+            if any(defender):  # the snapshot already has Defender off and every drive excluded
+                await self._set_defender(run, *defender)
             if self.config["network"]["fake_internet"]:
                 await self._start_fakenet(run)
             await self.db.add_event(run.analysis_id, "process", 0.1, "INFO", {"msg": "Execution started"})
@@ -353,6 +356,17 @@ class Orchestrator:
                 await run.windows.memory_scan()
             except Exception as e:
                 self._notify_ui(f"Memory scan failed: {e}", "WARN")
+            if any(defender):
+                try:
+                    found = await run.windows.defender_findings()
+                except GuestCommandError as e:
+                    found = []
+                    self._notify_ui(f"Could not read Defender's detections: {e}", "WARN")
+                for match in found:
+                    self._notify_ui(f"Defender detected {match['rule'][10:]} in {match['target']}", "WARN")
+                if found:
+                    run.memory_matches.extend(found)
+                    await self.db.add_events(run.analysis_id, [("yara", 0, "WARN", m) for m in found])
             self._notify_ui("Collecting behavioral logs...")
             if run.fakenet:
                 try:
@@ -561,6 +575,30 @@ class Orchestrator:
             self._notify_ui(
                 f"The fake internet did not start ({ready.strip()[:200]}); the sample runs offline.", "WARN"
             )
+
+    def _defender_wanted(self):
+        a = self.config["analysis"]
+        return bool(a["windows_defender"]), bool(a["windows_defender_scan"])
+
+    async def _set_defender(self, run, realtime, scan):
+        self._notify_ui(
+            f"Setting up Defender: real-time protection {'on' if realtime else 'off'}, "
+            f"{'scanning the sample' if scan else 'drives excluded from scanning'}..."
+        )
+        try:
+            state = await run.windows.set_defender(realtime, scan)
+        except GuestCommandError as e:
+            self._notify_ui(f"Could not change Defender's settings: {e}", "WARN")
+            return
+        if state.get("service") != "True":
+            self._notify_ui("Defender's service did not start in the guest; it is not protecting this run.", "WARN")
+        elif state.get("realtime") != str(bool(realtime)):
+            self._notify_ui(
+                f"Defender's real-time protection stays {'on' if state.get('realtime') == 'True' else 'off'}: "
+                + ("Tamper Protection is on in the guest; turn it off in Windows Security and take the snapshot "
+                   "again to change it." if state.get("tamper") == "True" else "Windows refused the change."),
+                "WARN",
+            )  # fmt: skip
 
     async def _decide(self, run, ip, port, program):
         """What to do with a connection to an address no fake DNS answer produced: fake, real or fail."""

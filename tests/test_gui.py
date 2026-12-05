@@ -123,6 +123,7 @@ def test_vms_rules_and_settings_pages(gui):
 
     settings = win.pages["settings"]
     settings.exec_wait.setValue(7)
+    settings.defender_scan.setChecked(True)
     settings.theme.setCurrentText("dark")
     assert not settings.repo.isEnabled()  # repo fields only apply to a custom GitHub source
     assert settings.source_list.count() == 1 and not settings.remove_source.isEnabled()
@@ -136,6 +137,7 @@ def test_vms_rules_and_settings_pages(gui):
     settings.save()
     saved = yemu_config.load()
     assert saved["analysis"]["execution_wait"] == 7
+    assert saved["analysis"]["windows_defender_scan"] is True and saved["analysis"]["windows_defender"] is False
     assert saved["ui"]["theme"] == "dark"
     assert saved["rules"]["sources"] == [{"source": "yara-forge", "package": "core", "ref": ""}]
     assert saved["rules"]["update_interval_days"] == 3

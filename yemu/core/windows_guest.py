@@ -55,6 +55,27 @@ ATTEMPTS = TREE_IDS + (
     "if ($d.Direction -eq '%%14593' -and $d.Protocol -eq '6' -and $ids -contains [int]$d.ProcessID) { "
     "\"$($d.DestAddress) $($d.DestPort) $($d.ProcessID) $($d.Application)\" } }; \"last $top\""
 )
+# Puts Defender in the state the analysis asked for. The snapshot has every drive excluded and real-time
+# protection off where Windows allows it; the service starts up to a minute after boot, and Tamper Protection
+# (which only a person can switch off, in Windows Security) keeps real-time protection on whatever a script says
+DEFENDER = r"""
+for ($n = 0; $n -lt 45 -and -not (Get-MpComputerStatus).AMServiceEnabled; $n++) { Start-Sleep 2 }
+foreach ($d in (Get-PSDrive -PSProvider FileSystem).Root) {
+    if ({scan}) { Remove-MpPreference -ExclusionPath $d } else { Add-MpPreference -ExclusionPath $d }
+}
+Add-MpPreference -ExclusionPath {tools}
+$off = -not {realtime}
+Set-MpPreference -DisableRealtimeMonitoring $off -DisableBehaviorMonitoring $off -DisableIOAVProtection $off `
+    -DisableScriptScanning $off
+Start-Sleep 2
+$s = Get-MpComputerStatus
+"service=$($s.AMServiceEnabled) realtime=$($s.RealTimeProtectionEnabled) tamper=$($s.IsTamperProtected)"
+"""
+# What Defender found during the run: threat name, then the files or processes it named
+DEFENDER_FINDINGS = (
+    "Get-MpThreatDetection | ForEach-Object { $t = Get-MpThreat -ThreatID $_.ThreatID; "
+    "\"$($t.ThreatName)`t$(@($_.Resources) -join ' | ')\" }"
+)
 # Answers one more address during the run: it becomes the guest's own, then fakenet.py picks up the control line
 OPEN_ADDRESS = r"""
 $i = (Get-NetIPConfiguration | Where-Object { $_.IPv4Address } | Select-Object -First 1).InterfaceIndex
@@ -226,6 +247,26 @@ class WindowsGuest:
         args = ",".join(q(a) for a in (script, log, settings, "127.0.0.1:53", listen))
         script = FAKENET.replace("{ips}", ",".join(q(ip) for ip in ips)).replace("{python}", q(PYTHON))
         return await self.ps(script.replace("{args}", args).replace("{ready}", q(log + ".ready")))
+
+    async def set_defender(self, realtime, scan):
+        """Real-time protection and scanning of the drives on or off; returns what Defender reports afterwards."""
+        flag = {True: "$true", False: "$false"}
+        script = DEFENDER.replace("{scan}", flag[bool(scan)]).replace("{realtime}", flag[bool(realtime)])
+        out = await self.ps(script.replace("{tools}", q(TOOLS)), timeout=180)
+        return dict(p.split("=", 1) for p in out.split() if "=" in p)
+
+    async def defender_findings(self):
+        """Defender's detections as YARA-style matches, so they score and show with the other hits."""
+        found = []
+        for line in (await self.ps(DEFENDER_FINDINGS, timeout=60)).splitlines():
+            name, _, resources = line.strip().partition("\t")
+            if name:
+                meta = {"score": "90", "description": "Microsoft Defender detection"}
+                found.append(
+                    {"rule": f"Defender: {name}", "meta": meta, "tags": ["defender"], "strings": [], "pid": "N/A",
+                     "target": resources, "source": "defender"}
+                )  # fmt: skip
+        return found
 
     async def attempts(self, last):
         """([(ip, port, pid, program)], newest record id): the sample's TCP connection attempts since `last`."""

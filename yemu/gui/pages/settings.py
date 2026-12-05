@@ -90,6 +90,15 @@ class SettingsPage(QWidget):
         f.addRow("Analysis time limit", self.timeout)
         f.addRow("Largest sample", self.max_sample)
         vl.addLayout(f)
+        self.defender = QCheckBox("Windows guests: Defender real-time protection on")
+        self.defender_scan = QCheckBox("Windows guests: Defender scans the sample (it may quarantine it)")
+        for box in (self.defender, self.defender_scan):
+            box.setToolTip(
+                "Off by default, so Defender can't remove the sample before it runs. Turn them on to see how the "
+                "sample behaves against an active Defender; its detections are added to the report. Real-time "
+                "protection only turns off if Tamper Protection is off in the VM (Windows Security)."
+            )
+            vl.addWidget(box)
         vl.addStretch(1)
         grid.addWidget(vm_card, 0, 0)
 
@@ -262,6 +271,8 @@ class SettingsPage(QWidget):
         self.exec_wait.setValue(int(c["analysis"]["execution_wait"]))
         self.timeout.setValue(int(c["analysis"]["timeout"]))
         self.max_sample.setValue(int(c["analysis"]["max_sample_mb"]))
+        self.defender.setChecked(bool(c["analysis"]["windows_defender"]))
+        self.defender_scan.setChecked(bool(c["analysis"]["windows_defender_scan"]))
         self.bin_dir.setText(c["qemu"]["bin_dir"])
         self.accel.setCurrentText(c["qemu"]["accel"])
         self.extra_args.setText(" ".join(c["qemu"]["extra_args"]))
@@ -362,7 +373,11 @@ class SettingsPage(QWidget):
             agent_timeout=self.agent_timeout.value(),
         )
         c["analysis"].update(
-            execution_wait=self.exec_wait.value(), timeout=self.timeout.value(), max_sample_mb=self.max_sample.value()
+            execution_wait=self.exec_wait.value(),
+            timeout=self.timeout.value(),
+            max_sample_mb=self.max_sample.value(),
+            windows_defender=self.defender.isChecked(),
+            windows_defender_scan=self.defender_scan.isChecked(),
         )
         c["qemu"].update(
             bin_dir=self.bin_dir.text().strip(),

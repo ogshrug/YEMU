@@ -320,3 +320,38 @@ async def test_windows_debloat_is_optional(debloat):
     await _setup_windows(Backend(), "w", [], lambda *a: None, debloat=debloat)
     assert any(g.endswith("debloat.ps1") for g in copied) is debloat
     assert any("debloat.ps1" in c for c in ran) is debloat
+
+
+class DefenderWindows(FakeWindows):
+    async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+        if "Set-MpPreference" in command:
+            self.scripts.append(command)
+            return "service=True realtime=True tamper=True\n"
+        if "Get-MpThreatDetection" in command:
+            self.scripts.append(command)
+            return "Trojan:Win32/Wacatac.B!ml\tfile:_C:\\yemu-1\\invoice.exe\n"
+        return await super().run_command(vm_name, command, shell, timeout)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("realtime,scan", [(False, False), (True, True), (False, True)])
+async def test_defender_is_switched_per_run_and_its_detections_score(db, tmp_path, realtime, scan):
+    sample = tmp_path / "invoice"
+    sample.write_bytes(b"MZ" + bytes(510))
+    cfg = yemu_config.load()
+    cfg["analysis"].update(execution_wait=0, windows_defender=realtime, windows_defender_scan=scan)
+    notes = []
+    vm = DefenderWindows()
+    orch = Orchestrator(db, vm_manager=vm, config=cfg, ui_callback=lambda m, s="INFO": notes.append(m))
+    aid = await orch.run_analysis(str(sample), guest_os="win11")
+    details = await db.get_analysis_details(aid)
+    defender_scripts = [s for s in vm.scripts if "MpPreference" in s or "MpThreat" in s]
+    if not (realtime or scan):  # the snapshot already has it off: no time spent waiting for Defender
+        assert not defender_scripts
+        return
+    setup = next(s for s in defender_scripts if "Set-MpPreference" in s)
+    assert ("if ($true)" if scan else "if ($false)") in setup and "-ExclusionPath 'C:\\yemu-tools'" in setup
+    assert "Defender: Trojan:Win32/Wacatac.B!ml" in details["yara_matches"]
+    assert any("Defender detected Trojan:Win32/Wacatac.B!ml" in n for n in notes)
+    # asked for real-time protection off, but Tamper Protection kept it on: say so
+    assert any("Tamper Protection" in n for n in notes) == (not realtime)
