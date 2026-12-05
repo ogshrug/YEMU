@@ -344,3 +344,16 @@ def test_create_vm_dialog_offers_debloat_only_for_windows(gui):
     dialog.distro.setCurrentIndex(dialog.distro.findData("windows"))
     assert not dialog.debloat.isHidden() and dialog.desktop.isHidden() and dialog.debloat.isChecked()
     dialog.deleteLater()
+
+
+def test_analyze_page_asks_about_a_hard_coded_address(gui):
+    app, ctx, win = gui
+    page = win.pages["analyze"]
+    question = {"text": "x.exe is connecting to 45.33.32.156:4444.", "choices": ["fake", "fail"]}
+    future = ctx.runner.submit(page._ask(question))
+    assert pump(app, lambda: not page.ask_card.isHidden())
+    assert "45.33.32.156:4444" in page.ask_text.text()
+    assert page.ask_buttons["real"].isHidden() and not page.ask_buttons["fake"].isHidden()
+    page.ask_buttons["fake"].click()
+    assert future.result(timeout=10) == "fake"
+    assert pump(app, lambda: page.ask_card.isHidden())

@@ -36,15 +36,34 @@ SCRIPT_HOSTS = {
     ".dll": ("rundll32.exe", "{},#1"),
 }
 # PIDs started on the sample (its path is in their command line) plus all their descendants, still running
-TREE_PIDS = (
+TREE_IDS = (  # $ids: the sample's processes and everything they started
     "$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CommandLine; "
     "$ids = @($all | Where-Object { $_.CommandLine -and $_.CommandLine.ToLower().Contains({sample}) } "
     "| ForEach-Object ProcessId); "
     "do { $n = $ids.Count; "
     "$ids = @($ids + @($all | Where-Object { $ids -contains $_.ParentProcessId } | ForEach-Object ProcessId) "
     "| Select-Object -Unique) } while ($ids.Count -gt $n); "
-    "$ids -join ' '"
 )
+TREE_PIDS = TREE_IDS + "$ids -join ' '"
+# The sample's outgoing TCP connection attempts since a record id, from the firewall audit (event 5156/5157):
+# unlike Procmon it also sees the ones that fail, such as a hard-coded address nothing answers
+ATTEMPTS = TREE_IDS + (
+    "$x = \"*[System[(EventID=5156 or EventID=5157) and EventRecordID > {last}]]\"; $top = {last}; "
+    "foreach ($e in @(Get-WinEvent -LogName Security -FilterXPath $x -EA SilentlyContinue)) { "
+    "$top = [Math]::Max($top, $e.RecordId); $d = @{}; "
+    "([xml]$e.ToXml()).Event.EventData.Data | ForEach-Object { $d[$_.Name] = $_.'#text' }; "
+    "if ($d.Direction -eq '%%14593' -and $d.Protocol -eq '6' -and $ids -contains [int]$d.ProcessID) { "
+    "\"$($d.DestAddress) $($d.DestPort) $($d.ProcessID) $($d.Application)\" } }; \"last $top\""
+)
+# Answers one more address during the run: it becomes the guest's own, then fakenet.py picks up the control line
+OPEN_ADDRESS = r"""
+$i = (Get-NetIPConfiguration | Where-Object { $_.IPv4Address } | Select-Object -First 1).InterfaceIndex
+New-NetIPAddress -InterfaceIndex $i -IPAddress {ip} -PrefixLength 32 -ErrorAction SilentlyContinue | Out-Null
+for ($n = 0; $n -lt 40 -and (Get-NetIPAddress -IPAddress {ip}).AddressState -ne 'Preferred'; $n++) {
+    Start-Sleep -Milliseconds 250
+}
+Add-Content -Path {control} -Value {line}
+"""
 PYTHON = TOOLS + r"\python\python.exe"
 # Windows has no nft to redirect traffic, so the fake addresses become the guest's own and fakenet.py listens on
 # them. Adding one turns DHCP off and drops the leased address, so that goes back as a static one; a SkipAsSource
@@ -63,6 +82,13 @@ for ($n = 0; $n -lt 40; $n++) {
 }
 Set-DnsClientServerAddress -InterfaceIndex $i -ServerAddresses 127.0.0.1
 Clear-DnsClientCache
+# a connect to an address no name resolved to needs a route out to be seen at all: the isolated network refuses
+# it, and the firewall audit records who tried (QEMU's gateway is .2, libvirt's .1)
+$gw = $c.IPv4DefaultGateway.NextHop
+$last = if ($a.IPAddress -like '10.0.2.*') { 2 } else { 1 }
+if (-not $gw) { $o = $a.IPAddress.Split('.'); $gw = "$($o[0]).$($o[1]).$($o[2]).$last" }
+New-NetRoute -DestinationPrefix 0.0.0.0/0 @nic -NextHop $gw | Out-Null
+auditpol /set /subcategory:'{0CCE9226-69AE-11D9-BED3-505054503030}' /success:enable /failure:enable | Out-Null
 Start-Process {python} -WindowStyle Hidden -ArgumentList {args}
 for ($n = 0; $n -lt 40 -and -not (Test-Path {ready}); $n++) { Start-Sleep -Milliseconds 250 }
 if (Test-Path {ready}) { 'unbound: ' + (Get-Content {ready} -Raw); 'ok' }
@@ -105,6 +131,7 @@ def setup_paths(run):
     run.guest_rules = rf"{run.workdir}\rules.yarc"
     run.trace = rf"{run.workdir}\trace"
     run.fakenet_log = rf"{run.workdir}\fakenet.log"
+    run.fakenet_control = rf"{run.workdir}\fakenet.ctl"
 
 
 def launch(sample):
@@ -199,6 +226,24 @@ class WindowsGuest:
         args = ",".join(q(a) for a in (script, log, settings, "127.0.0.1:53", listen))
         script = FAKENET.replace("{ips}", ",".join(q(ip) for ip in ips)).replace("{python}", q(PYTHON))
         return await self.ps(script.replace("{args}", args).replace("{ready}", q(log + ".ready")))
+
+    async def attempts(self, last):
+        """([(ip, port, pid, program)], newest record id): the sample's TCP connection attempts since `last`."""
+        script = ATTEMPTS.replace("{sample}", q(self.run.guest_sample.lower())).replace("{last}", str(int(last)))
+        found, top = [], last
+        for line in (await self.ps(script)).splitlines():
+            parts = line.strip().split(" ", 3)
+            if len(parts) == 2 and parts[0] == "last" and parts[1].isdigit():
+                top = int(parts[1])
+            elif len(parts) == 4 and parts[1].isdigit():
+                found.append((parts[0], int(parts[1]), parts[2], parts[3]))
+        return found, top
+
+    async def open_address(self, ip, ports, relay=False):
+        """Answer ip on these ports from now on: with the fake internet, or (relay) through the host relay."""
+        line = ("relay " if relay else "listen ") + ",".join(f"{ip}:{port}" for port in ports)
+        script = OPEN_ADDRESS.replace("{ip}", q(ip)).replace("{control}", q(self.run.fakenet_control))
+        await self.ps(script.replace("{line}", q(line)))
 
     async def process_info(self, pids):
         """pid -> (name, exe, cmdline) in one WMI query. Best effort: WMI can stall on a process that is exiting,

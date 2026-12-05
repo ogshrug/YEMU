@@ -19,6 +19,7 @@ except ImportError:  # Python < 3.11
         tomllib = None  # type: ignore[assignment]
 
 from yemu import paths
+from yemu.core.relay import proxy_problem
 from yemu.core.vm_backend import BACKENDS
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,11 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "http_body": "",
         "http_rules": [],  # [{host = "*", path = "/gate*", status = 200, content_type = "", body = ""}], first match
         "tls": "close",  # close: drop TLS after the ClientHello | hold: keep it open until read_timeout
+        # Windows guests, a connection to an address no name resolved to: ask (in the desktop app) | answer | fail
+        "unknown_ips": "ask",
+        # offered when asked: send that one connection to the real internet through this proxy (socks5://host:port,
+        # http://host:port) or "direct" (the host's own network, e.g. a VPN); "" = never
+        "relay_proxy": "",
         "banners": [],  # [{port = 25, text = "220 mail.example ESMTP\r\n"}], sent as soon as a client connects
         "read_timeout": 10,  # seconds to wait for a client's first bytes
         "capture_bytes": 64,  # bytes of each request body / raw TCP payload kept in the log
@@ -128,6 +134,8 @@ http_content_type = "text/html"
 http_headers = []           # e.g. ["Server: nginx"]
 http_body = ""
 tls = "close"               # close | hold (keep TLS clients waiting until read_timeout)
+unknown_ips = "ask"         # Windows: a hard-coded address: ask (desktop app) | answer | fail
+relay_proxy = ""            # when asked, offer the real internet through socks5://host:port, http://... or direct
 read_timeout = 10
 capture_bytes = 64          # bytes of each request body / raw payload kept in the log
 max_log_mb = 5
@@ -220,6 +228,7 @@ CHOICES = {
     ("ui", "theme"): ("system", "light", "dark"),
     ("fakenet", "unknown_names"): ("fake", "nxdomain"),
     ("fakenet", "tls"): ("close", "hold"),
+    ("fakenet", "unknown_ips"): ("ask", "answer", "fail"),
 }
 FAKENET_RANGES = {
     "dns_ttl": (0, 86400),
@@ -275,6 +284,8 @@ def fakenet_problem(f):
     """What is wrong with a [fakenet] table, or "" when it is usable (also used by the settings page)."""
     if not _guest_ip(f["answer_ip"]):
         return f"answer_ip {f['answer_ip']!r} must be an IPv4 address outside 127.0.0.0/8"
+    if problem := proxy_problem(f["relay_proxy"]):
+        return f"relay_proxy: {problem}"
     for key, (lo, hi) in FAKENET_RANGES.items():
         if not lo <= f[key] <= hi:
             return f"{key} must be between {lo} and {hi}"

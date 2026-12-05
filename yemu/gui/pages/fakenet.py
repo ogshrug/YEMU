@@ -238,6 +238,22 @@ class FakenetPage(QWidget):
         self.tls.addItem("Log the server name, then close", "close")
         self.tls.addItem("Log the server name, then hold the connection open", "hold")
         f.addRow("TLS", self.tls)
+        self.unknown_ips = QComboBox()
+        self.unknown_ips.addItem("Ask me during the run", "ask")
+        self.unknown_ips.addItem("Answer them too", "answer")
+        self.unknown_ips.addItem("Let them fail (still reported)", "fail")
+        self.unknown_ips.setToolTip(
+            "Windows guests: a sample that connects to an address it didn't look up (a hard-coded C2 IP). "
+            "Linux guests always answer these."
+        )
+        f.addRow("Hard-coded IPs", self.unknown_ips)
+        self.relay_proxy = QLineEdit()
+        self.relay_proxy.setPlaceholderText("socks5://127.0.0.1:9050, http://host:port or direct")
+        self.relay_proxy.setToolTip(
+            "When you're asked about a hard-coded address, also offer to send that one connection to the real "
+            "internet through this proxy (a VPN's SOCKS proxy, Tor...). Empty: never. Windows guests on QEMU."
+        )
+        f.addRow("Real internet via", self.relay_proxy)
         tl.addLayout(f)
         tl.addStretch(1)
         grid.addWidget(t_card, 2, 0)
@@ -312,6 +328,8 @@ class FakenetPage(QWidget):
         self.ports.setText(", ".join(map(str, f["tcp_ports"])))
         self.ports.setEnabled(bool(f["tcp_ports"]))
         self.tls.setCurrentIndex(max(0, self.tls.findData(f["tls"])))
+        self.unknown_ips.setCurrentIndex(max(0, self.unknown_ips.findData(f["unknown_ips"])))
+        self.relay_proxy.setText(f["relay_proxy"])
         self._fill(self.banners, [[b["port"], _escape(b.get("text", ""))] for b in f["banners"]])
 
     def collect(self):
@@ -353,6 +371,8 @@ class FakenetPage(QWidget):
             "http_body": self.body.toPlainText(),
             "http_rules": rules,
             "tls": self.tls.currentData(),
+            "unknown_ips": self.unknown_ips.currentData(),
+            "relay_proxy": self.relay_proxy.text().strip(),
             "banners": [
                 {
                     "port": number(_cell(self.banners, r, 0), f"banner {r + 1} port"),

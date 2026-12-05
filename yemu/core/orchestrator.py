@@ -7,6 +7,7 @@ import re
 import secrets
 import shlex
 import tempfile
+import time
 from collections import Counter
 from datetime import datetime
 from typing import Any
@@ -14,6 +15,8 @@ from typing import Any
 from yemu import config as yemu_config
 from yemu import paths
 from yemu.core import heuristics
+from yemu.core.qemu_backend import RELAY_GUEST_PORT
+from yemu.core.relay import Relay, relayable
 from yemu.core.vm_backend import GuestCommandError, create_backend, lock_vm
 from yemu.core.windows_guest import WindowsGuest, setup_paths
 
@@ -109,6 +112,11 @@ def _read_strace_archive(path):
     return sorted(logs, key=lambda log: int(log[1]))
 
 
+# what the desktop app can answer when a sample connects to an address it didn't look up
+ASK_CHOICES = {"fake": "Fake answer", "real": "Real internet via proxy", "fail": "Let it fail"}
+ASK_TIMEOUT = 60
+
+
 def fake_ips(fcfg):
     """Addresses the fake internet hands out: connecting to one means the sample tried to reach out."""
     return {fcfg["answer_ip"], heuristics.FAKE_IP} | {o["ip"] for o in fcfg["dns_overrides"] if o.get("ip")}
@@ -165,12 +173,19 @@ class _Run:
         self.fakenet = False  # the fake internet is answering in the guest
         self.fakenet_log = f"{self.workdir}/fakenet.log"
         self.windows = None  # a WindowsGuest when the VM runs Windows
+        self.attempts: list[dict] = []  # Windows: connection attempts seen by the firewall audit
+        self.relay = None  # Windows on QEMU with [fakenet].relay_proxy: the host side of the real-internet relay
+        self.relay_task = None
+        self.asked_hint = False
 
 
 class Orchestrator:
     MAX_SCAN_PIDS = MAX_SCAN_PIDS
 
-    def __init__(self, db, vm_manager=None, ui_callback=None, config=None):
+    def __init__(self, db, vm_manager=None, ui_callback=None, config=None, ask=None):
+        """ask(question) -> choice: the desktop app's prompt, awaited on this loop. question is a dict with
+        "text" and "choices" (keys of ASK_CHOICES); without it, questions get [fakenet].unknown_ips' answer."""
+        self.ask = ask
         self.db = db
         self.config = config or yemu_config.load()
         self.vm_manager = vm_manager or create_backend(self.config["vm"]["backend"], ui_callback=ui_callback)
@@ -327,7 +342,13 @@ class Orchestrator:
                 await self._start_fakenet(run)
             await self.db.add_event(run.analysis_id, "process", 0.1, "INFO", {"msg": "Execution started"})
             await run.windows.execute()
-            await run.windows.wait_for_exit()
+            watcher = asyncio.create_task(self._watch_connections(run)) if run.fakenet else None
+            try:
+                await run.windows.wait_for_exit()
+            finally:
+                for task in (watcher, run.relay_task):
+                    if task:
+                        task.cancel()
             try:
                 await run.windows.memory_scan()
             except Exception as e:
@@ -342,7 +363,15 @@ class Orchestrator:
                 await self._collect_pcap(run, self.config["analysis"]["max_pcap_mb"])
             try:
                 await run.windows.collect()
+                # connection attempts the firewall saw, including the failed ones Procmon never logs
+                run.events.extend(run.attempts)
                 await self._store_events(run, len({e["pid"] for e in run.events}))
+                if run.relay and run.relay.records:
+                    await self.db.add_events(
+                        run.analysis_id,
+                        [("network", r["time"], "WARN", {"action": "relay", **r, "source": "relay"})
+                         for r in run.relay.records],
+                    )  # fmt: skip
             except Exception as e:
                 self._notify_ui(f"Procmon collection failed: {e}", "WARN")
             if not run.events:
@@ -476,9 +505,19 @@ class Orchestrator:
             return
         fcfg, sep = self.config["fakenet"], "\\" if run.windows else "/"
         script, settings = f"{run.workdir}{sep}fakenet.py", f"{run.workdir}{sep}fakenet.json"
+        settings_json = dict(fcfg)
+        if run.windows:
+            settings_json["control"] = run.fakenet_control
+            relay_port = (getattr(self.vm_manager, "_run_state", lambda _: None)(run.guest_os) or {}).get("relay_port")
+            if fcfg["relay_proxy"] and relay_port:
+                settings_json["relay_port"] = RELAY_GUEST_PORT
+                run.relay = Relay(relay_port, fcfg["relay_proxy"], self._notify_ui)
+                run.relay_task = asyncio.create_task(run.relay.run())
+            elif fcfg["relay_proxy"]:
+                self._notify_ui("The real-internet relay needs the QEMU backend; it is off for this run.", "WARN")
         fd, local = tempfile.mkstemp(prefix="yemu-fakenet-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(fcfg, f)
+            json.dump(settings_json, f)
         try:
             copied = await self.vm_manager.inject_file_via_agent(
                 run.guest_os, str(FAKENET_SCRIPT), script
@@ -522,6 +561,58 @@ class Orchestrator:
             self._notify_ui(
                 f"The fake internet did not start ({ready.strip()[:200]}); the sample runs offline.", "WARN"
             )
+
+    async def _decide(self, run, ip, port, program):
+        """What to do with a connection to an address no fake DNS answer produced: fake, real or fail."""
+        policy = self.config["fakenet"]["unknown_ips"]
+        if policy != "ask":
+            return "fake" if policy == "answer" else "fail"
+        if not self.ask:
+            if not run.asked_hint:
+                run.asked_hint = True
+                self._notify_ui(
+                    'Set [fakenet].unknown_ips = "answer" to answer hard-coded addresses, or run the analysis '
+                    "from the desktop app to be asked each time."
+                )
+            return "fail"
+        choices = ["fake", *(["real"] if run.relay and relayable(ip) else []), "fail"]
+        text = f"{program} is connecting to {ip}:{port}, an address it didn't look up (likely hard-coded)."
+        try:
+            return await asyncio.wait_for(self.ask({"text": text, "choices": choices}), ASK_TIMEOUT)
+        except asyncio.TimeoutError:
+            self._notify_ui(f"No answer within {ASK_TIMEOUT} s; {ip}:{port} is left to fail.", "WARN")
+            return "fail"
+
+    async def _watch_connections(self, run):
+        """While the sample runs, offer each hard-coded address it tries to reach (see _decide)."""
+        known, seen, last = fake_ips(self.config["fakenet"]), set(), 0
+        while True:
+            try:
+                found, last = await run.windows.attempts(last)
+            except GuestCommandError:
+                found = []
+            for ip, port, pid, program in found:
+                if ip in known or (ip, port) in seen or ip.startswith("127."):
+                    continue
+                seen.add((ip, port))
+                name = program.replace("/", "\\").rsplit("\\", 1)[-1]
+                run.attempts.append(
+                    {"type": "network", "action": "connect", "path": f"{ip}:{port}", "dst_ip": ip,
+                     "dst_port": str(port), "proto": "tcp", "pid": pid, "ppid": "unknown", "process_name": name,
+                     "exe_path": program, "cmdline": "", "timestamp": time.time(), "source": "firewall"}
+                )  # fmt: skip
+                choice = await self._decide(run, ip, port, name)
+                if choice == "fail":
+                    self._notify_ui(f"{name} tried {ip}:{port}; left to fail (still in the report).")
+                    continue
+                if choice == "real":
+                    run.relay.allow(ip, port)
+                await run.windows.open_address(ip, [port], relay=choice == "real")
+                how = f"the real internet through {run.relay.proxy}" if choice == "real" else "the fake internet"
+                self._notify_ui(
+                    f"{ip}:{port} is answered by {how} from now on.", "WARN" if choice == "real" else "INFO"
+                )
+            await asyncio.sleep(2)
 
     async def _collect_fakenet(self, run):
         local = str(paths.captures_dir() / f"{run.analysis_id}-fakenet.jsonl")

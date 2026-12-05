@@ -1,8 +1,10 @@
+import asyncio
 import hashlib
 import os
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -14,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from yemu.core.orchestrator import Orchestrator
+from yemu.core.orchestrator import ASK_CHOICES, Orchestrator
 from yemu.gui.widgets import (
     DropZone,
     LogView,
@@ -37,7 +39,7 @@ STAGES = [
         ("Verifying VM environment", "Reverting VM", "Starting VM", "Waiting for guest agent"),
     ),
     ("inject", "Inject sample", ("Injecting sample",)),
-    ("execute", "Execute under strace", ("Executing sample", "Starting packet capture")),
+    ("execute", "Run and monitor", ("Executing sample", "Starting packet capture")),
     ("memory", "In-guest memory scan", ("Running in-guest YARA memory scan",)),
     ("collect", "Collect behaviour and network", ("Collecting behavioral logs", "Stopping packet capture")),
     ("score", "Score and verdict", ("Computing threat score",)),
@@ -151,6 +153,24 @@ class AnalyzePage(QWidget):
         self.tracker = StageTracker([(k, t) for k, t, _ in STAGES])
         pl.addWidget(self.tracker)
         right.addWidget(prog)
+
+        # a question from the running analysis (a hard-coded address the sample is connecting to)
+        self.ask_card, al = card()
+        al.addWidget(label("The sample is reaching for the internet", "SectionTitle"))
+        self.ask_text = label("", wrap=True)
+        al.addWidget(self.ask_text)
+        ask_row = QHBoxLayout()
+        self.ask_buttons = {}
+        for key, text in ASK_CHOICES.items():
+            b = button(text, "fakenet" if key == "fake" else None, "Primary" if key == "fake" else None)
+            b.clicked.connect(lambda _=False, k=key: self._answer(k))
+            ask_row.addWidget(b)
+            self.ask_buttons[key] = b
+        ask_row.addStretch(1)
+        al.addLayout(ask_row)
+        self.ask_card.hide()
+        self._reply = None
+        right.addWidget(self.ask_card)
 
         self.result_card, rl = card(horizontal=True)
         self.gauge = ScoreGauge(96)
@@ -309,7 +329,9 @@ class AnalyzePage(QWidget):
         self.log.clear()
         self.status.setText("Running")
         self._update_start()
-        orch = Orchestrator(self.ctx.db, vm_manager=self.ctx.backend, ui_callback=self.ctx.log, config=self.ctx.config)
+        orch = Orchestrator(
+            self.ctx.db, vm_manager=self.ctx.backend, ui_callback=self.ctx.log, config=self.ctx.config, ask=self._ask
+        )
         coro = orch.run_analysis(
             self.sample_path,
             guest_os=self.vm_combo.currentText(),
@@ -318,6 +340,41 @@ class AnalyzePage(QWidget):
             run_pcap=self.pcap.isChecked(),
         )
         self.ctx.bridge.call(coro, self._finished, self._crashed)
+
+    async def _ask(self, question):
+        """Runs on the analysis loop: show the question on the Qt thread and wait for the click."""
+        loop = asyncio.get_running_loop()
+        answer = loop.create_future()
+
+        def settle(choice):
+            if not answer.done():
+                answer.set_result(choice)
+
+        def reply(choice):
+            loop.call_soon_threadsafe(settle, choice)
+
+        self.ctx.bridge.post(lambda: self._show_question(question, reply))
+        try:
+            return await answer
+        finally:  # answered, timed out or cancelled with the run
+            self.ctx.bridge.post(self._clear_question)
+
+    def _show_question(self, question, reply):
+        self._reply = reply
+        self.ask_text.setText(question["text"] + " What should it reach?")
+        for key, b in self.ask_buttons.items():
+            b.setVisible(key in question["choices"])
+        self.ask_card.show()
+        QApplication.alert(self.window())
+
+    def _clear_question(self):
+        self._reply = None
+        self.ask_card.hide()
+
+    def _answer(self, choice):
+        if self._reply:
+            self._reply(choice)
+        self._clear_question()
 
     def _advance(self, key):
         if self.current_stage == key:

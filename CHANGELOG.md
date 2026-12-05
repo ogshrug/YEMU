@@ -15,6 +15,9 @@
 - Provisioning removes Windows bloat (consumer apps, telemetry, background services and maintenance tasks, OneDrive) so the VM settles faster and makes less traffic of its own. `--keep-bloat` or the Create VM checkbox skips it.
 - The process tree shows each Windows process with its own command line (it showed the last child's), and a stalled process lookup no longer drops the memory scan's matches.
 - Procmon's start no longer hangs when its `/WaitForIdle` never returns; YEMU checks that its driver loaded instead.
+- Hard-coded addresses: the firewall audit records every connection attempt the sample makes, including failed ones, and each is scored. `[fakenet].unknown_ips` decides what happens to them: `ask` puts a question on the Analyze page (Fake answer / Real internet via proxy / Let it fail; no answer in 60 s fails it), `answer` takes them with the fake internet, `fail` leaves them.
+- Real internet on request: with `[fakenet].relay_proxy` set (`socks5://`, `http://` or `direct`), an approved connection leaves through that proxy from the host, while the VM stays isolated. Only approved, public addresses are relayed, and each relayed connection is in the report. qemu backend only.
+- The guest agent connection is kept open and reused. QEMU's Windows build never closes a client that hung up, so after enough operations the agent stopped answering mid-run.
 - WHPX: Windows guests get an x86-64-v2 CPU model with XSAVE/AVX/AES and the in-kernel irqchip, and are started again when they reboot, since QEMU's WHPX support crashes on a guest reset. A VM powered off mid-run no longer stops at the recovery screen.
 
 ### Fake internet
