@@ -115,8 +115,8 @@ class FakenetPage(QWidget):
             page_header(
                 "Fake internet",
                 "What a sample reaches when it goes online. Nothing leaves the VM: every answer comes from a "
-                "small server inside the guest, and every request is logged. Linux guests; Windows guests run "
-                "offline for now.",
+                "small server inside the guest, and every request is logged. Windows guests answer the TCP ports "
+                "listed below, or the common malware ports when every port is chosen.",
             )
         )
         grid = QGridLayout()

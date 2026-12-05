@@ -324,7 +324,7 @@ class Orchestrator:
             if run.run_pcap and not run.host_pcap:
                 self._notify_ui("Packet capture on Windows guests needs the QEMU backend; skipping it.", "WARN")
             if self.config["network"]["fake_internet"]:
-                self._notify_ui("The fake internet isn't available on Windows guests yet; the sample runs offline.")
+                await self._start_fakenet(run)
             await self.db.add_event(run.analysis_id, "process", 0.1, "INFO", {"msg": "Execution started"})
             await run.windows.execute()
             await run.windows.wait_for_exit()
@@ -333,6 +333,11 @@ class Orchestrator:
             except Exception as e:
                 self._notify_ui(f"Memory scan failed: {e}", "WARN")
             self._notify_ui("Collecting behavioral logs...")
+            if run.fakenet:
+                try:
+                    await self._collect_fakenet(run)
+                except Exception as e:
+                    self._notify_ui(f"Fake internet log collection failed: {e}", "WARN")
             if run.host_pcap:
                 await self._collect_pcap(run, self.config["analysis"]["max_pcap_mb"])
             try:
@@ -463,12 +468,14 @@ class Orchestrator:
 
     async def _start_fakenet(self, run):
         if (
-            await self._cmd(run, "command -v python3 >/dev/null && command -v nft >/dev/null && echo ok")
-        ).strip() != "ok":
+            not run.windows
+            and (await self._cmd(run, "command -v python3 >/dev/null && command -v nft >/dev/null && echo ok")).strip()
+            != "ok"
+        ):
             self._notify_ui("The fake internet needs python3 and nft in the guest; the sample runs offline.", "WARN")
             return
-        fcfg = self.config["fakenet"]
-        script, settings, log = f"{run.workdir}/fakenet.py", f"{run.workdir}/fakenet.json", q(run.fakenet_log)
+        fcfg, sep = self.config["fakenet"], "\\" if run.windows else "/"
+        script, settings = f"{run.workdir}{sep}fakenet.py", f"{run.workdir}{sep}fakenet.json"
         fd, local = tempfile.mkstemp(prefix="yemu-fakenet-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(fcfg, f)
@@ -482,10 +489,21 @@ class Orchestrator:
             self._notify_ui("Could not copy the fake internet into the guest; the sample runs offline.", "WARN")
             return
         ports = fcfg["tcp_ports"]
-        tcp_match = f"tcp dport {{ {', '.join(map(str, ports))} }}" if ports else "meta l4proto tcp"
-        await self._cmd(run, f"(nohup python3 {q(script)} {log} {q(settings)} 5353 8080 >/dev/null 2>&1 &)")
-        setup = FAKENET.replace("{tcp_match}", tcp_match)
-        ready = await self._cmd(run, f"for i in $(seq 40); do [ -f {log}.ready ] && break; sleep 0.25; done; {setup}")
+        if run.windows:
+            ips = sorted({fcfg["answer_ip"]} | {o["ip"] for o in fcfg["dns_overrides"] if o.get("ip")})
+            ready = await run.windows.start_fakenet(ips, ports, script, settings)
+            every = "the common malware TCP ports"
+        else:
+            log = q(run.fakenet_log)
+            tcp_match = f"tcp dport {{ {', '.join(map(str, ports))} }}" if ports else "meta l4proto tcp"
+            await self._cmd(
+                run, f"(nohup python3 {q(script)} {log} {q(settings)} 127.0.0.1:5353 127.0.0.1:8080 >/dev/null 2>&1 &)"
+            )
+            setup = FAKENET.replace("{tcp_match}", tcp_match)
+            ready = await self._cmd(
+                run, f"for i in $(seq 40); do [ -f {log}.ready ] && break; sleep 0.25; done; {setup}"
+            )
+            every = "every TCP port"
         if ready.strip().endswith("ok"):
             run.fakenet = True
             names = (
@@ -493,8 +511,13 @@ class Orchestrator:
                 if fcfg["unknown_names"] == "fake"
                 else "only overridden names resolve"
             )
-            where = f"ports {', '.join(map(str, ports))}" if ports else "every TCP port"
+            where = f"ports {', '.join(map(str, ports))}" if ports else every
             self._notify_ui(f"Fake internet is up: {names}; {where} answered.")
+            lines = [line[9:].split() for line in ready.splitlines() if line.startswith("unbound: ")]
+            unbound: list[str] = lines[0] if lines else []
+            if unbound:  # ports the guest OS itself holds
+                more = f" and {len(unbound) - 6} more" if len(unbound) > 6 else ""
+                self._notify_ui(f"The fake internet could not listen on {', '.join(unbound[:6])}{more}.", "WARN")
         else:
             self._notify_ui(
                 f"The fake internet did not start ({ready.strip()[:200]}); the sample runs offline.", "WARN"

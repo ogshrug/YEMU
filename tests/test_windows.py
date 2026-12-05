@@ -15,7 +15,7 @@ from yemu.core.qemu_backend import QemuBackend
 from yemu.core.vm_backend import POWERSHELL, GuestCommandError, shell_args
 from yemu.core.vm_manager import MockVMManager
 from yemu.core.vm_provisioner import VMProvisioner
-from yemu.core.windows_guest import WindowsGuest, launch, pe_kind
+from yemu.core.windows_guest import COMMON_PORTS, WindowsGuest, launch, pe_kind
 from yemu.storage.db import Database
 
 SAMPLE = r"C:\yemu-1a2b3c4d\evil.exe"
@@ -275,3 +275,48 @@ async def test_matched_process_lookup_is_one_query_and_survives_a_stall():
     VM.stall = True
     assert await guest.process_info({"7492"}) == {}  # the matches are kept without names
     assert "Could not look up" in guest.orch.notes[-1]
+
+
+@pytest.mark.asyncio
+async def test_windows_fake_internet_listens_on_its_own_fake_addresses():
+    sent = []
+
+    class VM:
+        async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+            sent.append(command)
+            return "unbound: 198.18.0.10:135\nok"
+
+    class Run:
+        guest_os, fakenet_log = "w", r"C:\yemu-1\fakenet.log"
+
+    guest = WindowsGuest(type("Orch", (), {"vm_manager": VM()})(), Run())
+    out = await guest.start_fakenet(["10.6.6.6", "198.18.0.10"], [], r"C:\yemu-1\fakenet.py", r"C:\yemu-1\f.json")
+    assert out.endswith("ok")
+    script = sent[0]
+    assert "foreach ($ip in @('10.6.6.6','198.18.0.10'))" in script
+    assert "'127.0.0.1:53'" in script and r"'C:\yemu-1\fakenet.log.ready'" in script
+    listen = script.split("'127.0.0.1:53','", 1)[1].split("'", 1)[0].split(",")
+    assert len(listen) == 2 * len(COMMON_PORTS) and "10.6.6.6:4444" in listen  # no tcp_ports: the common ones
+    await guest.start_fakenet(["198.18.0.10"], [80, 25], "s", "c")
+    assert "'198.18.0.10:80,198.18.0.10:25'" in sent[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("debloat", [True, False])
+async def test_windows_debloat_is_optional(debloat):
+    from yemu.core.provisioning import _setup_windows
+
+    copied, ran = [], []
+
+    class Backend:
+        async def inject_file_via_agent(self, vm_name, local, guest):
+            copied.append(guest)
+            return True
+
+        async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+            ran.append(command)
+            return "YEMU_TOOLS_OK\nYEMU_DEBLOAT_OK"
+
+    await _setup_windows(Backend(), "w", [], lambda *a: None, debloat=debloat)
+    assert any(g.endswith("debloat.ps1") for g in copied) is debloat
+    assert any("debloat.ps1" in c for c in ran) is debloat

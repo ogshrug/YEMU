@@ -333,3 +333,14 @@ def test_fake_internet_page_round_trips_every_setting(gui, monkeypatch):
     assert warnings and yemu_config.load()["fakenet"]["answer_ip"] == "198.18.0.10"
     page.load(dict(yemu_config.DEFAULTS["fakenet"]), True)  # Restore defaults fills the form only
     assert page.dns.rowCount() == 0 and page.all_ports.isChecked() and page.enabled.isChecked()
+
+
+def test_create_vm_dialog_offers_debloat_only_for_windows(gui):
+    app, ctx, win = gui
+    from yemu.gui.pages.vms import CreateVMDialog
+
+    dialog = CreateVMDialog(ctx, win)
+    assert dialog.debloat.isHidden() and not dialog.desktop.isHidden()
+    dialog.distro.setCurrentIndex(dialog.distro.findData("windows"))
+    assert not dialog.debloat.isHidden() and dialog.desktop.isHidden() and dialog.debloat.isChecked()
+    dialog.deleteLater()

@@ -1,10 +1,12 @@
 """
-YEMU's fake internet, run as root inside the guest (stdlib only). nft sends DNS queries and outgoing TCP
-connections here, and they are answered as the [fakenet] settings say: names resolve to a fake address (or
+YEMU's fake internet, run as root/SYSTEM inside the guest (stdlib only). On Linux nft sends DNS queries and
+outgoing TCP connections here; on Windows the fake addresses are the guest's own, so it listens on them. They
+are answered as the [fakenet] settings say: names resolve to a fake address (or
 an override, or NXDOMAIN), HTTP gets the matching response rule, TLS is closed or held after the ClientHello,
 and other ports can greet with a banner. Each request is written to the log as a JSON line for the host.
 
-usage: python3 fakenet.py <log> <settings.json> <dns port> <tcp port>
+usage: python3 fakenet.py <log> <settings.json> <dns host:port> <tcp host:port[,host:port...]>
+The <log>.ready file appears once it is listening, and lists any TCP address it could not bind.
 """
 
 import asyncio
@@ -132,8 +134,8 @@ async def handle(reader, writer):
     try:
         raw = sock.getsockopt(socket.SOL_IP, SO_ORIGINAL_DST, 16)
         port, ip = struct.unpack("!H", raw[2:4])[0], socket.inet_ntoa(raw[4:8])
-    except OSError:
-        ip, port = "?", 0
+    except (OSError, AttributeError):  # not redirected (Windows): the sample connected to this listener
+        ip, port = sock.getsockname()[:2]
     record, keep = {"dst_ip": ip, "dst_port": port}, CFG["capture_bytes"]
     banner = next((b["text"] for b in CFG["banners"] if b.get("port") == port), "")
     if banner:  # server-speaks-first protocols (SMTP, FTP, POP3...) wait for a greeting
@@ -168,16 +170,28 @@ async def handle(reader, writer):
         pass
 
 
-async def main(dns_port, tcp_port):
+def addresses(spec):
+    return [(host, int(port)) for host, _, port in (a.rpartition(":") for a in spec.split(",") if a)]
+
+
+async def main(dns, tcp):
     loop = asyncio.get_running_loop()
-    await loop.create_datagram_endpoint(DNS, local_addr=("127.0.0.1", dns_port))
-    server = await asyncio.start_server(handle, "127.0.0.1", tcp_port)
-    open(LOG + ".ready", "w").close()
-    await server.serve_forever()
+    for host, port in addresses(dns):
+        await loop.create_datagram_endpoint(DNS, local_addr=(host, port))
+    servers, failed = [], []
+    for host, port in addresses(tcp):
+        try:
+            servers.append(await asyncio.start_server(handle, host, port))
+        except OSError:  # a port the guest OS already uses
+            failed.append(f"{host}:{port}")
+    open(LOG, "a").close()  # an empty log means nothing was asked, not that the fake internet never ran
+    with open(LOG + ".ready", "w", encoding="utf-8") as f:
+        f.write(" ".join(failed))
+    await asyncio.Event().wait()  # the servers are already serving; DNS keeps running even if no TCP port bound
 
 
 if __name__ == "__main__":
     LOG = sys.argv[1]
     with open(sys.argv[2], encoding="utf-8") as f:
         CFG.update(json.load(f))
-    asyncio.run(main(int(sys.argv[3]), int(sys.argv[4])))
+    asyncio.run(main(sys.argv[3], sys.argv[4]))

@@ -45,6 +45,34 @@ TREE_PIDS = (
     "| Select-Object -Unique) } while ($ids.Count -gt $n); "
     "$ids -join ' '"
 )
+PYTHON = TOOLS + r"\python\python.exe"
+# Windows has no nft to redirect traffic, so the fake addresses become the guest's own and fakenet.py listens on
+# them. Adding one turns DHCP off and drops the leased address, so that goes back as a static one; a SkipAsSource
+# address can't even be reached locally. Names resolve through the fake DNS on 127.0.0.1.
+FAKENET = r"""
+$c = Get-NetIPConfiguration | Where-Object { $_.IPv4Address } | Select-Object -First 1
+$i = $c.InterfaceIndex; $a = $c.IPv4Address[0]
+Set-NetIPInterface -InterfaceIndex $i -Dhcp Disabled -DadTransmits 0
+$nic = @{ InterfaceIndex = $i; ErrorAction = 'SilentlyContinue' }
+New-NetIPAddress @nic -IPAddress $a.IPAddress -PrefixLength $a.PrefixLength | Out-Null
+foreach ($ip in @({ips})) { New-NetIPAddress @nic -IPAddress $ip -PrefixLength 32 | Out-Null }
+# a new address is "tentative" for a moment, and nothing can bind to it until it's usable
+for ($n = 0; $n -lt 40; $n++) {
+    if (-not (Get-NetIPAddress @nic -AddressFamily IPv4 | Where-Object AddressState -ne Preferred)) { break }
+    Start-Sleep -Milliseconds 250
+}
+Set-DnsClientServerAddress -InterfaceIndex $i -ServerAddresses 127.0.0.1
+Clear-DnsClientCache
+Start-Process {python} -WindowStyle Hidden -ArgumentList {args}
+for ($n = 0; $n -lt 40 -and -not (Test-Path {ready}); $n++) { Start-Sleep -Milliseconds 250 }
+if (Test-Path {ready}) { 'unbound: ' + (Get-Content {ready} -Raw); 'ok' }
+"""
+# answered when [fakenet].tcp_ports is empty: Windows can't redirect every port, so the ones malware favours
+COMMON_PORTS = (
+    21, 22, 23, 25, 53, 80, 81, 110, 143, 443, 465, 587, 993, 995, 1080, 1433, 1604, 2222, 3128, 3306, 3389, 4443,
+    4444, 4782, 5000, 5552, 5555, 6606, 6666, 6667, 7000, 7777, 8000, 8008, 8080, 8081, 8443, 8888, 9001, 9050,
+    9999, 12345, 31337,
+)  # fmt: skip
 ANALYST_LOGGED_ON = "@(Get-Process explorer -IncludeUserName | Where-Object UserName -like '*\\analyst').Count"
 
 
@@ -76,6 +104,7 @@ def setup_paths(run):
     run.guest_sample = rf"{run.workdir}\{name}"
     run.guest_rules = rf"{run.workdir}\rules.yarc"
     run.trace = rf"{run.workdir}\trace"
+    run.fakenet_log = rf"{run.workdir}\fakenet.log"
 
 
 def launch(sample):
@@ -130,11 +159,20 @@ class WindowsGuest:
         else:
             self.orch._notify_ui("The analyst account isn't logged on; the sample may fail to start.", "WARN")
         procmon = q(PROCMON)
-        await self.ps(
+        # /WaitForIdle can hang for good on some installs, so it gets 30 s; what matters is the driver being loaded
+        capturing = await self.ps(
+            # numeric addresses: the fake ones are the guest's own, which Procmon would show as its computer name
+            "$k = 'HKCU:\\Software\\Sysinternals\\Process Monitor'; New-Item $k -Force | Out-Null; "
+            "New-ItemProperty $k -Name ResolveAddresses -Value 0 -PropertyType DWord -Force | Out-Null; "
             f"Start-Process {procmon} -ArgumentList '/AcceptEula','/Quiet','/Minimized','/BackingFile',"
-            f"{q(run.trace + '.pml')}; Start-Process {procmon} -ArgumentList '/WaitForIdle' -Wait",
+            f"{q(run.trace + '.pml')}; $w = Start-Process {procmon} -ArgumentList '/WaitForIdle' -PassThru; "
+            "if (-not $w.WaitForExit(30000)) { Stop-Process -Id $w.Id -Force }; "
+            "for ($n = 0; $n -lt 20 -and -not (fltmc filters | Select-String PROCMON); $n++) { Start-Sleep 1 }; "
+            "[bool](fltmc filters | Select-String PROCMON)",
             timeout=120,
         )
+        if capturing.strip() != "True":
+            self.orch._notify_ui("Procmon's driver did not load; the sample's behaviour may be missing.", "WARN")
         program, arguments = launch(run.guest_sample)
         task = q(f"yemu-{secrets.token_hex(4)}")
         await self.ps(
@@ -153,6 +191,14 @@ class WindowsGuest:
         await asyncio.sleep(3)  # the task takes a moment to start the process
         while loop.time() < self.run.launched + wait and await self.tree_pids():
             await asyncio.sleep(3)
+
+    async def start_fakenet(self, ips, ports, script, settings):
+        """Serve the fake internet from the guest; the command's output ends in 'ok' once it listens."""
+        log = self.run.fakenet_log
+        listen = ",".join(f"{ip}:{port}" for ip in ips for port in ports or COMMON_PORTS)
+        args = ",".join(q(a) for a in (script, log, settings, "127.0.0.1:53", listen))
+        script = FAKENET.replace("{ips}", ",".join(q(ip) for ip in ips)).replace("{python}", q(PYTHON))
+        return await self.ps(script.replace("{args}", args).replace("{ready}", q(log + ".ready")))
 
     async def process_info(self, pids):
         """pid -> (name, exe, cmdline) in one WMI query. Best effort: WMI can stall on a process that is exiting,

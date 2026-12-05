@@ -57,7 +57,10 @@ class CreateVMDialog(QDialog):
         self.distro.addItem("Windows 11 (90-day evaluation, 5 GB download, ~1 hour to install)", "windows")
         self.desktop = QCheckBox("XFCE desktop that logs in by itself (slower to build and boot)")
         self.desktop.setChecked(True)
-        self.distro.currentIndexChanged.connect(lambda: self.desktop.setEnabled(self.distro.currentData() != "windows"))
+        self.debloat = QCheckBox("Remove consumer apps, telemetry and background tasks (boots and runs faster)")
+        self.debloat.setChecked(True)
+        self.debloat.hide()
+        self.distro.currentIndexChanged.connect(self._distro_changed)
         self.ram = QSpinBox()
         self.ram.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.ram.setRange(1024, 65536)
@@ -77,6 +80,7 @@ class CreateVMDialog(QDialog):
             ("Name", self.name),
             ("Distribution", self.distro),
             ("", self.desktop),
+            ("", self.debloat),
             ("Memory", self.ram),
             ("CPUs", self.cpus),
             ("Disk", self.disk),
@@ -104,13 +108,18 @@ class CreateVMDialog(QDialog):
         row.addWidget(self.create_btn)
         lay.addLayout(row)
 
+    def _distro_changed(self):
+        windows = self.distro.currentData() == "windows"
+        self.desktop.setVisible(not windows)
+        self.debloat.setVisible(windows)
+
     def _create(self):
         name = self.name.text().strip()
         if not re.fullmatch(r"[A-Za-z0-9._-]+", name or ""):
             QMessageBox.warning(self, "YEMU", "Use letters, digits, '.', '_' or '-' for the VM name.")
             return
         self.running = True
-        for w in (self.name, self.distro, self.desktop, self.ram, self.cpus, self.disk, self.create_btn):
+        for w in (self.name, self.distro, self.desktop, self.debloat, self.ram, self.cpus, self.disk, self.create_btn):
             w.setEnabled(False)
         self.close_btn.setEnabled(False)
         self.bar.show()
@@ -122,6 +131,7 @@ class CreateVMDialog(QDialog):
             name,
             distro=self.distro.currentData(),
             desktop=self.desktop.isChecked(),
+            debloat=self.debloat.isChecked(),
             ram_mb=self.ram.value(),
             cpus=self.cpus.value(),
             disk_gb=self.disk.value(),

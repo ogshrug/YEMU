@@ -11,6 +11,10 @@
 - `yemu vm create <name> --distro windows` (or Prepare New VM) installs Windows 11 Enterprise evaluation unattended on the qemu backend, with the guest agent, Procmon, YARA and the Visual C++ runtime; `--iso` installs from your own ISO.
 - Samples run as `analyst` with a limited token in the desktop session while Procmon records; executables, DLLs, PowerShell, batch, script, HTA and MSI files each open with their usual host. The log is cut down to the sample's process tree.
 - Windows scoring: autostart registry keys and folders, LOLBins, browser and credential stores, deletions outside temp folders. Registry events appear in reports.
+- The fake internet works on Windows guests: YEMU adds the fake addresses to the guest's network card, points its DNS at the fake server (Python's embeddable build, installed by provisioning) and listens there. With `tcp_ports` empty it answers 43 ports malware commonly uses. Procmon now records numeric addresses, so the sample's connections to the fake internet are scored.
+- Provisioning removes Windows bloat (consumer apps, telemetry, background services and maintenance tasks, OneDrive) so the VM settles faster and makes less traffic of its own. `--keep-bloat` or the Create VM checkbox skips it.
+- The process tree shows each Windows process with its own command line (it showed the last child's), and a stalled process lookup no longer drops the memory scan's matches.
+- Procmon's start no longer hangs when its `/WaitForIdle` never returns; YEMU checks that its driver loaded instead.
 - WHPX: Windows guests get an x86-64-v2 CPU model with XSAVE/AVX/AES and the in-kernel irqchip, and are started again when they reboot, since QEMU's WHPX support crashes on a guest reset. A VM powered off mid-run no longer stops at the recovery screen.
 
 ### Fake internet
