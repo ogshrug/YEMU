@@ -32,6 +32,7 @@ from yemu.gui.widgets import (
     VerdictBadge,
     button,
     card,
+    change_filter,
     human_size,
     human_time,
     label,
@@ -48,9 +49,11 @@ class _EventFilter(QSortFilterProxyModel):
         self.type = ""
 
     def set_filter(self, text, event_type):
-        self.text = text.lower()
-        self.type = event_type
-        self.invalidateFilter()
+        def apply():
+            self.text = text.lower()
+            self.type = event_type
+
+        change_filter(self, apply)
 
     def filterAcceptsRow(self, row, parent):
         m = self.sourceModel()
@@ -351,6 +354,7 @@ class ReportPage(QWidget):
         self.proc_tree.clear()
         self.yara_tree.clear()
         self.b_model.set_rows([])
+        self.f_model.set_rows([])
         self.n_model.set_rows([])
         self.raw_view.clear()
         self.tabs.setCurrentIndex(0)
@@ -377,7 +381,8 @@ class ReportPage(QWidget):
         self.meta["Size"].setText(human_size(r["size_bytes"]))
         self.meta["Started"].setText(human_time(r["started_at"]))
         self.meta["Finished"].setText(human_time(r["finished_at"]))
-        self.s_yara.set_value(len(r["yara_matches"]))
+        # memory matches are recorded per process; like the score, count each rule once
+        self.s_yara.set_value(len({m.get("rule") for m in r["yara_matches"]}))
         self.s_proc.set_value(len(r["processes"]))
         self.s_file.set_value(len({f["path"] for f in r["changed_files"]}))
         self.s_net.set_value(len(r["iocs"]))
@@ -450,7 +455,15 @@ class ReportPage(QWidget):
             "network": theme.VERDICT_COLORS["malicious"],
             "suspicious": theme.VERDICT_COLORS["suspicious"],
         }
-        rows = [("yara", f"{m.get('rule')} ({m.get('source', '?')})") for m in r["yara_matches"]]
+        hits: dict[tuple, list[str]] = {}
+        for m in r["yara_matches"]:
+            pids = hits.setdefault((m.get("rule"), m.get("source", "?")), [])
+            if m.get("pid") not in (None, "", "N/A") and str(m["pid"]) not in pids:
+                pids.append(str(m["pid"]))
+        rows = [
+            ("yara", f"{rule} ({source}" + (f", PID {', '.join(pids)})" if pids else ")"))
+            for (rule, source), pids in hits.items()
+        ]
         rows += [(f["kind"], f["text"]) for f in r["findings"]]
         if not rows:
             rows = [("none", "No YARA hits or suspicious behaviour were recorded.")]

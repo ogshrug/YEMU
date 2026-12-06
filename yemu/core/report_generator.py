@@ -10,6 +10,8 @@ try:
 except ImportError:
     letter = None
 
+MAX_EVENT_TEXT = 300
+
 
 class PDFGenerator:
     def __init__(self, output_path):
@@ -116,7 +118,8 @@ class PDFGenerator:
         # Behavioral Events
         elements.append(Paragraph("Behavioral Events (Top 50)", self.styles['Heading2']))
         event_data = [["Time", "Type", "Event"]]
-        safe_events = events or []
+        # YARA matches have their own section above, and one match with its strings can outgrow a page
+        safe_events = [ev for ev in events or [] if ev.get('event_type') != 'yara']
         for ev in safe_events[:50]:
             ts = ev.get('timestamp', '')
             ev_type = ev.get('event_type', 'unknown')
@@ -134,6 +137,8 @@ class PDFGenerator:
             else:
                 desc = str(det)
 
+            if len(desc) > MAX_EVENT_TEXT:  # a table row taller than a page stops the whole PDF
+                desc = desc[:MAX_EVENT_TEXT] + "..."
             event_data.append([str(ts), ev_type, Paragraph(escape(desc), self.styles['Normal'])])
 
         et = Table(event_data, colWidths=[60, 60, 330])

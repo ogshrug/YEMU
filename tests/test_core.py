@@ -167,3 +167,20 @@ def test_failed_exec_is_not_scored():
     ev = {"type": "process", "action": "execute", "path": "/usr/local/bin/curl", "cmdline": "curl x", "ppid": "1"}
     assert heuristics.analyse([{**ev, "result": "ENOENT"}])["syscall_alerts"] == 0
     assert heuristics.analyse([ev])["syscall_alerts"] == 1
+
+
+def test_pdf_export_survives_huge_events(tmp_path):
+    import json
+
+    from yemu.core.report_generator import PDFGenerator
+
+    # a YARA match with all its strings, and a guest event with a very long description, each used to make
+    # one table row taller than a page, which stopped the whole export
+    match = {"rule": "Big", "strings": [{"identifier": f"$s{i}", "data": "A" * 500} for i in range(400)]}
+    events = [
+        {"timestamp": 0.0, "event_type": "yara", "details": json.dumps(match)},
+        {"timestamp": 1.0, "event_type": "registry", "details": json.dumps({"value": "B" * 200_000})},
+    ]
+    out = tmp_path / "r.pdf"
+    PDFGenerator(str(out)).generate({"filename": "x", "yara_matches": json.dumps([match])}, events)
+    assert out.read_bytes()[:4] == b"%PDF"

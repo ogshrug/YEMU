@@ -144,6 +144,10 @@ class MainWindow(QMainWindow):
         self.pages["analyze"].browse()
 
     def show_page(self, key):
+        keys = [k for k, _ in NAV]
+        if key in keys and self.nav.currentRow() != keys.index(key):
+            self.nav.setCurrentRow(keys.index(key))  # keeps the sidebar in step; comes back here
+            return
         self.stack.setCurrentWidget(self.pages[key])
         if key == "history":
             self.pages["history"].refresh()

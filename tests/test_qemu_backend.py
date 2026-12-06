@@ -190,6 +190,20 @@ async def test_define_and_switch_network_updates_isolation():
     assert b.list_vms() == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", [".", "..", "../x", "a/b", "a\b", "", "bad name!", "-x", "x" * 65])
+async def test_vm_names_never_leave_the_vm_folder(name):
+    b = _backend_with("tcg")
+    await b.define_vm(VMSpec(name="keep", disk_path="d.qcow2"))
+    assert await b.delete_vm(name) is False  # "." or ".." used to remove every VM, or the whole VM folder
+    assert b.list_vms() == ["keep"]
+    with pytest.raises(ValueError, match="Invalid VM name"):
+        b.vm_disk_path(name)
+    assert b._load(name) is None and await b.vm_state(name) in ("stopped", "unknown")
+    assert await b.delete_vm("missing") is False
+    assert await b.delete_vm("keep") is True and b.list_vms() == []
+
+
 class FakeProvisioner:
     CLOUD_IMAGES = {"ubuntu": "https://example.invalid/ubuntu.img"}
     guest_password = "pw123"
@@ -250,6 +264,17 @@ async def test_provisioning_flow_isolates_before_snapshot():
         ("snapshot", "clean-baseline"),
     ]
     assert messages[-1] == ("vm1 is ready.", 1.0)
+
+
+@pytest.mark.asyncio
+async def test_provisioning_refuses_a_bad_name_before_anything_else():
+    backend = RecordingMock()
+    messages = []
+    with pytest.raises(ProvisioningError, match="VM name"):
+        await provision_vm(
+            backend, "bad name!", provisioner=FakeProvisioner(), progress=lambda m, _: messages.append(m)
+        )
+    assert backend.calls == [] and messages == []
 
 
 @pytest.mark.asyncio
@@ -337,3 +362,31 @@ async def test_read_file_stops_at_max_bytes(agent_server, tmp_path):
     async with GuestAgent("127.0.0.1", agent_server.port) as qga:
         with pytest.raises(AgentError):
             await qga.read_file("/big", str(out), max_bytes=100_000)
+
+
+@pytest.mark.asyncio
+async def test_a_slow_qmp_does_not_forget_a_live_qemu(monkeypatch):
+    import json
+
+    from yemu.core import qemu_backend
+
+    monkeypatch.setattr(qemu_backend, "_qemu_alive", lambda pid: pid == 1234)
+
+    b = _backend_with("tcg")
+    await b.define_vm(VMSpec(name="slow", disk_path="d.qcow2"))
+
+    async def silent(reader, writer):  # accepts, never answers: a busy QEMU
+        await reader.read()
+
+    server = await asyncio.start_server(silent, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    run = b._vm_dir("slow") / "run.json"
+
+    def state(pid, qmp_port):
+        run.write_text(json.dumps({"qmp_port": qmp_port, "qga_port": 1, "pid": pid}), encoding="utf-8")
+
+    async with server:
+        state(1234, port)  # alive, just slow: still running, run.json kept so Stop can kill it
+        assert await b.is_running("slow") and run.exists()
+        state(99, port)  # QEMU is gone (or its pid now belongs to another program)
+        assert not await b.is_running("slow") and not run.exists()

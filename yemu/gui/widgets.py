@@ -16,6 +16,18 @@ from PySide6.QtWidgets import (
 from yemu.gui import theme
 
 
+def change_filter(proxy, apply):
+    """Run apply() (which changes what the proxy filters on), then re-filter. Qt 6.10 replaced
+    invalidateFilter() with begin/endFilterChange(); older Qt only has the former."""
+    if hasattr(proxy, "endFilterChange"):
+        proxy.beginFilterChange()
+        apply()
+        proxy.endFilterChange()
+    else:
+        apply()
+        proxy.invalidateFilter()
+
+
 def card(parent=None, margins=16, spacing=10, horizontal=False):
     frame = QFrame(parent)
     frame.setObjectName("Card")
