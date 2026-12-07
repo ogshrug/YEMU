@@ -352,6 +352,6 @@ async def test_defender_is_switched_per_run_and_its_detections_score(db, tmp_pat
     setup = next(s for s in defender_scripts if "Set-MpPreference" in s)
     assert ("if ($true)" if scan else "if ($false)") in setup and "-ExclusionPath 'C:\\yemu-tools'" in setup
     assert "Defender: Trojan:Win32/Wacatac.B!ml" in details["yara_matches"]
-    assert any("Defender detected Trojan:Win32/Wacatac.B!ml" in n for n in notes)
+    assert any("Defender detected Trojan:Win32/Wacatac.B!ml in C:\\yemu-1\\invoice.exe" in n for n in notes)
     # asked for real-time protection off, but Tamper Protection kept it on: say so
     assert any("Tamper Protection" in n for n in notes) == (not realtime)

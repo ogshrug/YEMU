@@ -108,12 +108,29 @@ def test_mock_analysis_end_to_end_through_gui(gui, tmp_path, monkeypatch):
     assert not pump(app, lambda: report.report is not None, timeout=1)
 
 
-def test_vms_rules_and_settings_pages(gui):
+def test_vms_rules_and_settings_pages(gui, monkeypatch):
     app, ctx, win = gui
+    win.show()
     win.nav.setCurrentRow(2)
     vms = win.pages["vms"]
     assert pump(app, lambda: vms.model.rowCount() == 2)
     assert not vms.create_btn.isEnabled()  # mock backend cannot provision
+
+    # states are re-read when an analysis finishes (an interactive one leaves its VM running) and on every visit
+    async def running(name):
+        return "running"
+
+    monkeypatch.setattr(ctx.backend, "vm_state", running)
+    ctx.analyses_changed.emit()
+    assert pump(app, lambda: vms.model.item(0, 1).text() == "running")
+
+    async def stopped(name):
+        return "stopped"
+
+    monkeypatch.setattr(ctx.backend, "vm_state", stopped)
+    win.nav.setCurrentRow(0)
+    win.nav.setCurrentRow(2)
+    assert pump(app, lambda: vms.model.item(0, 1).text() == "stopped")
 
     rules = win.pages["rules"]
     rules._select_path(paths.BUILTIN_RULES_FILE)

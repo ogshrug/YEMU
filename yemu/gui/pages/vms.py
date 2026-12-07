@@ -241,6 +241,11 @@ class VMsPage(QWidget):
         self.delete_btn.clicked.connect(self._delete)
         refresh.clicked.connect(self.refresh)
         ctx.backend_changed.connect(self.refresh)
+        # an analysis starts and stops VMs (an interactive one leaves its VM running), so states go stale
+        ctx.analyses_changed.connect(lambda: self.isVisible() and self.refresh())
+
+    def showEvent(self, event):
+        super().showEvent(event)
         self.refresh()
 
     def _selected(self):

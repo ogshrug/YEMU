@@ -8,6 +8,7 @@ by the guest agent as SYSTEM.
 import asyncio
 import io
 import os
+import re
 import secrets
 import zipfile
 from datetime import datetime
@@ -262,9 +263,10 @@ class WindowsGuest:
             name, _, resources = line.strip().partition("\t")
             if name:
                 meta = {"score": "90", "description": "Microsoft Defender detection"}
+                target = re.sub(r"(^| \| )\w+:_", r"\1", resources)  # Defender writes a file as file:_C:\...
                 found.append(
                     {"rule": f"Defender: {name}", "meta": meta, "tags": ["defender"], "strings": [], "pid": "N/A",
-                     "target": resources, "source": "defender"}
+                     "target": target, "source": "defender"}
                 )  # fmt: skip
         return found
 

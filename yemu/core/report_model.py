@@ -16,6 +16,16 @@ def _loads(value, default):
     return value if value is not None else default
 
 
+def printable(hex_bytes, limit=80):
+    """The first bytes a sample sent (hex, as the fake internet logs them) as text, non-printables as '.'."""
+    try:
+        data = bytes.fromhex(hex_bytes)
+    except (TypeError, ValueError):
+        return ""
+    text = "".join(chr(b) if 32 <= b < 127 else "." for b in data[:limit])
+    return text + ("..." if len(data) > limit else "")
+
+
 def describe_event(event_type, det):
     """One-line human description of a behaviour event."""
     if event_type == "process":
@@ -37,7 +47,13 @@ def describe_event(event_type, det):
             return f"HTTP {det.get('method', '?')} {det.get('host') or det.get('dst_ip', '?')}{det.get('path', '')}"
         if det.get("action") == "tls":
             return f"TLS to {det.get('sni') or '?'} ({det.get('dst_ip', '?')}:{det.get('dst_port', '?')})"
-        return f"connect {det.get('dst_ip', '?')}:{det.get('dst_port', '?')}{failed}"
+        if det.get("action") == "relay":  # an address the analyst let through to the real internet
+            where = f"{det.get('dst_ip', '?')}:{det.get('dst_port', '?')}"
+            if det.get("result", "relayed") != "relayed":
+                return f"real internet {where} ({det['result']})"
+            return f"real internet {where}: {det.get('bytes_out', 0)} bytes out, {det.get('bytes_in', 0)} in"
+        sent = f" sent {printable(det['first_bytes'])!r}" if det.get("first_bytes") else ""
+        return f"connect {det.get('dst_ip', '?')}:{det.get('dst_port', '?')}{sent}{failed}"
     if event_type == "file":
         action, path = det.get("action", "access"), det.get("path", "")
         if action == "rename":
