@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.1 (2026-12-08)
 
 ### Fixes
 - A VM whose QEMU answered slowly (a busy host, the Console window) was taken for stopped: YEMU forgot it while it kept running, could no longer stop it, and the next start failed on the locked disk. It is now only forgotten once its QEMU process has exited.
