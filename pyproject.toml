@@ -69,6 +69,7 @@ yemu = ["rules/*.yar", "gui/assets/*", "guest/*.py", "guest/*.xml", "guest/*.ps1
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "strict"
+faulthandler_timeout = 300  # a test stuck this long prints every thread's stack
 
 [tool.ruff]
 line-length = 120

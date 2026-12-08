@@ -377,6 +377,7 @@ async def test_a_slow_qmp_does_not_forget_a_live_qemu(monkeypatch):
 
     async def silent(reader, writer):  # accepts, never answers: a busy QEMU
         await reader.read()
+        writer.close()  # Python 3.12's server.wait_closed() waits for every connection's own close
 
     server = await asyncio.start_server(silent, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
