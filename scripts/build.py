@@ -81,10 +81,19 @@ def build_bundle(py, ver):
         out = DIST / f"YEMU-{ver}-linux-{'x86_64' if arch == 'x64' else arch}.tar.gz"
         with tarfile.open(out, "w:gz") as t:
             t.add(bundle, arcname="YEMU")
-            for extra in ("install.sh", "io.github.ogshrug.YEMU.desktop"):
-                t.add(ROOT / "packaging" / "linux" / extra, arcname=extra)
+            for extra, mode in (("install.sh", 0o755), ("io.github.ogshrug.YEMU.desktop", 0o644)):
+                # set the mode here: a checkout can lose the executable bit, and `./install.sh` then fails
+                t.add(ROOT / "packaging" / "linux" / extra, arcname=extra, filter=_with_mode(mode))
     print(f"Bundle: {out}")
     return bundle
+
+
+def _with_mode(mode):
+    def apply(info):
+        info.mode = mode
+        return info
+
+    return apply
 
 
 def find_iscc():

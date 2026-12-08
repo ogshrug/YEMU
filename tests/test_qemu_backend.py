@@ -391,3 +391,34 @@ async def test_a_slow_qmp_does_not_forget_a_live_qemu(monkeypatch):
         assert await b.is_running("slow") and run.exists()
         state(99, port)  # QEMU is gone (or its pid now belongs to another program)
         assert not await b.is_running("slow") and not run.exists()
+
+
+@pytest.mark.asyncio
+async def test_console_tools_open_no_window(monkeypatch):
+    """From the desktop app, each qemu-img/taskkill without CREATE_NO_WINDOW flashed a console window on Windows."""
+    import subprocess
+
+    from yemu.core import qemu_backend
+    from yemu.core.qemu_tools import NO_WINDOW
+
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"snapshots": []}', stderr="")
+
+    async def exec_(*args, **kwargs):
+        calls.append(kwargs)
+        raise OSError("not started")
+
+    monkeypatch.setattr(qemu_backend.subprocess, "run", run)
+    monkeypatch.setattr(qemu_backend.asyncio, "create_subprocess_exec", exec_)
+    b = _backend_with("tcg")
+    b.qemu_img = "qemu-img"
+    await b.define_vm(VMSpec(name="w", disk_path="d.qcow2"))
+    b.list_snapshots("w")
+    monkeypatch.setattr(qemu_backend.os, "name", "nt")
+    b._kill(1234)
+    with pytest.raises(OSError):
+        await b._run_tool("qemu-img", "info", "d.qcow2")
+    assert len(calls) == 3 and all(c.items() >= NO_WINDOW.items() for c in calls)

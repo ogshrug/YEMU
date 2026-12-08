@@ -437,27 +437,35 @@ def cmd_doctor(args, cfg):
     else:
         if _is_wsl():
             print("  Running inside WSL2.")
+            systemd = os.path.isdir("/run/systemd/system")
             _check(
                 "systemd (needed by libvirtd)",
-                os.path.isdir("/run/systemd/system"),
-                "add [boot] systemd=true to /etc/wsl.conf, then run `wsl --shutdown`",
+                systemd,
+                "" if systemd else "add [boot] systemd=true to /etc/wsl.conf, then run `wsl --shutdown`",
             )
         _check("/dev/kvm", os.path.exists("/dev/kvm"))
         for tool in ("virsh", "qemu-img", "virt-copy-in", "virt-viewer"):
             _check(tool, shutil.which(tool) is not None)
         try:
             import libvirt  # noqa: F401
-
-            _check("libvirt-python", True)
         except ImportError:
-            _check("libvirt-python", False)
-        from yemu.core.vm_manager import VMManager
+            # the bundle can't carry the system's libvirt bindings; its qemu backend needs none
+            hint = (
+                "not in this bundle: it uses the qemu backend above; for libvirt, install from source "
+                "(scripts/setup_linux.sh)"
+                if getattr(sys, "frozen", False)
+                else "install python3-libvirt (or pip install libvirt-python)"
+            )
+            _check("libvirt-python", False, hint)
+        else:
+            _check("libvirt-python", True)
+            from yemu.core.vm_manager import VMManager
 
-        try:
-            VMManager()._get_conn()
-            _check("libvirt connection", True, "connected")
-        except Exception as e:
-            _check("libvirt connection", False, str(e).splitlines()[0])
+            try:
+                VMManager()._get_conn()
+                _check("libvirt connection", True, "connected")
+            except Exception as e:
+                _check("libvirt connection", False, str(e).splitlines()[0])
 
     chosen = create_backend(cfg["vm"]["backend"], config=cfg)
     print(f"\nSelected backend ([vm].backend = {cfg['vm']['backend']}): {chosen.name}")

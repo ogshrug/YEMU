@@ -9,6 +9,7 @@ import requests
 import yaml
 
 from yemu import paths
+from yemu.core.qemu_tools import NO_WINDOW
 from yemu.core.vm_catalog import ANALYST, CATALOG, provision_script
 
 
@@ -124,7 +125,7 @@ class VMProvisioner:
                         f.write(data)
                     file_paths.append(fp)
                 cmd = [mkisofs, "-output", out_path, "-volid", volume_id, "-joliet", "-rock", *file_paths]
-                result = subprocess.run(cmd, check=False, capture_output=True)
+                result = subprocess.run(cmd, check=False, capture_output=True, **NO_WINDOW)
                 if result.returncode != 0:
                     stderr = result.stderr.decode(errors="replace")
                     raise RuntimeError(f"{os.path.basename(mkisofs)} failed (exit {result.returncode}): {stderr}")

@@ -6,12 +6,36 @@ import shutil
 import subprocess
 import tempfile
 
+from yemu.core.qga import AgentError, GuestAgent
 from yemu.core.vm_backend import GuestCommandError, VMBackend, shell_args
 
 try:
     import libvirt
+    import libvirt_qemu
+
+    # libvirt prints every error to stderr as well; YEMU reports the ones that matter itself
+    libvirt.registerErrorHandler(lambda ctx, err: None, None)
 except ImportError:
-    libvirt = None
+    libvirt = libvirt_qemu = None
+
+
+class _Agent:
+    """The guest agent through libvirt's own channel, with the QEMU backend's file transfer (GuestAgent)."""
+
+    def __init__(self, dom, timeout):
+        self.dom = dom
+        self.timeout = timeout
+
+    async def execute(self, command, arguments=None):
+        payload = json.dumps({"execute": command, **({"arguments": arguments} if arguments is not None else {})})
+        try:
+            reply = await asyncio.to_thread(libvirt_qemu.qemuAgentCommand, self.dom, payload, self.timeout, 0)
+        except libvirt.libvirtError as e:
+            raise AgentError(f"{command}: {e.get_error_message()}") from e
+        return json.loads(reply)["return"]
+
+    read_file = GuestAgent.read_file
+    write_file = GuestAgent.write_file
 
 
 class VMManager(VMBackend):
@@ -50,19 +74,18 @@ class VMManager(VMBackend):
 
         raise RuntimeError("Failed to open connection to libvirt (tried system and session)")
 
-    def _get_domain(self, vm_name):
+    def _get_domain(self, vm_name, quiet=False):
         try:
             conn = self._get_conn()
             return conn.lookupByName(vm_name)
         except libvirt.libvirtError as e:
+            if quiet and e.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
+                return None
             if e.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
-                msg = f"VM '{vm_name}' not found in libvirt. Please create it first using 'Prepare New VM'."
-                self.logger.error(msg)
-                self._notify_ui(msg, "CRITICAL")
+                msg = f"VM '{vm_name}' not found in libvirt. Create it on the VMs page or with `yemu vm create`."
             else:
                 msg = f"Libvirt error while looking up domain '{vm_name}': {e}"
-                self.logger.error(msg)
-                self._notify_ui(msg, "CRITICAL")
+            self._notify_ui(msg, "CRITICAL")
             return None
 
     def list_vms(self):
@@ -86,7 +109,7 @@ class VMManager(VMBackend):
             return []
 
     def _remove_existing_domain(self, vm_name):
-        dom = self._get_domain(vm_name)
+        dom = self._get_domain(vm_name, quiet=True)  # a new VM has none: not an error
         if dom is None:
             return
         self.logger.info(f"Removing existing domain: {vm_name}")
@@ -100,13 +123,27 @@ class VMManager(VMBackend):
         except libvirt.libvirtError as e:
             self.logger.warning(f"Could not undefine domain: {e}")
 
+    def _start_network(self, net):
+        try:
+            net.create()
+            return True
+        except libvirt.libvirtError as e:
+            msg = f"Could not start network {net.name()}: {e.get_error_message()}"
+            bridge = e.get_error_message().rpartition("by interface ")[2]
+            if "already in use by interface" in e.get_error_message():
+                # libvirt's record of its bridge is gone but the bridge is not: WSL2 distros share one kernel, so a
+                # distro restart wipes /run/libvirt and leaves the bridges behind
+                msg += f". It is a leftover from an earlier session; remove it with `sudo ip link delete {bridge}`."
+            self._notify_ui(msg, "CRITICAL")
+            return False
+
     async def ensure_network(self, network_name="malware-analysis", nat=False):
         try:
             conn = self._get_conn()
             net = conn.networkLookupByName(network_name)
             if not net.isActive():
                 self.logger.info(f"Network {network_name} is inactive. Starting...")
-                net.create()
+                return self._start_network(net)
             return True
         except libvirt.libvirtError as e:
             if e.get_error_code() != libvirt.VIR_ERR_NO_NETWORK:
@@ -241,47 +278,47 @@ class VMManager(VMBackend):
         dom = self._get_domain(vm_name)
         if not dom:
             return False
+        import xml.etree.ElementTree as ET
+
         try:
-            if not dom.isActive():
-                dom.create()
+            if dom.isActive():
+                return True
+            # its networks don't come back on their own after a libvirtd restart
+            root = ET.fromstring(dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE))
+            for src in root.findall("./devices/interface[@type='network']/source"):
+                if src.get("network") and not await self.ensure_network(src.get("network")):
+                    return False
+            dom.create()
             return True
-        except libvirt.libvirtError as e:
-            self.logger.error(f"Failed to start VM: {e}")
+        except (libvirt.libvirtError, ET.ParseError) as e:
+            self._notify_ui(f"Failed to start {vm_name}: {e}", "CRITICAL")
             return False
+
+    def _agent(self, vm_name, timeout=30):
+        dom = self._get_domain(vm_name)
+        if dom is None:
+            raise GuestCommandError(f"VM {vm_name} not found")
+        return _Agent(dom, timeout)
 
     async def wait_for_guest_agent(self, vm_name, timeout=300):
         self.logger.info(f"Waiting for guest agent on {vm_name} (timeout {timeout}s)...")
-        for _ in range(max(1, timeout // 5)):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
             try:
-                ping_args = {"execute": "guest-ping"}
-                # Use the same connection URI for virsh if possible, or just let it use default
-                cmd = ["virsh", "qemu-agent-command", vm_name, json.dumps(ping_args)]
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-                )
-                try:
-                    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
-                except (asyncio.TimeoutError, TimeoutError):
-                    proc.kill()
-                    continue
-
-                if proc.returncode == 0:
-                    self.logger.info(f"Guest agent ready for {vm_name}")
-                    return True
-
-                stderr_str = stderr.decode().lower()
-                if "not found" in stderr_str or "no such domain" in stderr_str:
-                    self.logger.warning(f"VM {vm_name} not found during agent wait.")
+                await self._agent(vm_name, timeout=10).execute("guest-ping")
+                self.logger.info(f"Guest agent ready for {vm_name}")
+                return True
+            except GuestCommandError:
+                return False  # no such VM
+            except AgentError as e:
+                if "not configured" in str(e).lower():
+                    self.logger.warning(f"{vm_name} has no guest agent channel: {e}")
                     return False
-                if "agent is not configured" in stderr_str or "not supported" in stderr_str:
-                    self.logger.warning(f"Guest agent not configured for VM {vm_name}. Degrading gracefully.")
-                    return False
-            except Exception as e:
-                self.logger.debug(f"Guest agent check failed: {e}")
-
+            if loop.time() >= deadline:
+                self.logger.warning(f"Guest agent timeout for VM {vm_name}.")
+                return False
             await asyncio.sleep(5)
-        self.logger.warning(f"Guest agent timeout for VM {vm_name}. Proceeding without agent-dependent steps.")
-        return False
 
     async def stop_vm(self, vm_name):
         self.logger.info(f"Stopping VM: {vm_name}")
@@ -323,35 +360,52 @@ class VMManager(VMBackend):
                 self.logger.error(f"Injection failed: {e}")
                 return False
 
-    async def _agent_command(self, vm_name, payload, timeout):
-        proc = await asyncio.create_subprocess_exec(
-            "virsh", "qemu-agent-command", vm_name, json.dumps(payload),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )  # fmt: skip
-        try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout)
-        except asyncio.TimeoutError:
-            proc.kill()
-            raise GuestCommandError(f"virsh qemu-agent-command timed out ({payload['execute']})") from None
-        if proc.returncode != 0:
-            raise GuestCommandError(f"virsh qemu-agent-command failed: {stderr.decode(errors='replace').strip()}")
-        try:
-            return json.loads(stdout)["return"]
-        except (json.JSONDecodeError, KeyError) as e:
-            raise GuestCommandError(f"unexpected agent reply: {stdout[:200]!r}") from e
-
     async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         self.logger.info(f"Running command in {vm_name}: {command}")
+        agent = self._agent(vm_name)
         args = {"path": shell, "arg": shell_args(shell, command), "capture-output": True}
-        pid = (await self._agent_command(vm_name, {"execute": "guest-exec", "arguments": args}, 30)).get("pid")
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout
-        while loop.time() < deadline:
-            await asyncio.sleep(1)
-            status = await self._agent_command(vm_name, {"execute": "guest-exec-status", "arguments": {"pid": pid}}, 10)
-            if status.get("exited"):
-                return base64.b64decode(status.get("out-data", "")).decode(errors="replace")
+        try:
+            pid = (await agent.execute("guest-exec", args))["pid"]
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + timeout
+            while loop.time() < deadline:
+                await asyncio.sleep(1)
+                status = await agent.execute("guest-exec-status", {"pid": pid})
+                if status.get("exited"):
+                    return base64.b64decode(status.get("out-data", "")).decode(errors="replace")
+        except (AgentError, KeyError) as e:
+            raise GuestCommandError(f"guest agent: {e}") from e
         raise GuestCommandError(f"timed out after {timeout}s in the guest: {command[:80]}")
+
+    async def delete_vm(self, vm_name):
+        """Remove the VM, its snapshots and the disks YEMU made for it; False (nothing removed) if there is none."""
+        import xml.etree.ElementTree as ET
+
+        from yemu import paths
+
+        dom = self._get_domain(vm_name, quiet=True)
+        if dom is None:
+            return False
+        root = ET.fromstring(dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE))
+        storage = os.path.realpath(paths.vm_storage_dir())
+        # only YEMU's own files (overlay disk, cloud-init seed): never a disk someone attached, nor the base images
+        ours = [
+            f for f in (src.get("file") for src in root.findall("./devices/disk/source"))
+            if f and os.path.dirname(os.path.realpath(f)) == storage
+        ]  # fmt: skip
+        if dom.isActive():
+            dom.destroy()
+        dom.undefineFlags(
+            libvirt.VIR_DOMAIN_UNDEFINE_SNAPSHOTS_METADATA
+            | libvirt.VIR_DOMAIN_UNDEFINE_MANAGED_SAVE
+            | libvirt.VIR_DOMAIN_UNDEFINE_NVRAM
+        )
+        for f in ours:
+            try:
+                os.remove(f)
+            except FileNotFoundError:
+                pass
+        return True
 
     def guest_os(self, vm_name):
         dom = self._get_domain(vm_name)
@@ -439,81 +493,24 @@ class VMManager(VMBackend):
 
     async def inject_file_via_agent(self, vm_name, local_path, guest_path):
         self.logger.info(f"Injecting {local_path} to {vm_name}:{guest_path} via guest agent")
-        chunk_size = 48 * 1024
-
         try:
-            # 1. Open file
-            open_args = {"execute": "guest-file-open", "arguments": {"path": guest_path, "mode": "wb"}}
-            cmd = ["virsh", "qemu-agent-command", vm_name, json.dumps(open_args)]
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
-            stdout, stderr = await proc.communicate()
-            if proc.returncode != 0:
-                self.logger.error(f"guest-file-open failed: {stderr.decode()}")
-                return False
-
-            handle = json.loads(stdout.decode())['return']
-
-            # 2. Write content in chunks without loading whole file into memory
-            with open(local_path, "rb") as f:
-                while True:
-                    chunk = f.read(chunk_size)
-                    if not chunk:
-                        break
-                    write_args = {
-                        "execute": "guest-file-write",
-                        "arguments": {"handle": handle, "buf-b64": base64.b64encode(chunk).decode()},
-                    }
-                    cmd = ["virsh", "qemu-agent-command", vm_name, json.dumps(write_args)]
-                    proc = await asyncio.create_subprocess_exec(
-                        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-                    )
-                    stdout, stderr = await proc.communicate()
-                    if proc.returncode != 0:
-                        self.logger.error(f"guest-file-write failed: {stderr.decode()}")
-                        return False
-
-            # 3. Close file
-            close_args = {"execute": "guest-file-close", "arguments": {"handle": handle}}
-            cmd = ["virsh", "qemu-agent-command", vm_name, json.dumps(close_args)]
-            await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-
+            await self._agent(vm_name).write_file(guest_path, local_path)
             return True
-        except Exception as e:
+        except (OSError, AgentError, GuestCommandError) as e:
             self.logger.error(f"inject_file_via_agent failed: {e}")
             return False
 
     async def pull_file(self, vm_name, guest_path, local_path, max_bytes=None):
+        # through the agent: the VM is still running, and a disk read (virt-copy-out) could miss the guest's
+        # unflushed writes, or not start at all where libguestfs has no appliance
         self.logger.info(f"Pulling {vm_name}:{guest_path} to {local_path}")
-        cmd = ["virt-copy-out", "-d", vm_name, guest_path, os.path.dirname(local_path)]
         try:
-            process = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
-            try:
-                stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=120)
-            except (asyncio.TimeoutError, TimeoutError):
-                process.kill()
-                self.logger.error("virt-copy-out timed out")
-                return False
-
-            if process.returncode != 0:
-                self.logger.error(f"virt-copy-out failed: {stderr.decode()}")
-                return False
-
-            # virt-copy-out copies to the directory, we might need to rename if local_path is different
-            filename = os.path.basename(guest_path)
-            downloaded_path = os.path.join(os.path.dirname(local_path), filename)
-            if downloaded_path != local_path:
-                os.replace(downloaded_path, local_path)
-            if max_bytes is not None and os.path.getsize(local_path) > max_bytes:
-                os.remove(local_path)
-                self.logger.error(f"{guest_path} is over {max_bytes} bytes; discarded")
-                return False
+            await self._agent(vm_name).read_file(guest_path, local_path, chunk_size=1 << 20, max_bytes=max_bytes)
             return True
-        except Exception as e:
+        except (OSError, AgentError, GuestCommandError) as e:
             self.logger.error(f"Pull failed: {e}")
+            if os.path.exists(local_path):
+                os.remove(local_path)
             return False
 
 

@@ -11,6 +11,9 @@ WINDOWS_DEFAULT_DIRS = [
     Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "qemu",
     Path.home() / "scoop" / "apps" / "qemu" / "current",
 ]
+# For each console tool YEMU runs (qemu-img, taskkill...): from the desktop app, which has no console of its own,
+# Windows would otherwise open a console window for every one, flashing up and closing
+NO_WINDOW: dict = {"creationflags": 0x08000000} if os.name == "nt" else {}  # CREATE_NO_WINDOW
 
 
 def find_binary(name, bin_dir=""):
@@ -33,7 +36,9 @@ def find_binary(name, bin_dir=""):
 
 def supported_accels(qemu_system):
     try:
-        out = subprocess.run([qemu_system, "-accel", "help"], capture_output=True, text=True, timeout=20).stdout
+        out = subprocess.run(
+            [qemu_system, "-accel", "help"], capture_output=True, text=True, timeout=20, **NO_WINDOW
+        ).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     return [line.strip() for line in out.splitlines()[1:] if line.strip()]

@@ -114,6 +114,11 @@ def test_vms_rules_and_settings_pages(gui, monkeypatch):
     win.nav.setCurrentRow(2)
     vms = win.pages["vms"]
     assert pump(app, lambda: vms.model.rowCount() == 2)
+    # filled after the page is shown, the columns still fit the names and states (0.9.1 cut them off)
+    fm = vms.table.fontMetrics()
+    for col in (0, 1):
+        widest = max(fm.horizontalAdvance(vms.model.item(r, col).text()) for r in range(2))
+        assert vms.table.columnWidth(col) >= widest
     assert not vms.create_btn.isEnabled()  # mock backend cannot provision
 
     # states are re-read when an analysis finishes (an interactive one leaves its VM running) and on every visit

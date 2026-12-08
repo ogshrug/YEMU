@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from yemu import paths
-from yemu.core.qemu_tools import choose_accel, find_binary
+from yemu.core.qemu_tools import NO_WINDOW, choose_accel, find_binary
 from yemu.core.qga import QMP, AgentError, GuestAgent, forget
 from yemu.core.vm_backend import (
     PROVISION_NETWORK,
@@ -173,7 +173,7 @@ class QemuBackend(VMBackend):
 
     async def _run_tool(self, *args, timeout=120):
         proc = await asyncio.create_subprocess_exec(
-            *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **NO_WINDOW
         )
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout)
@@ -217,7 +217,7 @@ class QemuBackend(VMBackend):
     def _kill(self, pid):
         try:
             if os.name == "nt":
-                subprocess.run(["taskkill", "/PID", str(pid), "/F", "/T"], capture_output=True)
+                subprocess.run(["taskkill", "/PID", str(pid), "/F", "/T"], capture_output=True, **NO_WINDOW)
             else:
                 os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
         except (OSError, ProcessLookupError):
@@ -351,6 +351,7 @@ class QemuBackend(VMBackend):
                 capture_output=True,
                 text=True,
                 timeout=30,
+                **NO_WINDOW,
             )
             return [s["name"] for s in json.loads(out.stdout).get("snapshots", [])]
         except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as e:
