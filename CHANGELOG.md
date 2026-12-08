@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- A VM whose QEMU answered slowly (a busy host, the Console window) was taken for stopped: YEMU forgot it while it kept running, could no longer stop it, and the next start failed on the locked disk. It is now only forgotten once its QEMU process has exited.
+- `yemu vm delete .` or `..` no longer deletes every QEMU VM, or the whole VM folder with the cached images. VM names are checked everywhere (letters, digits, `.`, `_`, `-`; not starting with `.` or `-`), and `yemu vm create` refuses a bad name before downloading anything.
+- `yemu vm delete` of a VM that doesn't exist now fails instead of printing "deleted"; the VMs page says so too, and shows why a delete failed.
+- PDF export no longer fails on runs with a large YARA match or a long event: the events table leaves YARA matches to their own section and shortens long descriptions.
+- The VMs page re-reads VM states each time it is shown and when an analysis finishes. It showed a VM left running by an interactive analysis as stopped, with Stop greyed out, until you pressed Refresh.
+- Reports show what a sample sent over raw TCP to the fake internet (a bot's greeting to its C2, as text); it was recorded but never shown.
+- A connection you let through to the real internet is shown as such, with the bytes each way, instead of "failed: relayed".
+- Defender detections name the file plainly (`C:\...`), not in Defender's raw `file:_C:\...` form.
+- Opening a sample with Ctrl+O selects Analyze in the sidebar as well.
+- Reports list each YARA rule once, with every process it matched in, and the YARA hits count matches the score (distinct rules).
+- Loading a report clears the previous report's Files table first.
+- `yemu analyze <folder>` says the path is a folder; `yemu config --init` exits 1 when the file already exists.
+- Filters use Qt 6.10's filter-change API where available (no deprecation warnings on newer PySide6).
+
 ## 0.9.0 (2026-12-06)
 
 ### Upgrading

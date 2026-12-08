@@ -1,5 +1,3 @@
-import re
-
 from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -20,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from yemu.core.provisioning import provision_vm
+from yemu.core.vm_backend import VM_NAME_RULE, valid_vm_name
 from yemu.core.vm_catalog import CATALOG
 from yemu.gui import theme
 from yemu.gui.widgets import EmptyState, LogView, button, card, label, page_header
@@ -115,8 +114,8 @@ class CreateVMDialog(QDialog):
 
     def _create(self):
         name = self.name.text().strip()
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", name or ""):
-            QMessageBox.warning(self, "YEMU", "Use letters, digits, '.', '_' or '-' for the VM name.")
+        if not valid_vm_name(name):
+            QMessageBox.warning(self, "YEMU", VM_NAME_RULE)
             return
         self.running = True
         for w in (self.name, self.distro, self.desktop, self.debloat, self.ram, self.cpus, self.disk, self.create_btn):
@@ -242,6 +241,11 @@ class VMsPage(QWidget):
         self.delete_btn.clicked.connect(self._delete)
         refresh.clicked.connect(self.refresh)
         ctx.backend_changed.connect(self.refresh)
+        # an analysis starts and stops VMs (an interactive one leaves its VM running), so states go stale
+        ctx.analyses_changed.connect(lambda: self.isVisible() and self.refresh())
+
+    def showEvent(self, event):
+        super().showEvent(event)
         self.refresh()
 
     def _selected(self):
@@ -347,4 +351,14 @@ class VMsPage(QWidget):
             != QMessageBox.StandardButton.Yes
         ):
             return
-        self.ctx.bridge.call(self.ctx.backend.delete_vm(name), lambda _: self.refresh())
+
+        def done(deleted):
+            if not deleted:
+                QMessageBox.warning(self, "YEMU", f"'{name}' no longer exists.")
+            self.refresh()
+
+        def failed(e):
+            QMessageBox.warning(self, "YEMU", f"Delete failed: {e}")
+            self.refresh()
+
+        self.ctx.bridge.call(self.ctx.backend.delete_vm(name), done, failed)

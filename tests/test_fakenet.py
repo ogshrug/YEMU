@@ -52,6 +52,17 @@ def test_report_labels_fakenet_requests():
     tls = {"action": "tls", "sni": "x.example", "dst_ip": heuristics.FAKE_IP, "dst_port": 443, "source": "fakenet"}
     assert report_model.describe_event("network", http) == "HTTP GET c2.example/b?id=1"
     assert report_model.describe_event("network", tls).startswith("TLS to x.example")
+    # what a sample sent over raw TCP is shown, readable: a bot's hello to its C2
+    tcp = {"action": "tcp", "dst_ip": "45.33.32.156", "dst_port": 8443, "first_bytes": b"HELLO bot-42\n".hex()}
+    assert report_model.describe_event("network", tcp) == "connect 45.33.32.156:8443 sent 'HELLO bot-42.'"
+    assert report_model.printable("ab" * 100) == "." * 80 + "..."
+    assert report_model.printable("not hex") == ""
+    # a connection let through to the real internet is not a failure
+    relay = {"action": "relay", "dst_ip": "45.33.32.156", "dst_port": 80, "result": "relayed", "bytes_out": 42,
+             "bytes_in": 176, "source": "relay"}  # fmt: skip
+    assert report_model.describe_event("network", relay) == "real internet 45.33.32.156:80: 42 bytes out, 176 in"
+    relay.update(result="refused")
+    assert report_model.describe_event("network", relay) == "real internet 45.33.32.156:80 (refused)"
 
 
 def test_dns_overrides_and_nxdomain():

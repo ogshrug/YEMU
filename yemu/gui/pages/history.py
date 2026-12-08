@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from yemu.gui import theme
-from yemu.gui.widgets import EmptyState, StatCard, button, human_time, page_header
+from yemu.gui.widgets import EmptyState, StatCard, button, change_filter, human_time, page_header
 
 COLUMNS = ["ID", "File", "Verdict", "Score", "Status", "Started"]
 # palette token per run status
@@ -107,10 +107,13 @@ class HistoryPage(QWidget):
         ctx.analyses_changed.connect(self.refresh)
 
     def _filter(self):
-        self.proxy.text = self.search.text()
         v = self.verdict.currentText().lower()
-        self.proxy.verdict = "" if v.startswith("all") else v
-        self.proxy.invalidateFilter()
+
+        def apply():
+            self.proxy.text = self.search.text()
+            self.proxy.verdict = "" if v.startswith("all") else v
+
+        change_filter(self.proxy, apply)
 
     def refresh(self):
         if not self.ctx.db_ready:

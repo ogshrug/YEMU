@@ -28,7 +28,15 @@ from typing import Any
 from yemu import paths
 from yemu.core.qemu_tools import choose_accel, find_binary
 from yemu.core.qga import QMP, AgentError, GuestAgent, forget
-from yemu.core.vm_backend import PROVISION_NETWORK, GuestCommandError, VMBackend, VMSpec, shell_args
+from yemu.core.vm_backend import (
+    PROVISION_NETWORK,
+    VM_NAME_RULE,
+    GuestCommandError,
+    VMBackend,
+    VMSpec,
+    shell_args,
+    valid_vm_name,
+)
 
 HOST = "127.0.0.1"
 # guest port the host-side internet relay connects into (yemu/core/relay.py); forwarded from 127.0.0.1 only
@@ -49,6 +57,38 @@ def _free_port():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind((HOST, 0))
         return s.getsockname()[1]
+
+
+def _qemu_alive(pid):
+    """Whether pid is a running QEMU (not just a live pid: Windows reuses them, and Stop kills by pid)."""
+    if not pid:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code, name, size = ctypes.c_ulong(), ctypes.create_unicode_buffer(1024), ctypes.c_ulong(1024)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != 259:  # STILL_ACTIVE
+                return False
+            if not kernel32.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size)):
+                return False
+            return "qemu" in Path(name.value).name.lower()
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        return "qemu" in Path(f"/proc/{int(pid)}/comm").read_text(encoding="utf-8").lower()
+    except OSError:  # no /proc (macOS): a live pid is the best we know
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            pass
+        return True
 
 
 def _free_vnc_display():
@@ -95,9 +135,13 @@ class QemuBackend(VMBackend):
         return paths.vm_storage_dir() / "qemu"
 
     def _vm_dir(self, vm_name):
+        if not valid_vm_name(vm_name):  # the name is a path component, and delete_vm removes this folder
+            raise ValueError(f"Invalid VM name {vm_name!r}. {VM_NAME_RULE}")
         return self._root() / vm_name
 
     def _load(self, vm_name):
+        if not valid_vm_name(vm_name):
+            return None
         cfg = self._vm_dir(vm_name) / "vm.json"
         if not cfg.is_file():
             return None
@@ -109,6 +153,8 @@ class QemuBackend(VMBackend):
         (d / "vm.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     def _run_state(self, vm_name):
+        if not valid_vm_name(vm_name):
+            return None
         f = self._vm_dir(vm_name) / "run.json"
         if not f.is_file():
             return None
@@ -145,9 +191,15 @@ class QemuBackend(VMBackend):
         try:
             await QMP(*_endpoint(state, "qmp"), timeout=2).command("query-status")
             return True
+        except (ConnectionRefusedError, FileNotFoundError):
+            pass  # nothing listens on QMP any more: QEMU has exited
         except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError):
-            self._clear_run(vm_name, state)
-            return False
+            # a slow answer (a loaded host, a display window) is not an exit: forgetting a live QEMU here
+            # left it running with its disk, and nothing could stop it again
+            if _qemu_alive(state.get("pid")):
+                return True
+        self._clear_run(vm_name, state)
+        return False
 
     def _clear_run(self, vm_name, state):
         if state.get("qga_port") or state.get("qga_path"):
@@ -531,6 +583,9 @@ class QemuBackend(VMBackend):
         return True
 
     async def delete_vm(self, vm_name):
+        """False (and nothing removed) if there is no such VM."""
+        if self._load(vm_name) is None:
+            return False
         await self.stop_vm(vm_name)
         shutil.rmtree(self._vm_dir(vm_name), ignore_errors=True)
         return True

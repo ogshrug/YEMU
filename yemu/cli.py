@@ -66,7 +66,8 @@ def cmd_analyze(args, cfg):
     from yemu.core.orchestrator import Orchestrator
 
     if not os.path.isfile(args.sample):
-        print(f"Sample not found: {args.sample}", file=sys.stderr)
+        problem = "is a folder, not a file" if os.path.isdir(args.sample) else "not found"
+        print(f"Sample {problem}: {args.sample}", file=sys.stderr)
         return 2
 
     callback = _printer(quiet=args.json)
@@ -231,7 +232,9 @@ def cmd_vm_delete(args, cfg):
     if not args.yes:
         print(f"This deletes VM '{args.name}' and its disk. Re-run with --yes to confirm.", file=sys.stderr)
         return 2
-    asyncio.run(backend.delete_vm(args.name))
+    if not asyncio.run(backend.delete_vm(args.name)):
+        print(f"No VM named '{args.name}' on the {backend.name} backend (see `yemu vm list`).", file=sys.stderr)
+        return 1
     print(f"{args.name}: deleted")
     return 0
 
@@ -368,7 +371,7 @@ def cmd_config(args, cfg):
     if args.init:
         path, written = yemu_config.write_template(overwrite=args.force)
         print(f"{'Wrote' if written else 'Already exists (use --force to overwrite)'}: {path}")
-        return 0
+        return 0 if written else 1
     print(f"# effective config (file: {paths.config_file()})")
     print(json.dumps(cfg, indent=2))
     return 0

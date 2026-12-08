@@ -13,7 +13,7 @@ import os
 import zipfile
 
 from yemu import paths
-from yemu.core.vm_backend import POWERSHELL, PROVISION_NETWORK, GuestCommandError, VMSpec
+from yemu.core.vm_backend import POWERSHELL, PROVISION_NETWORK, VM_NAME_RULE, GuestCommandError, VMSpec, valid_vm_name
 from yemu.core.vm_catalog import CATALOG, DONE_MARKER
 from yemu.core.vm_provisioner import VMProvisioner
 
@@ -123,6 +123,8 @@ async def provision_vm(
         if progress:
             progress(msg, fraction)
 
+    if not valid_vm_name(vm_name):
+        raise ProvisioningError(VM_NAME_RULE)
     windows = distro == "windows"
     if distro not in LINUX_DISTROS and not windows:
         raise ProvisioningError(f"Distro '{distro}' is not supported on the {backend.name} backend")

@@ -108,12 +108,29 @@ def test_mock_analysis_end_to_end_through_gui(gui, tmp_path, monkeypatch):
     assert not pump(app, lambda: report.report is not None, timeout=1)
 
 
-def test_vms_rules_and_settings_pages(gui):
+def test_vms_rules_and_settings_pages(gui, monkeypatch):
     app, ctx, win = gui
+    win.show()
     win.nav.setCurrentRow(2)
     vms = win.pages["vms"]
     assert pump(app, lambda: vms.model.rowCount() == 2)
     assert not vms.create_btn.isEnabled()  # mock backend cannot provision
+
+    # states are re-read when an analysis finishes (an interactive one leaves its VM running) and on every visit
+    async def running(name):
+        return "running"
+
+    monkeypatch.setattr(ctx.backend, "vm_state", running)
+    ctx.analyses_changed.emit()
+    assert pump(app, lambda: vms.model.item(0, 1).text() == "running")
+
+    async def stopped(name):
+        return "stopped"
+
+    monkeypatch.setattr(ctx.backend, "vm_state", stopped)
+    win.nav.setCurrentRow(0)
+    win.nav.setCurrentRow(2)
+    assert pump(app, lambda: vms.model.item(0, 1).text() == "stopped")
 
     rules = win.pages["rules"]
     rules._select_path(paths.BUILTIN_RULES_FILE)
@@ -359,3 +376,36 @@ def test_analyze_page_asks_about_a_hard_coded_address(gui):
     page.ask_buttons["fake"].click()
     assert future.result(timeout=10) == "fake"
     assert pump(app, lambda: page.ask_card.isHidden())
+
+
+def test_switching_pages_in_code_moves_the_sidebar_too(gui):
+    app, ctx, win = gui
+    win.nav.setCurrentRow(1)
+    win.show_page("analyze")  # what Ctrl+O does
+    assert win.nav.currentRow() == 0 and win.stack.currentWidget() is win.pages["analyze"]
+    win.show_page("rules")
+    assert win.nav.currentRow() == 3 and win.stack.currentWidget() is win.pages["rules"]
+
+
+def test_loading_a_report_empties_every_table_first(gui):
+    _, _, win = gui
+    r = win.pages["report"]
+    models = (r.b_model, r.f_model, r.n_model)
+    for m in models:
+        m.set_rows([["x"] * len(m.headers)])
+    r._clear("Loading...")  # the previous report's rows must not show (or export) under the next one
+    assert all(m.rowCount() == 0 for m in models)
+
+
+def test_report_lists_a_rule_once_with_every_process_it_matched_in(gui):
+    _, _, win = gui
+    r = win.pages["report"]
+    matches = [
+        {"rule": "Dropper", "source": "static", "pid": "N/A"},
+        {"rule": "Dropper", "source": "memory", "pid": "6804"},
+        {"rule": "Dropper", "source": "memory", "pid": "6652"},
+        {"rule": "Anti_Debug", "source": "memory", "pid": "6804"},
+    ]
+    r._fill_findings({"yara_matches": matches, "findings": []})
+    rows = [r.findings.topLevelItem(i).text(1) for i in range(r.findings.topLevelItemCount())]
+    assert rows == ["Dropper (static)", "Dropper (memory, PID 6804, 6652)", "Anti_Debug (memory, PID 6804)"]

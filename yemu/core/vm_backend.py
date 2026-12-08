@@ -12,6 +12,13 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 PROVISION_NETWORK = "yemu-provision"
+# VM names become folder and domain names: no separators, and no leading dot ("." and ".." are folders)
+VM_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}")
+VM_NAME_RULE = "Use letters, digits, '.', '_' or '-' for the VM name (up to 64, not starting with '.' or '-')."
+
+
+def valid_vm_name(name):
+    return bool(VM_NAME.fullmatch(name or ""))
 
 
 class GuestCommandError(RuntimeError):

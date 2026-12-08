@@ -72,7 +72,7 @@ def test_paths_and_config_init_work_with_a_broken_config(capsys):
     _broken_config()
     assert cli.main(["paths"]) == 0
     assert "config" in capsys.readouterr().out
-    assert cli.main(["config", "--init"]) == 0  # does not overwrite without --force
+    assert cli.main(["config", "--init"]) == 1  # does not overwrite without --force
     assert cli.main(["config"]) == 2
     assert cli.main(["config", "--init", "--force"]) == 0
     assert cli.main(["config"]) == 0
@@ -97,3 +97,14 @@ def test_ctrl_c_exits_130(monkeypatch, capsys):
     monkeypatch.setattr(cli, "cmd_reports", interrupted)
     assert cli.main(["reports"]) == 130
     assert capsys.readouterr().err.strip() == "Interrupted."
+
+
+def test_vm_delete_of_a_missing_vm_fails(capsys):
+    assert cli.main(["vm", "delete", "nothing-here", "--yes", "--backend", "qemu"]) == 1
+    assert "No VM named 'nothing-here'" in capsys.readouterr().err
+    assert cli.main(["vm", "delete", "..", "--yes", "--backend", "qemu"]) == 1
+
+
+def test_analyze_names_a_folder(tmp_path, capsys):
+    assert cli.main(["analyze", str(tmp_path), "--backend", "mock"]) == 2
+    assert "is a folder, not a file" in capsys.readouterr().err
