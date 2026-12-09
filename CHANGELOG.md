@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.3 (2026-12-09)
 
 ### Fixes
 - The window fits small screens. Its fixed 1040x680 minimum ran past the right edge and under the taskbar on a 1024x768 display. The interactive-session checkbox label is shorter and no longer cut off.
