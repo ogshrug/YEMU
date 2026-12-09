@@ -27,6 +27,20 @@ excludes = [
     "PySide6.QtPositioning", "PySide6.QtSensors", "PySide6.QtSerialPort", "PySide6.QtWebSockets",
     "tkinter", "matplotlib", "IPython", "numpy.tests", "pytest",
 ]
+libvirt_bindings = []
+if sys.platform == "linux":
+    try:
+        import libvirtmod
+        import libvirtmod_qemu
+    except ImportError:  # built without libvirt-python: the bundle has the qemu backend only
+        pass
+    else:
+        # The compiled bindings skip Analysis and go straight into the folder (below), so PyInstaller doesn't copy
+        # the libvirt client library and its ~50 dependencies from the build machine: they come from the system,
+        # matching its libvirtd. Without libvirt installed the import fails and YEMU uses the qemu backend.
+        libvirt_bindings = [(Path(m.__file__).name, m.__file__, "BINARY") for m in (libvirtmod, libvirtmod_qemu)]
+        hiddenimports += ["libvirt", "libvirt_qemu"]
+        excludes += ["libvirtmod", "libvirtmod_qemu"]
 
 
 def analysis(script):
@@ -40,4 +54,4 @@ gui = analysis("entry_gui.py")
 cli_exe = EXE(PYZ(cli.pure), cli.scripts, [], exclude_binaries=True, name="yemu", console=True, icon=ICON)
 gui_exe = EXE(PYZ(gui.pure), gui.scripts, [], exclude_binaries=True, name="yemu-gui", console=False, icon=ICON)
 
-COLLECT(cli_exe, cli.binaries, cli.datas, gui_exe, gui.binaries, gui.datas, name="YEMU")
+COLLECT(cli_exe, cli.binaries + libvirt_bindings, cli.datas, gui_exe, gui.binaries, gui.datas, name="YEMU")

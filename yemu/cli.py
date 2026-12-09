@@ -449,10 +449,10 @@ def cmd_doctor(args, cfg):
         try:
             import libvirt  # noqa: F401
         except ImportError:
-            # the bundle can't carry the system's libvirt bindings; its qemu backend needs none
+            # the bundle carries the bindings but uses the system's libvirt client library
             hint = (
-                "not in this bundle: it uses the qemu backend above; for libvirt, install from source "
-                "(scripts/setup_linux.sh)"
+                "the libvirt client library is missing: install libvirt (sudo apt install libvirt-daemon-system "
+                "libvirt-clients, or scripts/setup_linux.sh)"
                 if getattr(sys, "frozen", False)
                 else "install python3-libvirt (or pip install libvirt-python)"
             )
