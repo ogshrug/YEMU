@@ -4,9 +4,9 @@ Planned work after 0.6.0, in priority order. Tick items off as they land and mov
 
 ## 1. Close verification gaps
 
-- [ ] **Install the Windows installer** (`YEMU-<version>-windows-x64-setup.exe`) on a clean Windows PC. Check the shortcuts, the PATH option, first launch and uninstall. So far it has only been built in CI.
+- [x] **Install the Windows installer** on a clean Windows PC. Done with the 0.9.2 installer on a clean Windows 11 VM: the per-user install as a standard user (Start Menu and desktop shortcuts, the PATH option, `yemu doctor`, first launch) and its uninstall, which keeps the user data, plus the all-users install. First launch showed the window didn't fit a 1024x768 screen; fixed.
 - [x] **Test on real Linux.** Done on Ubuntu 24.04 under WSL2 with KVM: `scripts/setup_linux.sh`, building, detonating in, starting, stopping and deleting a libvirt VM, the Qt desktop app, and the tarball's `install.sh`. The fixes are in the CHANGELOG. `scripts/prepare_vm.sh` was not run: it only works through zenity dialogs, and `yemu vm create` does the same job.
-- [ ] **End-to-end test in CI with a real VM.** GitHub's Ubuntu runners expose `/dev/kvm`. A nightly job could build a minimal VM with `yemu vm create`, detonate a harmless sample and check the status, the YARA hits and the heuristics findings.
+- [x] **End-to-end test in CI with a real VM.** `.github/workflows/e2e.yml` runs nightly (and on PRs that touch the backends): it builds an Ubuntu VM with `yemu vm create` on the runner's KVM, with both the qemu and libvirt backends, detonates `tests/e2e/dropper.sh` and checks the report with `tests/e2e/check.py`. About 5 minutes per backend.
 
 ## 2. Trust and hardening
 
