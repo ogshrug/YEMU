@@ -111,6 +111,9 @@ def test_mock_analysis_end_to_end_through_gui(gui, tmp_path, monkeypatch):
 def test_vms_rules_and_settings_pages(gui, monkeypatch):
     app, ctx, win = gui
     win.show()
+    # the window fits the screen (the offscreen one is 800x800; a fixed 1040 px minimum ran past small displays)
+    free = win.screen().availableGeometry()
+    assert win.width() <= free.width() and win.height() <= free.height()
     win.nav.setCurrentRow(2)
     vms = win.pages["vms"]
     assert pump(app, lambda: vms.model.rowCount() == 2)

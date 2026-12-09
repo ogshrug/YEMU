@@ -1,0 +1,78 @@
+name: e2e
+
+# A real VM on each Linux backend: build it with `yemu vm create`, detonate a harmless dropper, check the report.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "yemu/core/**"
+      - "yemu/guest/**"
+      - "tests/e2e/**"
+      - ".github/workflows/e2e.yml"
+
+jobs:
+  detonate:
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [qemu, libvirt]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      YEMU_NO_UPDATE_CHECK: "1"
+      # libvirt: the new group membership without logging in again
+      RUN: ${{ matrix.backend == 'libvirt' && 'sg libvirt -c' || 'sh -c' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: Install (qemu)
+        if: matrix.backend == 'qemu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils
+          python3 -m venv .venv
+          .venv/bin/pip install -q -e .
+      - name: Install (libvirt)
+        if: matrix.backend == 'libvirt'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-kvm qemu-utils libvirt-daemon-system libvirt-clients python3-libvirt genisoimage
+          sudo usermod -aG libvirt,kvm "$USER"
+          python3 -m venv .venv --system-site-packages
+          .venv/bin/pip install -q -e .
+      - name: Cached base image
+        uses: actions/cache@v4
+        with:
+          path: /var/tmp/yemu-runner/images
+          key: images-${{ hashFiles('yemu/core/vm_catalog.py') }}
+      - name: Doctor
+        run: $RUN ".venv/bin/yemu doctor"
+      - name: Build the VM
+        run: $RUN ".venv/bin/yemu vm create e2e --backend ${{ matrix.backend }} --no-desktop"
+      - name: Detonate
+        run: |
+          $RUN ".venv/bin/yemu analyze tests/e2e/dropper.sh --backend ${{ matrix.backend }} --vm e2e --json" \
+            > result.json
+          .venv/bin/python tests/e2e/check.py < result.json
+      - name: Delete the VM
+        if: always()
+        run: $RUN ".venv/bin/yemu vm delete e2e --yes --backend ${{ matrix.backend }}" || true
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.backend }}
+          path: |
+            ~/.local/share/yemu/logs
+            /var/tmp/yemu-runner/qemu/*/console.log
+            /var/tmp/yemu-runner/qemu/*/qemu.log
+            result.json
+          if-no-files-found: ignore

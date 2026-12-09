@@ -47,8 +47,10 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.ctx = ctx
         self.setWindowTitle("YEMU")
-        self.resize(1320, 860)
-        self.setMinimumSize(1040, 680)
+        # fit the screen's free area: on a 1366x768 or 1024x768 display a fixed size ran under the taskbar
+        free = self.screen().availableGeometry()
+        self.setMinimumSize(min(1040, free.width()), min(680, free.height()))
+        self.resize(min(1320, free.width()), min(860, free.height()))
         self.colors = theme.colors(ctx.config["ui"]["theme"])
 
         central = QWidget()

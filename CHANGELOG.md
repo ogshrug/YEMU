@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- The window fits small screens. Its fixed 1040x680 minimum ran past the right edge and under the taskbar on a 1024x768 display. The interactive-session checkbox label is shorter and no longer cut off.
+
+### Testing
+- New nightly `e2e` workflow: on a GitHub runner's KVM it builds a real Ubuntu VM with `yemu vm create`, once with the qemu backend and once with libvirt, detonates a harmless test dropper and checks the report (status, verdict, YARA hit, persistence, network and syscall findings).
+- The Windows installer was tested on a clean Windows 11 VM: per-user install as a standard user, shortcuts, PATH, first launch and uninstall, plus the all-users install.
+
 ## 0.9.2 (2026-12-09)
 
 ### Fixes
