@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.2 (2026-12-09)
 
 ### Fixes
 - Windows: the desktop app no longer flashes a console window each time it runs a tool (`qemu-img` on every revert and VMs page refresh, `taskkill`, the accelerator check, the cloud-init ISO builder).
