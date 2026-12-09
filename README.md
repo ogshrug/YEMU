@@ -67,7 +67,7 @@ YEMU has three VM backends. `[vm].backend = "auto"` (the default) picks the firs
 
 | Backend | Hosts | How it works |
 |---|---|---|
-| `libvirt` | Linux | libvirt/QEMU-KVM domains, the guest agent through libvirt, isolated libvirt networks, and live memory snapshots. Needs a source install (`scripts/setup_linux.sh`); the Linux bundle uses `qemu` |
+| `libvirt` | Linux | libvirt/QEMU-KVM domains, the guest agent through libvirt, isolated libvirt networks, and live memory snapshots. Needs libvirt installed (`scripts/setup_linux.sh` sets it up); the Linux bundle and source installs both support it |
 | `qemu` | Windows, Linux | Runs `qemu-system-x86_64` directly and talks to the guest agent over a local socket. Uses WHPX, KVM or TCG acceleration. Uses QEMU user-mode networking (`restrict=on` for analysis). Snapshots are qcow2 disk snapshots |
 | `mock` | any | Canned responses, so you can explore the UI and CLI without a hypervisor |
 
@@ -85,7 +85,7 @@ Download from the [Releases](https://github.com/ogshrug/YEMU/releases) page:
 |---|---|
 | `YEMU-<version>-windows-x64-setup.exe` | Windows installer: Start-menu and desktop shortcuts, and an optional `yemu` entry on PATH. It installs per user by default, so it doesn't need admin. |
 | `YEMU-<version>-windows-x64.zip` | Portable Windows build. Unzip it, then run `yemu-gui.exe` or `yemu.exe`. |
-| `YEMU-<version>-linux-x86_64.tar.gz` | Linux bundle. Unpack it, then run `./install.sh` (for your user) or `sudo ./install.sh --system`. It uses the `qemu` backend; libvirt needs a source install. |
+| `YEMU-<version>-linux-x86_64.tar.gz` | Linux bundle. Unpack it, then run `./install.sh` (for your user) or `sudo ./install.sh --system`. It supports both the `qemu` and `libvirt` backends; for libvirt it uses the system's libvirt, so install that first (`scripts/setup_linux.sh`). |
 | `yemu-<version>-py3-none-any.whl` | For `pip install` into your own environment. Add `[gui]` for the desktop app. |
 
 Each release lists `SHA256SUMS.txt`. Then install QEMU, or use the setup scripts below for that part, and run `yemu vm create ubuntu-clean`.
@@ -291,9 +291,7 @@ With the real internet, the VM stays isolated. The fake internet in the guest pa
 
 The evaluation expires after 90 days. Rebuild the VM then, or install from your own licensed ISO with `--iso`.
 
-Other VM commands: `yemu vm list`, `yemu vm start <name> [--console]`, `yemu vm stop <name>` and `yemu vm delete <name> --yes` (qemu backend).
-
-`scripts/prepare_vm.sh` is the older zenity-based shell version for libvirt. It follows the same network model and saves the password to `/var/tmp/yemu-$USER/<vm>.credentials`.
+Other VM commands: `yemu vm list`, `yemu vm start <name> [--console]`, `yemu vm stop <name>` and `yemu vm delete <name> --yes`.
 
 ### Manual
 
@@ -442,7 +440,6 @@ packaging/                 PyInstaller spec, Windows installer (Inno Setup), Lin
 scripts/build.py           builds release artifacts
 scripts/setup_windows.ps1  one-shot Windows setup (QEMU, WHPX check, venv)
 scripts/setup_linux.sh     one-shot Linux / WSL2 setup
-scripts/prepare_vm.sh      shell version of VM preparation (libvirt)
 tests/               pytest suites
 main.py              compatibility launcher for the GUI
 docs/threat-model.md       what YEMU defends against and what it doesn't

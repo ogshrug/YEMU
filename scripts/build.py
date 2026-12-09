@@ -46,6 +46,13 @@ def venv_python():
     py = VENV / ("Scripts/python.exe" if IS_WIN else "bin/python")
     run(py, "-m", "pip", "install", "--quiet", "--upgrade", "pip")
     run(py, "-m", "pip", "install", "--quiet", "-e", ".[gui]", "pyinstaller>=6.6", "build")
+    if not IS_WIN:
+        # libvirt-python compiles against the libvirt headers (libvirt-dev and pkg-config)
+        if subprocess.run([str(py), "-m", "pip", "install", "--quiet", "libvirt-python>=9.0"]).returncode:
+            if os.environ.get("YEMU_BUILD_REQUIRE_LIBVIRT"):
+                sys.exit("libvirt-python did not build: install libvirt-dev and pkg-config")
+            print("WARNING: libvirt-python did not build (install libvirt-dev and pkg-config); "
+                  "the bundle will only have the qemu backend")
     return py
 
 

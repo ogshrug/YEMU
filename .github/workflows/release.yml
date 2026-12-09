@@ -45,18 +45,64 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Qt runtime libraries
-        run: sudo apt-get update && sudo apt-get install -y libegl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 libxcb-cursor0
+      - name: Qt runtime libraries and libvirt headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 libxcb-cursor0 libvirt-dev pkg-config
       - name: Build bundle
+        env:
+          YEMU_BUILD_REQUIRE_LIBVIRT: "1"
         run: python scripts/build.py
       - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: dist/YEMU-*-linux-*.tar.gz
 
+  linux-libvirt:
+    # the bundle built on 22.04, installed with install.sh on a newer Ubuntu: a real libvirt VM and detonation
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      YEMU_NO_UPDATE_CHECK: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux
+          path: tarball
+      - name: KVM access and libvirt
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update
+          sudo apt-get install -y qemu-kvm qemu-utils libvirt-daemon-system libvirt-clients genisoimage libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+          sudo usermod -aG libvirt,kvm "$USER"
+      - name: Install the tarball
+        run: |
+          mkdir x && tar -xzf tarball/YEMU-*-linux-*.tar.gz -C x
+          ./x/install.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Cached base image
+        uses: actions/cache@v4
+        with:
+          path: /var/tmp/yemu-runner/images
+          key: images-${{ hashFiles('yemu/core/vm_catalog.py') }}
+      - name: Doctor
+        run: |
+          sg libvirt -c "yemu doctor" | tee doctor.txt
+          grep -q "\[ok\] libvirt connection" doctor.txt
+      - name: Build the VM and detonate
+        run: |
+          sg libvirt -c "yemu vm create e2e --backend libvirt --no-desktop"
+          sg libvirt -c "yemu analyze tests/e2e/dropper.sh --backend libvirt --vm e2e --json" > result.json
+          python3 tests/e2e/check.py < result.json
+
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, linux]
+    needs: [windows, linux, linux-libvirt]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v8

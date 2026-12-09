@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changes
+- The Linux bundle supports the libvirt backend. It carries the libvirt Python bindings and uses the system's libvirt client library, so it matches the installed libvirtd; without libvirt installed it uses the qemu backend as before, and `yemu doctor` says what to install. Each release now installs the tarball on a newer Ubuntu and runs a real libvirt detonation with it before publishing.
+- Removed `scripts/prepare_vm.sh`, the old zenity-dialog version of VM preparation. `yemu vm create` and the desktop app's VMs page do the same job on both backends.
+
 ## 0.9.3 (2026-12-09)
 
 ### Fixes
