@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- Windows: the desktop app no longer flashes a console window each time it runs a tool (`qemu-img` on every revert and VMs page refresh, `taskkill`, the accelerator check, the cloud-init ISO builder).
+- The VMs page's Name and State columns fit their text again. 0.9.1 cut them off (`lv-…`, `stopp…`) after the page started reloading VM states each time it is shown.
+- libvirt (verified on Ubuntu 24.04 under WSL2, for the first time since the 0.6 refactor):
+  - Files now come out of the guest through the guest agent. `virt-copy-out` read the disk of a running VM, and failed outright where libguestfs has no appliance: strace logs, packet captures and fake internet logs were all lost, so samples scored clean. A test dropper went from clean (10) to suspicious (65).
+  - Guest agent calls go through libvirt directly instead of starting `virsh` for every command and every file chunk.
+  - VMs can be deleted (VMs page and `yemu vm delete`): the domain, its snapshots and the disks YEMU made for it; base images and other disks are kept.
+  - Starting a VM first starts its networks, which don't come back on their own after a libvirtd restart. A network blocked by a leftover bridge says how to remove it.
+  - WSL2: `scripts/setup_linux.sh` adds a libvirtd start hook that clears YEMU's stale bridges. When WSL stops an idle distro, libvirt's state goes but its bridges stay, and libvirt then refused to start YEMU's networks.
+  - Building a VM no longer reports "VM not found" as an error, and libvirt's own errors are no longer printed raw to the terminal.
+- The Linux tarball's `install.sh` is executable again (`./install.sh` failed with "Permission denied").
+- `yemu doctor` no longer prints the WSL systemd hint when systemd is running, and explains that the Linux bundle uses the qemu backend (libvirt needs a source install).
+
 ## 0.9.1 (2026-12-08)
 
 ### Fixes

@@ -5,7 +5,7 @@ Planned work after 0.6.0, in priority order. Tick items off as they land and mov
 ## 1. Close verification gaps
 
 - [ ] **Install the Windows installer** (`YEMU-<version>-windows-x64-setup.exe`) on a clean Windows PC. Check the shortcuts, the PATH option, first launch and uninstall. So far it has only been built in CI.
-- [ ] **Test on real Linux.** Check the libvirt backend, the Qt desktop app, `scripts/setup_linux.sh`, `scripts/prepare_vm.sh` and the tarball's `install.sh`. None of these have run since the Phase 1 refactor.
+- [x] **Test on real Linux.** Done on Ubuntu 24.04 under WSL2 with KVM: `scripts/setup_linux.sh`, building, detonating in, starting, stopping and deleting a libvirt VM, the Qt desktop app, and the tarball's `install.sh`. The fixes are in the CHANGELOG. `scripts/prepare_vm.sh` was not run: it only works through zenity dialogs, and `yemu vm create` does the same job.
 - [ ] **End-to-end test in CI with a real VM.** GitHub's Ubuntu runners expose `/dev/kvm`. A nightly job could build a minimal VM with `yemu vm create`, detonate a harmless sample and check the status, the YARA hits and the heuristics findings.
 
 ## 2. Trust and hardening

@@ -88,6 +88,8 @@ class VMBackend(ABC):
     def _notify_ui(self, msg, severity="INFO"):
         if self.ui_callback:
             self.ui_callback(msg, severity)
+        else:  # nobody to tell: at least log it
+            self.logger.log({"WARN": logging.WARNING, "CRITICAL": logging.ERROR}.get(severity, logging.INFO), msg)
 
     # --- inventory ---
     @abstractmethod

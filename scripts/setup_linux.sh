@@ -44,6 +44,24 @@ log "Installing packages: ${PKGS[*]}"
 sudo apt-get update
 sudo apt-get install -y "${PKGS[@]}"
 
+if [[ $QEMU_ONLY == 0 && $IS_WSL == 1 ]]; then
+    # WSL2 distros share one kernel: when WSL stops an idle distro, libvirt's state in /run goes but its bridges
+    # stay, and libvirt then refuses to start YEMU's networks ("already in use by interface virbr-malware").
+    # Before libvirtd starts, remove YEMU's bridges that libvirt has no state for (a running network always has).
+    log "Installing a libvirtd start hook that clears YEMU's stale WSL bridges"
+    sudo install -d /usr/local/libexec /etc/systemd/system/libvirtd.service.d
+    sudo tee /usr/local/libexec/yemu-wsl-bridges >/dev/null <<'EOF'
+#!/bin/sh
+for br in virbr-malware virbr-yemuprov; do
+    grep -qs "name='$br'" /run/libvirt/network/*.xml || ip link delete "$br" 2>/dev/null || true
+done
+EOF
+    sudo chmod 755 /usr/local/libexec/yemu-wsl-bridges
+    printf '[Service]\nExecStartPre=-/usr/local/libexec/yemu-wsl-bridges\n' |
+        sudo tee /etc/systemd/system/libvirtd.service.d/yemu-wsl.conf >/dev/null
+    sudo systemctl daemon-reload
+fi
+
 if [[ $QEMU_ONLY == 0 ]]; then
     sudo systemctl enable --now libvirtd || warn "Could not start libvirtd"
     if ! id -nG "$USER" | grep -qw libvirt || ! id -nG "$USER" | grep -qw kvm; then

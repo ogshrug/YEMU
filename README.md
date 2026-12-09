@@ -67,7 +67,7 @@ YEMU has three VM backends. `[vm].backend = "auto"` (the default) picks the firs
 
 | Backend | Hosts | How it works |
 |---|---|---|
-| `libvirt` | Linux | libvirt/QEMU-KVM domains, `virsh`, libguestfs, isolated libvirt networks, and live memory snapshots |
+| `libvirt` | Linux | libvirt/QEMU-KVM domains, the guest agent through libvirt, isolated libvirt networks, and live memory snapshots. Needs a source install (`scripts/setup_linux.sh`); the Linux bundle uses `qemu` |
 | `qemu` | Windows, Linux | Runs `qemu-system-x86_64` directly and talks to the guest agent over a local socket. Uses WHPX, KVM or TCG acceleration. Uses QEMU user-mode networking (`restrict=on` for analysis). Snapshots are qcow2 disk snapshots |
 | `mock` | any | Canned responses, so you can explore the UI and CLI without a hypervisor |
 
@@ -85,7 +85,7 @@ Download from the [Releases](https://github.com/ogshrug/YEMU/releases) page:
 |---|---|
 | `YEMU-<version>-windows-x64-setup.exe` | Windows installer: Start-menu and desktop shortcuts, and an optional `yemu` entry on PATH. It installs per user by default, so it doesn't need admin. |
 | `YEMU-<version>-windows-x64.zip` | Portable Windows build. Unzip it, then run `yemu-gui.exe` or `yemu.exe`. |
-| `YEMU-<version>-linux-x86_64.tar.gz` | Linux bundle. Unpack it, then run `./install.sh` (for your user) or `sudo ./install.sh --system`. |
+| `YEMU-<version>-linux-x86_64.tar.gz` | Linux bundle. Unpack it, then run `./install.sh` (for your user) or `sudo ./install.sh --system`. It uses the `qemu` backend; libvirt needs a source install. |
 | `yemu-<version>-py3-none-any.whl` | For `pip install` into your own environment. Add `[gui]` for the desktop app. |
 
 Each release lists `SHA256SUMS.txt`. Then install QEMU, or use the setup scripts below for that part, and run `yemu vm create ubuntu-clean`.

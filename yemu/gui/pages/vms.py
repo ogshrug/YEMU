@@ -315,6 +315,7 @@ class VMsPage(QWidget):
                 ]
             )
         self.stack.setCurrentIndex(0 if rows else 1)
+        self.table.resizeColumnsToContents()
         for r in range(self.model.rowCount()):
             if self.model.item(r, 0).text() == selected:
                 self.table.selectRow(r)
