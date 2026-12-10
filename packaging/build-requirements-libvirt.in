@@ -1,0 +1,2 @@
+# The libvirt bindings for the Linux bundle; see build-requirements.in
+libvirt-python>=9.0

@@ -12,6 +12,7 @@ smoke-tested before anything is archived.
   python scripts/build.py [--installer] [--skip-bundle] [--keep-venv]
 """
 import argparse
+import json
 import os
 import platform
 import shutil
@@ -45,10 +46,13 @@ def venv_python():
         venv.create(VENV, with_pip=True)
     py = VENV / ("Scripts/python.exe" if IS_WIN else "bin/python")
     run(py, "-m", "pip", "install", "--quiet", "--upgrade", "pip")
-    run(py, "-m", "pip", "install", "--quiet", "-e", ".[gui]", "pyinstaller>=6.6", "build")
+    # every dependency and build tool at the version and hash locked in packaging/build-requirements*.txt
+    run(py, "-m", "pip", "install", "--quiet", "--require-hashes", "-r", "packaging/build-requirements.txt")
+    run(py, "-m", "pip", "install", "--quiet", "--no-deps", "-e", ".")
     if not IS_WIN:
         # libvirt-python compiles against the libvirt headers (libvirt-dev and pkg-config)
-        if subprocess.run([str(py), "-m", "pip", "install", "--quiet", "libvirt-python>=9.0"]).returncode:
+        lock = ["--require-hashes", "-r", "packaging/build-requirements-libvirt.txt"]
+        if subprocess.run([str(py), "-m", "pip", "install", "--quiet", *lock]).returncode:
             if os.environ.get("YEMU_BUILD_REQUIRE_LIBVIRT"):
                 sys.exit("libvirt-python did not build: install libvirt-dev and pkg-config")
             print("WARNING: libvirt-python did not build (install libvirt-dev and pkg-config); "
@@ -57,7 +61,7 @@ def venv_python():
 
 
 def build_python_packages(py):
-    run(py, "-m", "build", "--outdir", DIST)
+    run(py, "-m", "build", "--no-isolation", "--outdir", DIST)  # with the locked setuptools, not a fresh one
 
 
 def build_bundle(py, ver):
@@ -75,17 +79,24 @@ def build_bundle(py, ver):
     run(bundle / f"yemu{exe}", "doctor", env=env)
     sample = ROOT / "build" / "smoke-sample.sh"
     sample.write_text("encrypt decrypt .locked\ncurl http://example.invalid\n", encoding="utf-8")
-    run(bundle / f"yemu{exe}", "analyze", sample, "--backend", "mock", "--pcap", env=env)
+    print("+ yemu analyze (mock), parsers in the bundle's locked-down worker", flush=True)
+    out = subprocess.run(
+        [str(bundle / f"yemu{exe}"), "analyze", str(sample), "--backend", "mock", "--pcap", "--json"],
+        check=True, env=env, capture_output=True, text=True,
+    ).stdout
+    rules = [m["rule"] for m in json.loads(json.loads(out)["yara_matches"] or "[]")]
+    if not rules:  # the static scan runs in the worker: no match means it failed in the frozen build
+        sys.exit(f"smoke test: no YARA match from the isolated static scan\n{out}")
+    print(f"  static scan matched {rules}")
     run(bundle / f"yemu-gui{exe}", env=env)
 
-    arch = "x64" if platform.machine().lower() in ("amd64", "x86_64") else platform.machine().lower()
     if IS_WIN:
-        out = DIST / f"YEMU-{ver}-windows-{arch}.zip"
+        out = DIST / f"YEMU-{ver}-{platform_tag()}.zip"
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
             for f in bundle.rglob("*"):
                 z.write(f, Path("YEMU") / f.relative_to(bundle))
     else:
-        out = DIST / f"YEMU-{ver}-linux-{'x86_64' if arch == 'x64' else arch}.tar.gz"
+        out = DIST / f"YEMU-{ver}-{platform_tag()}.tar.gz"
         with tarfile.open(out, "w:gz") as t:
             t.add(bundle, arcname="YEMU")
             for extra, mode in (("install.sh", 0o755), ("io.github.ogshrug.YEMU.desktop", 0o644)):
@@ -93,6 +104,27 @@ def build_bundle(py, ver):
                 t.add(ROOT / "packaging" / "linux" / extra, arcname=extra, filter=_with_mode(mode))
     print(f"Bundle: {out}")
     return bundle
+
+
+def platform_tag():
+    arch = "x64" if platform.machine().lower() in ("amd64", "x86_64") else platform.machine().lower()
+    return f"windows-{arch}" if IS_WIN else f"linux-{'x86_64' if arch == 'x64' else arch}"
+
+
+def write_sbom(py, ver):
+    """A CycloneDX SBOM of the build environment: every package, version and hash the bundle was built from."""
+    tool = ROOT / ".sbom-venv"
+    if not tool.exists():
+        venv.create(tool, with_pip=True)
+    tpy = tool / ("Scripts/python.exe" if IS_WIN else "bin/python")
+    run(tpy, "-m", "pip", "install", "--quiet", "--require-hashes", "-r", "packaging/sbom-requirements.txt")
+    out = DIST / f"YEMU-{ver}-{platform_tag()}.cdx.json"
+    run(tpy, "-m", "cyclonedx_py", "environment", "--pyproject", "pyproject.toml", "--mc-type", "application",
+        "--output-format", "JSON", "--output-file", out, py)
+    sbom = json.loads(out.read_text(encoding="utf-8"))
+    sbom["metadata"]["component"]["version"] = ver  # pyproject's version is dynamic: the tool can't see it
+    out.write_text(json.dumps(sbom, indent=2), encoding="utf-8")
+    print(f"SBOM: {out} ({len(sbom.get('components', []))} components)")
 
 
 def _with_mode(mode):
@@ -135,6 +167,7 @@ def main():
     build_python_packages(py)
     if not args.skip_bundle:
         build_bundle(py, ver)
+        write_sbom(py, ver)
         if args.installer:
             if not IS_WIN:
                 sys.exit("--installer is only supported on Windows")

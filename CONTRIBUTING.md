@@ -45,4 +45,6 @@ python scripts/build.py              # wheel, sdist and a PyInstaller bundle, wi
 python scripts/build.py --installer  # Windows: also the Inno Setup installer
 ```
 
-Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which builds on Windows and Ubuntu 22.04 and publishes a GitHub release with SHA-256 checksums.
+The build installs every dependency and build tool at the version and hash locked in `packaging/build-requirements.txt` (and `build-requirements-libvirt.txt` on Linux), and writes a CycloneDX SBOM of that environment next to the bundle (`YEMU-<version>-<platform>.cdx.json`). After changing dependencies in `pyproject.toml` or `packaging/*.in`, regenerate the locks with the `uv pip compile` commands at the top of `packaging/build-requirements.in`. Dependabot proposes weekly updates for them and for the GitHub Actions.
+
+Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which builds on Windows and Ubuntu 22.04, checks the Linux bundle against a real libvirt VM, and publishes a GitHub release with the bundles, the SBOMs and signed SHA-256 checksums.

@@ -7,9 +7,8 @@ import pytest
 import pytest_asyncio
 
 from yemu import config as yemu_config
-from yemu.core import heuristics
+from yemu.core import heuristics, isolate
 from yemu.core.behaviour_monitor import BehaviourMonitor
-from yemu.core.network_capture import NetworkCapture
 from yemu.core.orchestrator import Orchestrator
 from yemu.core.vm_manager import MockVMManager
 from yemu.core.yara_engine import YaraEngine
@@ -109,13 +108,14 @@ async def test_cpu_stages_run_off_the_event_loop(db, tmp_path, monkeypatch):
 
     record(BehaviourMonitor, "parse_strace")
     record(heuristics, "analyse")
-    record(NetworkCapture, "analyze_pcap")
+    record(isolate, "run_inline")
     record(YaraEngine, "__init__")
-    aid = await Orchestrator(db, vm_manager=RecordingMock(), config=_cfg()).run_analysis(
+    # inline parsing (isolate_parsers off) still runs in a thread; isolated parsing runs in another process
+    aid = await Orchestrator(db, vm_manager=RecordingMock(), config=_cfg(isolate_parsers=False)).run_analysis(
         _sample(tmp_path), guest_os="mock-ubuntu", run_pcap=True
     )
     assert (await db.get_analysis_details(aid))["status"] == "completed"
-    assert set(threads) == {"parse_strace", "analyse", "analyze_pcap", "__init__"}
+    assert set(threads) == {"parse_strace", "analyse", "run_inline", "__init__"}
     loop_thread = threading.get_ident()
     assert not any(loop_thread in idents for idents in threads.values()), threads
 
@@ -125,7 +125,7 @@ async def test_timeout_fires_while_strace_parsing_is_busy(db, tmp_path, monkeypa
     monkeypatch.setattr(BehaviourMonitor, "parse_strace", lambda self, lines, pid=None: time.sleep(3) or [])
     vm = RecordingMock(listing="strace.1234")  # one log, so the abandoned worker is busy for 3 s, not 6
     start = time.monotonic()
-    aid = await Orchestrator(db, vm_manager=vm, config=_cfg(timeout=1)).run_analysis(
+    aid = await Orchestrator(db, vm_manager=vm, config=_cfg(timeout=1, isolate_parsers=False)).run_analysis(
         _sample(tmp_path), guest_os="mock-ubuntu"
     )
     assert time.monotonic() - start < 2.5
@@ -257,3 +257,23 @@ async def test_sample_runs_as_analyst_unless_configured(db, tmp_path, as_root):
     await Orchestrator(db, vm_manager=vm, config=cfg).run_analysis(_sample(tmp_path), guest_os="mock-ubuntu")
     (launch,) = [c for c in vm.commands if "strace -ff" in c]
     assert ("-u analyst" in launch) is not as_root
+
+
+@pytest.mark.asyncio
+async def test_parsers_run_in_a_locked_down_worker(db, tmp_path, monkeypatch):
+    calls = []
+    real = isolate.run
+
+    def spy(task, args, **kw):
+        result, lockdown = real(task, args, **kw)
+        calls.append((task, lockdown))
+        return result, lockdown
+
+    monkeypatch.setattr(isolate, "run", spy)
+    aid = await Orchestrator(db, vm_manager=RecordingMock(), config=_cfg()).run_analysis(
+        _sample(tmp_path, b"#!/bin/sh\nencrypt decrypt .locked\n"), guest_os="mock-ubuntu", run_pcap=True
+    )
+    details = await db.get_analysis_details(aid)
+    assert details["status"] == "completed"
+    assert {task for task, _ in calls} >= {"yara_scan", "strace"}
+    assert all("memory" in lockdown for _, lockdown in calls)

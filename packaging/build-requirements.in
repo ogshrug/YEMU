@@ -1,0 +1,12 @@
+# What the release build installs besides YEMU's own dependencies. Locked, with hashes, in build-requirements.txt
+# (and libvirt-python, Linux only, in build-requirements-libvirt.txt). Regenerate both after changing this file or
+# the dependencies in pyproject.toml:
+#   uv pip compile pyproject.toml packaging/build-requirements.in --extra gui --universal --python-version 3.10 \
+#       --generate-hashes -o packaging/build-requirements.txt
+#   uv pip compile packaging/build-requirements-libvirt.in --universal --python-version 3.10 \
+#       --generate-hashes -o packaging/build-requirements-libvirt.txt
+pyinstaller>=6.6
+build
+# the wheel and sdist build backend ([build-system] in pyproject.toml), used without build isolation
+setuptools>=77
+wheel

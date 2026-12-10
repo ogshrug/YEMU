@@ -14,7 +14,7 @@ from typing import Any
 
 from yemu import config as yemu_config
 from yemu import paths
-from yemu.core import heuristics
+from yemu.core import heuristics, isolate
 from yemu.core.qemu_backend import RELAY_GUEST_PORT
 from yemu.core.relay import Relay, relayable
 from yemu.core.vm_backend import GuestCommandError, create_backend, lock_vm
@@ -93,12 +93,13 @@ def _parse_strace_logs(logs):
 
 
 def _read_strace_archive(path):
-    """(content, pid) for each strace.<pid> log in a guest-made tar.gz. Member names come from the guest, so
-    only regular files named strace.<pid> are read, and the total is capped."""
+    """(content, pid) for each strace.<pid> log in a guest-made tar.gz (a path or an open binary file). Member
+    names come from the guest, so only regular files named strace.<pid> are read, and the total is capped."""
     import tarfile
 
     logs, total = [], 0
-    with tarfile.open(path, "r:gz") as tar:
+    opened = tarfile.open(path, "r:gz") if isinstance(path, str) else tarfile.open(fileobj=path, mode="r:gz")
+    with opened as tar:
         for member in tar:
             m = STRACE_LOG.match(member.name)
             if not m or not member.isfile():
@@ -284,9 +285,14 @@ class Orchestrator:
 
             self.yara_engine = await asyncio.to_thread(YaraEngine, rules_dir=paths.synced_rules_dir())
             self._notify_ui("Running YARA static analysis...")
-            run.static_matches = await self.yara_engine.scan_file_async(run.sample_path)
+            rules = await asyncio.to_thread(self.yara_engine.compiled_rules_file)
+            # libyara's file modules (pe, elf, dotnet...) parse the sample itself: in the locked-down worker
+            run.static_matches = (
+                await self._parse("yara_scan", {"rules": rules, "target": run.sample_path}) if rules else []
+            )
             for m in run.static_matches:
                 m["source"] = "static"
+                m["path"] = run.sample_path
                 self._notify_ui(f"YARA Static Match: {m['rule']}", "WARN")
         except Exception as e:
             self.yara_engine = None  # type: ignore[assignment]
@@ -758,10 +764,9 @@ class Orchestrator:
             local = str(paths.captures_dir() / f"{run.analysis_id}-strace.tgz")
             if not await self.vm_manager.pull_file(run.guest_os, archive, local, max_bytes=MAX_STRACE_MB << 20):
                 raise RuntimeError("could not copy the strace logs out of the guest")
-            # CPU-bound unpacking and parsing run in a worker so the loop (and the analysis timeout) stays live
-            logs = await asyncio.to_thread(_read_strace_archive, local)
-            run.events = await asyncio.to_thread(_parse_strace_logs, logs)
-            await self._store_events(run, len(logs))
+            parsed = await self._parse("strace", {"archive": local})
+            run.events = parsed["events"]
+            await self._store_events(run, parsed["logs"])
         except Exception as e:
             self._notify_ui(f"Strace collection failed: {e}", "WARN")
         await self._collect_changed_files(run)
@@ -841,10 +846,24 @@ class Orchestrator:
         except Exception as e:
             self._notify_ui(f"PCAP collection failed: {e}", "WARN")
 
-    async def _pcap_iocs(self, run, pcap):
-        from yemu.core.network_capture import NetworkCapture
+    async def _parse(self, task, args):
+        """Parse untrusted data (the sample, guest logs, captures) in a locked-down process, off the event loop.
+        [analysis].isolate_parsers = false runs the same parser in this process instead."""
+        acfg = self.config["analysis"]
+        if not acfg.get("isolate_parsers", True):
+            return await asyncio.to_thread(isolate.run_inline, task, args)
+        result, lockdown = await asyncio.to_thread(
+            isolate.run,
+            task,
+            args,
+            timeout=acfg.get("parser_timeout", 300),
+            memory_mb=acfg.get("parser_memory_mb", 2048),
+        )
+        self.logger.debug("%s parsed in a worker (%s)", task, ", ".join(lockdown) or "no limits applied")
+        return result
 
-        iocs = await asyncio.to_thread(NetworkCapture().analyze_pcap, pcap)
+    async def _pcap_iocs(self, run, pcap):
+        iocs = await self._parse("pcap", {"path": pcap})
         await self.db.add_events(
             run.analysis_id, [("network", 0, "INFO", {"type": t, "value": v, "source": "pcap"}) for t, v in iocs]
         )

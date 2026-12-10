@@ -74,6 +74,10 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "max_sample_mb": 256,  # refuse larger samples
         "max_events": 20000,  # behaviour events stored per analysis (the rest are counted, not stored)
         "max_pcap_mb": 200,  # captures larger than this are not copied back to the host
+        # the sample, guest logs and captures are parsed in a separate locked-down process (yemu/core/isolate.py)
+        "isolate_parsers": True,
+        "parser_timeout": 300,  # seconds per parser run
+        "parser_memory_mb": 2048,
         "run_as_root": False,  # run samples as root in the guest instead of the analyst account
         # Windows guests: Microsoft Defender's real-time protection, and whether it may scan (and quarantine) the
         # sample; both off by default so it can't remove the sample before it runs
@@ -162,6 +166,9 @@ timeout = 900               # seconds; the VM is powered off when it expires
 max_sample_mb = 256
 max_events = 20000
 max_pcap_mb = 200
+isolate_parsers = true      # parse the sample, guest logs and captures in a locked-down process
+parser_timeout = 300
+parser_memory_mb = 2048
 run_as_root = false         # true: run samples as root in the guest (they can then tamper with the monitoring)
 windows_defender = false    # Windows guests: Defender's real-time protection on during the run
 windows_defender_scan = false  # Windows guests: Defender may scan (and quarantine) the sample

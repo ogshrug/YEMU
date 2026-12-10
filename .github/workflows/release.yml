@@ -36,6 +36,7 @@ jobs:
             dist/*-setup.exe
             dist/*.whl
             dist/*.tar.gz
+            dist/*.cdx.json
 
   linux:
     # build on the oldest supported Ubuntu so the bundle runs on newer glibc versions too
@@ -56,7 +57,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: linux
-          path: dist/YEMU-*-linux-*.tar.gz
+          path: |
+            dist/YEMU-*-linux-*.tar.gz
+            dist/*.cdx.json
 
   linux-libvirt:
     # the bundle built on 22.04, installed with install.sh on a newer Ubuntu: a real libvirt VM and detonation
@@ -86,7 +89,7 @@ jobs:
           ./x/install.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Cached base image
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /var/tmp/yemu-runner/images
           key: images-${{ hashFiles('yemu/core/vm_catalog.py') }}

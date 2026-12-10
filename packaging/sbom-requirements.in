@@ -1,0 +1,3 @@
+# The SBOM generator the release build runs (its own venv, not part of the bundle); lock:
+#   uv pip compile packaging/sbom-requirements.in --universal --python-version 3.10 --generate-hashes \n#       -o packaging/sbom-requirements.txt
+cyclonedx-bom>=7
