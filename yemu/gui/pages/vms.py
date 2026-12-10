@@ -1,3 +1,5 @@
+import html
+
 from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -280,11 +282,11 @@ class VMsPage(QWidget):
             )
             self.banner_text.setText(
                 f"<b>QEMU backend</b> · {accel}, {speed}. Analysis network: user-mode with "
-                "<code>restrict=on</code> (no outside access)."
+                "restrict=on (no outside access)."
             )
         else:
             self.banner_text.setText(
-                f"<b>libvirt backend</b> · isolated network <code>{self.ctx.config['network']['name']}</code>."
+                f"<b>libvirt backend</b> · isolated network {html.escape(self.ctx.config['network']['name'])}."
             )
 
         async def collect():
@@ -316,6 +318,8 @@ class VMsPage(QWidget):
             )
         self.stack.setCurrentIndex(0 if rows else 1)
         self.table.resizeColumnsToContents()
+        # resizing fixes every section's width; hand the free space back to the snapshots column
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         for r in range(self.model.rowCount()):
             if self.model.item(r, 0).text() == selected:
                 self.table.selectRow(r)

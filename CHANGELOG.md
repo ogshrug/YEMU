@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### README and polish
+- The README opens with the YEMU logo (ink or sand to match GitHub's theme) and has new screenshots: a real run on the Analyze page in both themes, a Windows 11 report, the four accent colours, and the Fake internet and VMs pages.
+- Tables and trees are white on the sand cards in light mode, like the inputs.
+- The VMs table fills the width again, and the banner no longer shows `restrict=on` in a tiny font.
+
 ## 0.9.24 (2026-12-11)
 
 ### The emu logo
