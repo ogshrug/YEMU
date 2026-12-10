@@ -151,7 +151,7 @@ def analyse(events, kind="", fake_ips=()):
                 add("network", f"Connected to {dest} ({ev.get('process_name', '?')})")
             continue
         raw = ev.get("raw", "")
-        if etype == "file" and ev.get("source") == "fsdiff":
+        if etype == "file" and ev.get("source") in ("fsdiff", "diskdiff"):
             continue  # the filesystem diff includes the guest OS's own changes, so it is shown but never scored
         if (
             etype == "file"

@@ -309,7 +309,7 @@ class IntelIndex:
     def lookup(self, value):
         return self.lookup_many([value])[value]
 
-    def match_run(self, events, fakenet_rows=(), sha256="", ignore_ips=()):
+    def match_run(self, events, fakenet_rows=(), sha256="", ignore_ips=(), dropped=None):
         """Indicators of one analysis that are on a list: [{"indicator", "kind", "seen_as", "malware", ...}]."""
         observed: dict[str, str] = {}  # indicator key -> how the sample used it
 
@@ -338,6 +338,8 @@ class IntelIndex:
                 see(f"ip:{ip}", f"connected to {ip}:{row.get('dst_port', '?')}")
         if sha256:
             see(f"sha256:{sha256.lower()}", "is the sample itself")
+        for digest, path in (dropped or {}).items():  # programs the run dropped (disk diff)
+            see(f"sha256:{digest.lower()}", f"dropped {path}")
 
         found = self._find(observed)
         matches = []
@@ -353,6 +355,8 @@ def describe(match):
     what = match["malware"] or match["threat"] or "malware"
     threat = f" ({match['threat']})" if match.get("threat") and match["malware"] else ""
     seen = f", last seen {match['seen']}" if match.get("seen") else ""
+    if match["kind"] in ("sha256", "md5") and match.get("seen_as", "").startswith("dropped "):
+        return f"The sample {match['seen_as']}, known malware: {what}{threat} ({match['source']}{seen})"
     if match["kind"] in ("sha256", "md5"):
         return f"The sample is known malware: {what}{threat} ({match['source']}{seen})"
     return f"The sample {match['seen_as']}, a known {what} indicator{threat} ({match['source']}{seen})"

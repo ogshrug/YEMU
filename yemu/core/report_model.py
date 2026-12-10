@@ -64,6 +64,11 @@ def describe_event(event_type, det):
             return f"chmod {det.get('mode', '')} {path}{failed}".replace("  ", " ")
         if det.get("source") == "fsdiff":
             return f"changed on disk: {path}"
+        if det.get("source") == "diskdiff":
+            if action == "dropped":
+                rules = f" (YARA: {', '.join(det['yara'])})" if det.get("yara") else ""
+                return f"dropped {path} sha256 {det.get('sha256', '')[:16]}...{rules}"
+            return f"{action} on disk: {path}"
         return f"{action} {path}{failed}"
     if event_type == "registry":
         data = f" = {det['data']}" if det.get("data") else ""
@@ -84,7 +89,8 @@ def _changed_files(parsed):
         det = e["details"]
         if e["type"] != "file" or det.get("result"):
             continue
-        action, source = det.get("action"), "fsdiff" if det.get("source") == "fsdiff" else "strace"
+        action = det.get("action")
+        source = det.get("source") if det.get("source") in ("fsdiff", "diskdiff") else "strace"
         if (source == "strace" and action not in CHANGING) or (source, det.get("path")) in seen:
             continue
         seen.add((source, det.get("path")))
