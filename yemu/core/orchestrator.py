@@ -900,9 +900,7 @@ class Orchestrator:
         findings["intel_sample"] = listed and not run.signer
         findings["intel_signed"] = listed and bool(run.signer)
         for m in matches:
-            text = threat_intel.describe(m)
-            if run.signer and m["kind"] in ("sha256", "md5"):
-                text += f". It is validly signed by {run.signer}: campaigns ship real tools like this one"
+            text = threat_intel.describe(m, run.signer)
             findings["reasons"].append({"kind": "intel", "text": text})
             self._notify_ui(f"Threat intelligence: {text}", "WARN")
 

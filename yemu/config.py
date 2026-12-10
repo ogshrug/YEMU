@@ -85,16 +85,18 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "windows_defender_scan": False,
     },
     "scoring": {
-        "yara_match": 40,
+        # weights calibrated against tests/corpus (yemu calibrate run); bump SCORING_VERSION when defaults change
+        "weights_version": 2,
+        "yara_match": 80,  # times the surest rule's confidence squared (rated 90: 65)
         "yara_many_bonus": 10,
         "yara_many_threshold": 3,
         "suspicious_syscall_each": 5,
         "suspicious_syscall": 20,
-        "network_c2": 30,
-        "file_persistence": 10,
-        "behaviour_chain": 30,  # each: downloaded and ran a file, dropped and ran a hidden file, deleted itself, ...
+        "network_c2": 15,  # connected to a public address (installers and updaters do too)
+        "file_persistence": 20,
+        "behaviour_chain": 45,  # each: downloaded and ran a file, dropped and ran a hidden file, deleted itself, ...
         "behaviour_chain_strong": 60,  # each: reverse shell, secrets read then sent, SSH key planted, mass deletion
-        "threat_intel_network": 40,  # the sample contacted an IP, domain or URL on an abuse.ch list
+        "threat_intel_network": 60,  # the sample contacted an IP, domain or URL on an abuse.ch list
         "threat_intel_sample": 70,  # the sample's own hash is on an abuse.ch list
         "threat_intel_signed": 15,  # ... but the sample is validly signed (a real tool a campaign shipped)
         "suspicious_threshold": 30,
@@ -188,16 +190,17 @@ windows_defender = false    # Windows guests: Defender's real-time protection on
 windows_defender_scan = false  # Windows guests: Defender may scan (and quarantine) the sample
 
 [scoring]
-yara_match = 40
+weights_version = 2         # YEMU upgrades weights still at an older version's defaults, then sets this
+yara_match = 80             # times the surest rule's confidence squared: rated 90 gives 65, rated 30 gives 7
 yara_many_bonus = 10
 yara_many_threshold = 3
 suspicious_syscall_each = 5
 suspicious_syscall = 20
-network_c2 = 30
-file_persistence = 10
-behaviour_chain = 30        # each combination benign software rarely shows (see README, Scoring)
+network_c2 = 15            # connected to a public address (installers and updaters do too)
+file_persistence = 20
+behaviour_chain = 45        # each combination benign software rarely shows (see README, Scoring)
 behaviour_chain_strong = 60 # each decisive one: reverse shell, secrets read then sent, SSH key planted, mass deletion
-threat_intel_network = 40   # contacted an IP, domain or URL on an abuse.ch list
+threat_intel_network = 60   # contacted an IP, domain or URL on an abuse.ch list
 threat_intel_sample = 70    # the sample's own hash is on an abuse.ch list
 threat_intel_signed = 15    # listed, but validly signed (Windows): a real tool a campaign shipped
 suspicious_threshold = 30
@@ -391,8 +394,31 @@ def load(path=None):
     except (OSError, ValueError) as e:  # TOMLDecodeError is a ValueError
         raise ConfigError(f"Cannot read {path}: {e}") from e
     _convert_legacy_rules(data)
+    _upgrade_scoring(data)
     _validate(_merge(cfg, data), path)
     return cfg
+
+
+SCORING_VERSION = 2
+# each version's defaults that a later one changed: a weight still at its old default follows the new one
+OLD_SCORING = {
+    1: {"yara_match": 40, "network_c2": 30, "file_persistence": 10, "behaviour_chain": 30, "threat_intel_network": 40}
+}
+
+
+def _upgrade_scoring(data):
+    """Moves weights left at an older default to the current one, once; values the user changed are kept."""
+    scoring = data.get("scoring")
+    if not isinstance(scoring, dict):
+        return
+    version = scoring.get("weights_version", 1)
+    if not isinstance(version, int) or version >= SCORING_VERSION:
+        return
+    for old in range(version, SCORING_VERSION):
+        for key, value in OLD_SCORING.get(old, {}).items():
+            if scoring.get(key) == value:
+                scoring[key] = DEFAULTS["scoring"][key]
+    scoring["weights_version"] = SCORING_VERSION
 
 
 def write_template(path=None, overwrite=False):

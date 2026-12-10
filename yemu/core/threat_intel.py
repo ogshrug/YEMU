@@ -348,11 +348,16 @@ class IntelIndex:
         return matches
 
 
-def describe(match):
-    """One line for the report's "Why this verdict"."""
+def describe(match, signer=""):
+    """One line for the report's "Why this verdict". signer: who validly signed the sample, if anyone."""
     what = match["malware"] or match["threat"] or "malware"
     threat = f" ({match['threat']})" if match.get("threat") and match["malware"] else ""
     seen = f", last seen {match['seen']}" if match.get("seen") else ""
+    if match["kind"] in ("sha256", "md5") and signer:
+        return (
+            f"{match['source']} lists the sample as {what}{threat}{seen}, but it is validly signed by {signer}: "
+            "campaigns ship real tools like this one alongside their payload"
+        )
     if match["kind"] in ("sha256", "md5"):
         return f"The sample is known malware: {what}{threat} ({match['source']}{seen})"
     return f"The sample {match['seen_as']}, a known {what} indicator{threat} ({match['source']}{seen})"

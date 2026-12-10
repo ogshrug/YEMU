@@ -162,6 +162,8 @@ def test_a_run_matches_what_the_sample_contacted(feeds):
     text = {m["kind"]: threat_intel.describe(m) for m in matches}
     assert text["sha256"].startswith("The sample is known malware: XorDDoS")
     assert "looked up evil-c2.example, a known AsyncRAT indicator" in text["domain"]
+    signed = next(m for m in matches if m["kind"] == "sha256")
+    assert threat_intel.describe(signed, "Simon Tatham").startswith("ThreatFox lists the sample as XorDDoS")
 
 
 def test_scoring_and_config():

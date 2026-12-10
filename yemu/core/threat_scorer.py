@@ -36,16 +36,16 @@ class ThreatScorer:
     """
 
     DEFAULT_WEIGHTS = {
-        "yara_match": 40,
+        "yara_match": 80,
         "yara_many_bonus": 10,
         "yara_many_threshold": 3,
         "suspicious_syscall_each": 5,
         "suspicious_syscall": 20,
-        "network_c2": 30,
-        "file_persistence": 10,
-        "behaviour_chain": 30,
+        "network_c2": 15,
+        "file_persistence": 20,
+        "behaviour_chain": 45,
         "behaviour_chain_strong": 60,
-        "threat_intel_network": 40,
+        "threat_intel_network": 60,
         "threat_intel_sample": 70,
         "threat_intel_signed": 15,
         "suspicious_threshold": 30,
@@ -63,8 +63,9 @@ class ThreatScorer:
         # (yara_scores: one confidence per matched rule; a bare yara_count counts as fully confident rules)
         yara = findings.get("yara_scores") or [100] * findings.get("yara_count", 0)
         if yara:
-            # the surest rule sets the YARA points, so one weak heuristic can't flag a file on its own
-            score += round(w["yara_match"] * max(yara) / 100)
+            # the surest rule sets the YARA points, by the square of its confidence: loose heuristics (rated 30:
+            # 9% of yara_match) add little, a confident malware-family rule (90: 81%) nearly decides alone
+            score += round(w["yara_match"] * (max(yara) / 100) ** 2)
             if sum(v >= STRONG_RULE_SCORE for v in yara) > w["yara_many_threshold"]:
                 score += w["yara_many_bonus"]
 

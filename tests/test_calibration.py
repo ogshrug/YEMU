@@ -144,3 +144,16 @@ def test_search_prefers_fewer_misses_then_wider_margins():
     best = calibration.search([clean], grid={"network_c2": (10, 30), "suspicious_syscall_each": (5,)})
     misses, margin, weights = best[0]
     assert misses == 0 and weights["network_c2"] == 10 and margin == ThreatScorer().weights["suspicious_threshold"] - 16
+
+
+def test_weights_left_at_old_defaults_are_upgraded_once(tmp_path):
+    from yemu import config as yemu_config
+
+    path = tmp_path / "config.toml"
+    # written by an older YEMU: network_c2 still at its old default, behaviour_chain changed by the user
+    path.write_text("[scoring]\nnetwork_c2 = 30\nbehaviour_chain = 35\n", encoding="utf-8")
+    cfg = yemu_config.load(path)["scoring"]
+    assert cfg["network_c2"] == 15 and cfg["behaviour_chain"] == 35 and cfg["weights_version"] == 2
+    # once stamped with the current version, a value set on purpose stays, even an old default
+    path.write_text("[scoring]\nweights_version = 2\nnetwork_c2 = 30\n", encoding="utf-8")
+    assert yemu_config.load(path)["scoring"]["network_c2"] == 30

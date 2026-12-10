@@ -1,0 +1,35 @@
+{
+ "expect": [
+  "clean"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": false,
+  "signed": false
+ },
+ "kind": "windows",
+ "name": "win-real-rufus",
+ "note": "Rufus 4.16 portable (signed)",
+ "sample": "rufus-4.16p.exe",
+ "yara": [
+  [
+   "Packed_Executable",
+   30,
+   "static"
+  ]
+ ],
+ "events": [
+  {"type": "process"},
+  {"action": "execute", "cmdline": "\"C:\\yemu-96175f86\\rufus-4.16p.exe\"", "path": "rufus-4.16p.exe", "pid": "5016", "ppid": "1500", "process_name": "rufus-4.16p.exe", "raw": "Process Start rufus-4.16p.exe", "type": "process"},
+  {"action": "open", "cmdline": "\"C:\\yemu-96175f86\\rufus-4.16p.exe\"", "path": "C:\\Windows\\Prefetch\\RUFUS-4.16P.EXE-1B77EAF6.pf", "pid": "5016", "ppid": "1500", "process_name": "rufus-4.16p.exe", "raw": "CreateFile C:\\Windows\\Prefetch\\RUFUS-4.16P.EXE-1B77EAF6.pf Desired Access: Generic Read, Disposition: Open, Options: Synchronous IO Non-Alert, Attributes: n/a, ShareMode: None, AllocationSize: n/a", "result": "NAME NOT FOUND", "type": "file"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"}
+ ]
+}

@@ -1,0 +1,78 @@
+{
+ "expect": [
+  "clean"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": false,
+  "signed": false
+ },
+ "kind": "windows",
+ "name": "win-real-autoruns",
+ "note": "Sysinternals Autoruns (signed by Microsoft)",
+ "sample": "Autoruns64.exe",
+ "yara": [
+  [
+   "Anti_Debug",
+   30,
+   "memory"
+  ],
+  [
+   "Anti_Debug",
+   30,
+   "static"
+  ],
+  [
+   "Generic_Dropper",
+   10,
+   "memory"
+  ],
+  [
+   "Ransomware_Heuristic",
+   25,
+   "memory"
+  ],
+  [
+   "Suspicious_API",
+   50,
+   "memory"
+  ]
+ ],
+ "events": [
+  {"type": "process"},
+  {"action": "execute", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "Autoruns64.exe", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "Process Start Autoruns64.exe", "type": "process"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\yemu-210e120e", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\yemu-210e120e Desired Access: Execute/Traverse, Synchronize, Disposition: Open, Options: Directory, Synchronous IO Non-Alert, Attributes: n/a, ShareMode: Read, Write, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\WinSxS\\amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.26100.1591_none_3e0fac18e32dc903", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\WinSxS\\amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.26100.1591_none_3e0fac18e32dc903 Desired Access: Execute/Traverse, Synchronize, Disposition: Open, Options: Directory, Synchronous IO Non-Alert, Attri", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\WinSxS\\amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.26100.1591_none_3e0fac18e32dc903\\comctl32.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\WinSxS\\amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.26100.1591_none_3e0fac18e32dc903\\comctl32.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareM", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\uxtheme.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\uxtheme.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\msimg32.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\msimg32.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\version.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\version.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\dwmapi.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\dwmapi.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\winhttp.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\winhttp.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\imm32.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\imm32.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\Globalization\\Sorting\\SortDefault.nls", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\Globalization\\Sorting\\SortDefault.nls Desired Access: Generic Read, Disposition: Open, Options: Synchronous IO Non-Alert, Non-Directory File, Attributes: N, ShareMode: Read, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\WindowsShell.Manifest", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\WindowsShell.Manifest Desired Access: Generic Read/Execute, Disposition: Open, Options: Synchronous IO Non-Alert, Non-Directory File, Attributes: n/a, ShareMode: Read, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\rpcss.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\rpcss.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\kernel.appcore.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\kernel.appcore.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\riched32.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\riched32.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\riched20.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\riched20.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\usp10.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\usp10.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\msls31.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\msls31.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\en-US\\user32.dll.mui", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\en-US\\user32.dll.mui Desired Access: Read Data/List Directory, Synchronize, Disposition: Open, Options: Synchronous IO Non-Alert, Non-Directory File, Attributes: n/a, ShareMode: Read, Delete, AllocationSize: n", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\win.ini", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\win.ini Desired Access: Generic Read, Disposition: Open, Options: Synchronous IO Non-Alert, Non-Directory File, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\UxTheme.dll.Config", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\UxTheme.dll.Config Desired Access: Generic Read/Execute, Disposition: Open, Options: Synchronous IO Non-Alert, Non-Directory File, Attributes: n/a, ShareMode: Read, Delete, AllocationSize: n/a", "result": "NAME NOT FOUND", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\TextInputFramework.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\TextInputFramework.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\SystemResources\\USER32.dll.mun", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\SystemResources\\USER32.dll.mun Desired Access: Read Data/List Directory, Synchronize, Disposition: Open, Options: Synchronous IO Non-Alert, Non-Directory File, Attributes: n/a, ShareMode: Read, Delete, AllocationSize: ", "result": "NAME NOT FOUND", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\System32\\TextShaping.dll", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\System32\\TextShaping.dll Desired Access: Read Attributes, Disposition: Open, Options: Open Reparse Point, Attributes: n/a, ShareMode: Read, Write, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "open", "cmdline": "\"C:\\yemu-210e120e\\Autoruns64.exe\"", "path": "C:\\Windows\\Fonts\\StaticCache.dat", "pid": "6148", "ppid": "1492", "process_name": "Autoruns64.exe", "raw": "CreateFile C:\\Windows\\Fonts\\StaticCache.dat Desired Access: Generic Read, Disposition: Open, Options: Synchronous IO Non-Alert, Non-Directory File, Attributes: n/a, ShareMode: Read, Delete, AllocationSize: n/a, OpenResult: Opened", "type": "file"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"}
+ ]
+}

@@ -160,14 +160,16 @@ def summary(results):
     return [r for r in results if not r["ok"]], confusion
 
 
+# yara_match is not searched: the corpus has behaviour, not malware-family YARA hits, so a search would trade a
+# confident family rule's weight for a point on a benign case. It is set by policy (a rule rated 90 gives 65)
 SEARCH_GRID = {
-    "yara_match": (30, 40, 50),
     "network_c2": (10, 15, 20, 30),
     "file_persistence": (10, 20, 30),
     "suspicious_syscall_each": (5, 10),
     "suspicious_syscall": (20, 30, 40),
-    "behaviour_chain": (20, 30, 40),
+    "behaviour_chain": (30, 40, 45, 50),
     "behaviour_chain_strong": (50, 60, 70),
+    "threat_intel_network": (40, 50, 60),
 }
 
 
