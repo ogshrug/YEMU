@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.21 (2026-12-10)
 
 ### Hardening
 - Every message box shows its text as plain text. Qt renders text that looks like HTML as rich text, and these carry error messages, file names and guest output.
