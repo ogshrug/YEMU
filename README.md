@@ -132,7 +132,7 @@ Download from the [Releases](https://github.com/ogshrug/YEMU/releases) page:
 | `YEMU-<version>-linux-x86_64.tar.gz` | Linux bundle. Unpack it, then run `./install.sh` (for your user) or `sudo ./install.sh --system`. It supports both the `qemu` and `libvirt` backends; for libvirt it uses the system's libvirt, so install that first (`scripts/setup_linux.sh`). |
 | `yemu-<version>-py3-none-any.whl` | For `pip install` into your own environment. Add `[gui]` for the desktop app. |
 
-Each release lists `SHA256SUMS.txt`. Then install QEMU, or use the setup scripts below for that part, and run `yemu vm create ubuntu-clean`.
+Each release lists `SHA256SUMS.txt`. The Windows files aren't code-signed yet, so SmartScreen may warn on first run; see [Code signing](docs/code-signing.md). Then install QEMU, or use the setup scripts below for that part, and run `yemu vm create ubuntu-clean`.
 
 ### Windows (from source)
 
@@ -486,7 +486,7 @@ The most important points:
   - Archive paths can't escape the rules folder.
   - Every rule must compile.
   - The new rule set replaces the old one atomically.
-- **App updates are signature-checked.** The release's `SHA256SUMS.txt` is signed with YEMU's Ed25519 release key (`SHA256SUMS.txt.sig`), and the app refuses a download unless that signature and the file's checksum both match. Someone who takes over the GitHub release page can't swap in a different installer. Windows Authenticode signing is still on the [roadmap](ROADMAP.md).
+- **App updates are signature-checked.** The release's `SHA256SUMS.txt` is signed with YEMU's Ed25519 release key (`SHA256SUMS.txt.sig`), and the app refuses a download unless that signature and the file's checksum both match. Someone who takes over the GitHub release page can't swap in a different installer. Windows Authenticode signing is ready in the release workflow and turns on once YEMU is accepted by the SignPath Foundation ([Code signing](docs/code-signing.md)).
 - Always analyse from a reverted snapshot. The pipeline reverts automatically, but manual (GUI) sessions leave the VM running.
 
 ## Development

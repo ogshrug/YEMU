@@ -19,6 +19,12 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read  # SignPath fetches the unsigned artifacts with this job's token
+    env:
+      # code signing runs only once the repository has these variables (see docs/code-signing.md)
+      SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -28,6 +34,75 @@ jobs:
         run: choco install innosetup -y --no-progress
       - name: Build wheel, bundle and installer
         run: python scripts/build.py --installer
+      # --- code signing (SignPath Foundation). Only YEMU's own executables, never bundled third-party files.
+      # The executables are signed first, then the zip and installer are rebuilt around them, then the installer.
+      - name: Upload the executables for signing
+        if: env.SIGN == 'true'
+        id: unsigned-exes
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-executables
+          path: |
+            dist/YEMU/yemu.exe
+            dist/YEMU/yemu-gui.exe
+      - name: Sign the executables
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: executables
+          github-artifact-id: ${{ steps.unsigned-exes.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 18000  # each release is approved by hand in SignPath
+          output-artifact-directory: signed-exes
+      - name: Rebuild the zip and installer around the signed executables
+        if: env.SIGN == 'true'
+        run: |
+          Copy-Item signed-exes/yemu.exe, signed-exes/yemu-gui.exe dist/YEMU/ -Force
+          Remove-Item dist/*-setup.exe
+          python scripts/build.py --repackage --installer
+          New-Item -ItemType Directory to-sign | Out-Null
+          Copy-Item dist/*-setup.exe to-sign/YEMU-setup.exe  # a fixed name for the artifact configuration
+      - name: Upload the installer for signing
+        if: env.SIGN == 'true'
+        id: unsigned-installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-installer
+          path: to-sign/YEMU-setup.exe
+      - name: Sign the installer
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 18000
+          output-artifact-directory: signed-installer
+      - name: Check the signatures
+        if: env.SIGN == 'true'
+        run: |
+          Copy-Item signed-installer/YEMU-setup.exe (Get-ChildItem dist/*-setup.exe).FullName -Force
+          $files = @("dist/YEMU/yemu.exe", "dist/YEMU/yemu-gui.exe") + (Get-ChildItem dist/*-setup.exe).FullName
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature $f
+            if ($sig.Status -ne 'Valid') { throw "$f is not validly signed: $($sig.Status)" }
+            "$f signed by $($sig.SignerCertificate.Subject)"
+          }
+      - name: Version information on the executables
+        run: |
+          foreach ($f in "dist/YEMU/yemu.exe", "dist/YEMU/yemu-gui.exe") {
+            $v = (Get-Item $f).VersionInfo
+            if ($v.ProductName -ne 'YEMU' -or -not $v.ProductVersion) { throw "$f has no version information" }
+            "$f : $($v.ProductName) $($v.ProductVersion)"
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: windows

@@ -1,5 +1,6 @@
 # PyInstaller spec: one folder with `yemu` (CLI, console) and `yemu-gui` (desktop app, windowed).
 # Build with:  pyinstaller packaging/yemu.spec --noconfirm   (or python scripts/build.py)
+import re
 import sys
 from pathlib import Path
 
@@ -57,7 +58,35 @@ def analysis(script):
 cli = analysis("entry_cli.py")
 gui = analysis("entry_gui.py")
 
-cli_exe = EXE(PYZ(cli.pure), cli.scripts, [], exclude_binaries=True, name="yemu", console=True, icon=ICON)
-gui_exe = EXE(PYZ(gui.pure), gui.scripts, [], exclude_binaries=True, name="yemu-gui", console=False, icon=ICON)
+def version_info(description, filename):
+    """The Windows version resource: product name and version, which code signing requires to be set."""
+    if sys.platform != "win32":
+        return None
+    from PyInstaller.utils.win32.versioninfo import (
+        FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
+    )
+
+    text = re.search(r'__version__ = "([^"]+)"', (ROOT / "yemu" / "__init__.py").read_text(encoding="utf-8"))[1]
+    nums = tuple(int(n) for n in (re.findall(r"\d+", text) + ["0"] * 4)[:4])
+    strings = [
+        StringStruct("CompanyName", "Armaan Guha"),
+        StringStruct("FileDescription", description),
+        StringStruct("FileVersion", text),
+        StringStruct("InternalName", filename),
+        StringStruct("LegalCopyright", "Apache-2.0"),
+        StringStruct("OriginalFilename", f"{filename}.exe"),
+        StringStruct("ProductName", "YEMU"),
+        StringStruct("ProductVersion", text),
+    ]
+    return VSVersionInfo(
+        ffi=FixedFileInfo(filevers=nums, prodvers=nums),
+        kids=[StringFileInfo([StringTable("040904B0", strings)]), VarFileInfo([VarStruct("Translation", [1033, 1200])])],
+    )
+
+
+cli_exe = EXE(PYZ(cli.pure), cli.scripts, [], exclude_binaries=True, name="yemu", console=True, icon=ICON,
+             version=version_info("YEMU command line", "yemu"))
+gui_exe = EXE(PYZ(gui.pure), gui.scripts, [], exclude_binaries=True, name="yemu-gui", console=False, icon=ICON,
+             version=version_info("YEMU desktop app", "yemu-gui"))
 
 COLLECT(cli_exe, cli.binaries + libvirt_bindings, cli.datas, gui_exe, gui.binaries, gui.datas, name="YEMU")
