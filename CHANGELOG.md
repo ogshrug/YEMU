@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.15 (2026-12-10)
 
 ### Security and reliability fixes (from an audit of the whole app)
 - The real-internet relay no longer writes the proxy's user name and password into connection records, analysis events, reports, exports or the log: it shows `socks5://***@host:port`.
