@@ -117,8 +117,9 @@ def _private_shared(path):
             f"{path} is not a folder owned by you (someone else may have made it). "
             "Remove it, or set YEMU_VM_DIR to a folder of your own."
         )
-    if stat.S_IMODE(st.st_mode) & 0o022:
-        os.chmod(path, 0o711)
+    mode = stat.S_IMODE(st.st_mode)
+    if mode & 0o066:  # others may still pass through (x), but never list (r) or change (w) it
+        os.chmod(path, mode & ~0o066)
     return path
 
 
