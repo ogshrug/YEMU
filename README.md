@@ -404,7 +404,7 @@ The most important points:
   | Setting | Default | What it does |
   |---|---|---|
   | `timeout` | 900 s | After this, the analysis stops and the VM is powered off |
-  | `max_sample_mb` | 256 | Larger samples are refused |
+  | `max_sample_mb` | 0 (no limit) | Larger samples are refused. With no limit YEMU still checks the VM has room for the sample plus 512 MB before copying it. YARA maps the file instead of reading it, so the sample's size doesn't count against `parser_memory_mb` |
   | `max_events` | 20000 | Behaviour events stored per analysis |
   | `max_pcap_mb` | 200 | Larger captures aren't copied back to the host |
 

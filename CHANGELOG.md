@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changes
+- No sample size limit by default (`[analysis].max_sample_mb = 0`; set a number to keep one). YEMU checks that the VM has room for the sample plus 512 MB before copying it, and stops with a clear message if not. Settings shows "No limit".
+- The static YARA scan maps the sample instead of reading it into memory, so a sample of any size scans within the parser's memory limit.
+
 ## 0.9.7 (2026-12-10)
 
 ### Fixes
