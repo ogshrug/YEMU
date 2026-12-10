@@ -122,13 +122,14 @@ async def test_cpu_stages_run_off_the_event_loop(db, tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_timeout_fires_while_strace_parsing_is_busy(db, tmp_path, monkeypatch):
-    monkeypatch.setattr(BehaviourMonitor, "parse_strace", lambda self, lines, pid=None: time.sleep(3) or [])
-    vm = RecordingMock(listing="strace.1234")  # one log, so the abandoned worker is busy for 3 s, not 6
+    monkeypatch.setattr(BehaviourMonitor, "parse_strace", lambda self, lines, pid=None: time.sleep(8) or [])
+    vm = RecordingMock(listing="strace.1234")  # one log, so the abandoned worker is busy for 8 s, not 16
     start = time.monotonic()
     aid = await Orchestrator(db, vm_manager=vm, config=_cfg(timeout=1, isolate_parsers=False)).run_analysis(
         _sample(tmp_path), guest_os="mock-ubuntu"
     )
-    assert time.monotonic() - start < 2.5
+    # well under the parse's 8 s, with room for a slow CI runner
+    assert time.monotonic() - start < 6
     assert (await db.get_analysis_details(aid))["status"] == "timeout"
     assert vm.stopped >= 1
 
