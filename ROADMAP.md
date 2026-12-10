@@ -20,7 +20,7 @@ Planned work after 0.6.0, in priority order. Tick items off as they land and mov
 
 - [x] **Fake network services.** Simulate DNS, HTTP and HTTPS inside the isolated network (INetSim-style) so samples reveal their C2 requests and second-stage downloads instead of just failing to connect.
 - [x] **Threat intelligence (abuse.ch).** Feodo Tracker, ThreatFox and URLhaus lists downloaded and matched locally against the sample's connections, the fake internet's DNS, HTTP and TLS logs, and the sample's hash. Scored and shown under "Why this verdict"; `yemu intel update/status/lookup` and a Settings section.
-- [ ] **Disk diffing.** After each run, compare the guest disk against the `clean-baseline` snapshot to find dropped, modified and deleted files that strace doesn't attribute.
+- [x] **Disk diffing.** After each run, compare the guest disk against the `clean-baseline` snapshot to find dropped, modified and deleted files that strace doesn't attribute. (0.9.10: file lists before and after the run, compared in the guest; dropped programs copied out, YARA-scanned and looked up)
 - [ ] **Static analysis:**
   - PE and ELF parsing: imports, sections, entropy, packer detection
   - string extraction
