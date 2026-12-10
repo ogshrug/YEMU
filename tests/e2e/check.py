@@ -8,7 +8,8 @@ findings = json.loads(d["scoring"])["findings"]
 rules = [m["rule"] for m in json.loads(d["yara_matches"] or "[]")]
 checks = {
     "completed": d["status"] == "completed",
-    "suspicious or worse": d["verdict"] in ("suspicious", "malicious"),
+    "malicious": d["verdict"] == "malicious",
+    "download then autostart chain": findings.get("behaviour_chains", 0) >= 1,
     "YARA Generic_Dropper": "Generic_Dropper" in rules,
     "autostart persistence": findings["persistence_detected"] is True,
     "connection to the fake internet": findings["network_alerts"] >= 1,
