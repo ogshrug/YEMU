@@ -309,7 +309,7 @@ class IntelIndex:
     def lookup(self, value):
         return self.lookup_many([value])[value]
 
-    def match_run(self, events, fakenet_rows=(), sha256="", ignore_ips=()):
+    def match_run(self, events, fakenet_rows=(), sha256="", ignore_ips=(), dropped=None):
         """Indicators of one analysis that are on a list: [{"indicator", "kind", "seen_as", "malware", ...}]."""
         observed: dict[str, str] = {}  # indicator key -> how the sample used it
 
@@ -338,6 +338,8 @@ class IntelIndex:
                 see(f"ip:{ip}", f"connected to {ip}:{row.get('dst_port', '?')}")
         if sha256:
             see(f"sha256:{sha256.lower()}", "is the sample itself")
+        for digest, path in (dropped or {}).items():  # programs the run dropped (disk diff)
+            see(f"sha256:{digest.lower()}", f"dropped {path}")
 
         found = self._find(observed)
         matches = []
@@ -348,11 +350,26 @@ class IntelIndex:
         return matches
 
 
+def hash_findings(matches, signer=""):
+    """Scoring flags for listed hashes. A validly signed sample is listed when a campaign ships a real tool with
+    its payload (ClickFix ships the real PuTTY): reported, scored as intel_signed rather than as known malware. The
+    signature covers the sample only, so a listed file it dropped always counts as known malware."""
+    hashes = [m for m in matches if m["kind"] in ("sha256", "md5")]
+    dropped = any(m.get("seen_as", "").startswith("dropped ") for m in hashes)
+    itself = any(not m.get("seen_as", "").startswith("dropped ") for m in hashes)
+    return {
+        "intel_sample": dropped or (itself and not signer),
+        "intel_signed": itself and bool(signer) and not dropped,
+    }
+
+
 def describe(match, signer=""):
     """One line for the report's "Why this verdict". signer: who validly signed the sample, if anyone."""
     what = match["malware"] or match["threat"] or "malware"
     threat = f" ({match['threat']})" if match.get("threat") and match["malware"] else ""
     seen = f", last seen {match['seen']}" if match.get("seen") else ""
+    if match["kind"] in ("sha256", "md5") and match.get("seen_as", "").startswith("dropped "):
+        return f"The sample {match['seen_as']}, known malware: {what}{threat} ({match['source']}{seen})"
     if match["kind"] in ("sha256", "md5") and signer:
         return (
             f"{match['source']} lists the sample as {what}{threat}{seen}, but it is validly signed by {signer}: "

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Disk changes
+- YEMU lists the guest's files before the sample runs and again afterwards, then compares the lists in the guest. It finds files created, modified or deleted by anything during the run, including services, scheduled tasks and BITS that the trace doesn't follow. Linux covers `/` plus the tmpfs folders (`/tmp`, `/dev/shm`, `/var/tmp`, `/run/user`). Windows covers the user profiles, ProgramData, Program Files, Windows Temp and the scheduled-task folders. This replaces the old after-the-run `find -cnewer` list, which couldn't see deletions.
+- Dropped programs and scripts (ELF, PE, `#!`, or Windows executable and script extensions) are hashed and copied to `<data>/captures/<id>-dropped/<sha256>` (20 per run, 16 MB each). They're YARA-scanned in the locked-down parser and looked up in the threat-intelligence lists; matches score like the sample's own. A dropped file on a list counts as known malware even when the sample is validly signed.
+- The report shows the changed files and the dropped ones. `[analysis].disk_diff = false` turns it off.
+- Verified on the real VMs: a Linux dropper's hidden `/tmp/.stage2` and a Windows loader's `C:\Users\Public\x.dll` were found, copied out and scanned. The whole comparison takes about 2 seconds.
+
 ## 0.9.9 (2026-12-10)
 
 ### Scoring

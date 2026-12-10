@@ -254,7 +254,7 @@ def analyse(events, kind="", fake_ips=()):
         raw = ev.get("raw", "")
         if etype == "process" and ev.get("ppid") in packaging:
             packaging.add(ev.get("pid"))  # forks and execs under apt and dpkg
-        if etype == "file" and ev.get("source") == "fsdiff":
+        if etype == "file" and ev.get("source") in ("fsdiff", "diskdiff"):
             continue  # the filesystem diff includes the guest OS's own changes, so it is shown but never scored
         if (
             etype == "file"
