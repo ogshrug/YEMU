@@ -141,6 +141,17 @@ class VMBackend(ABC):
         """Moves the guest's mouse to (x, y), each 0 to 32767 across the screen. False where it can't."""
         return False
 
+    # True when prepare_clone can run more analyses of one VM at a time ([analysis].parallel)
+    supports_clones = False
+
+    async def prepare_clone(self, vm_name, slot, snapshot_name="clean-baseline"):
+        """A throwaway copy of vm_name in snapshot_name's state, for one run while vm_name is busy: its name."""
+        raise NotImplementedError(f"the {self.name} backend can't run a VM more than once at a time")
+
+    async def discard_clone(self, clone_name):
+        """Stops a clone from prepare_clone and removes it."""
+        return None
+
     @abstractmethod
     async def open_gui(self, vm_name): ...
 

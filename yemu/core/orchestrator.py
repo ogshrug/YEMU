@@ -160,7 +160,8 @@ class AnalysisAborted(RuntimeError):
 class _Run:
     def __init__(self, sample_path, guest_os, snapshot, run_gui, run_pcap):
         self.sample_path = sample_path
-        self.guest_os = guest_os
+        self.guest_os = guest_os  # the VM the run uses: guest_os itself, or a clone of it (parallel runs)
+        self.base_vm = guest_os
         self.execution_wait = 60  # set from the config, or per sample, by run_analysis
         self.snapshot = snapshot
         self.run_gui = run_gui
@@ -256,13 +257,34 @@ class Orchestrator:
             return None
 
         # two runs on one VM would revert its disk under each other, including runs from another process
-        lock = lock_vm(guest_os)
+        lock, clone = lock_vm(guest_os), None
+        slots = int(acfg.get("parallel", 1) or 1)
+        if lock is None and slots > 1 and self.vm_manager.supports_clones:
+            # the VM is busy: run on a throwaway clone of its snapshot instead, one per free slot
+            for slot in range(1, slots):
+                lock = lock_vm(f"{guest_os}.clone{slot}")
+                if lock is not None:
+                    try:
+                        clone = await self.vm_manager.prepare_clone(guest_os, slot, snapshot_name)
+                    except Exception as e:
+                        lock.close()
+                        self._notify_ui(f"Could not make a clone of {guest_os} for a parallel run: {e}", "CRITICAL")
+                        return None
+                    run.guest_os = clone
+                    self._notify_ui(f"{guest_os} is busy; running on its clone {clone}.")
+                    break
         if lock is None:
-            self._notify_ui(f"{guest_os} is busy with another analysis; wait for it to finish.", "CRITICAL")
+            more = "" if slots > 1 else " To run more at once, raise [analysis].parallel."
+            self._notify_ui(f"{guest_os} is busy with another analysis; wait for it to finish.{more}", "CRITICAL")
             return None
         try:
             return await self._run(run)
         finally:
+            if clone:
+                try:
+                    await self.vm_manager.discard_clone(clone)
+                except Exception as e:
+                    self._notify_ui(f"Could not remove the clone {clone}: {e}", "WARN")
             lock.close()
 
     async def _run(self, run):
@@ -347,7 +369,7 @@ class Orchestrator:
                 self._notify_ui("Failed to create sample record in database.", "CRITICAL")
                 return False
             run.analysis_id = await self.db.create_analysis(
-                sample_id, datetime.now(), guest_os=run.guest_os, snapshot=run.snapshot
+                sample_id, datetime.now(), guest_os=run.base_vm, snapshot=run.snapshot
             )
             if not run.analysis_id:
                 self._notify_ui("Failed to create analysis record in database.", "CRITICAL")

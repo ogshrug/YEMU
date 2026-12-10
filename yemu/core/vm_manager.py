@@ -526,6 +526,14 @@ class MockVMManager(VMBackend):
         self.pointer = (x, y)
         return True
 
+    supports_clones = True
+
+    async def prepare_clone(self, vm_name, slot, snapshot_name="clean-baseline"):
+        return f"{vm_name}.clone{slot}"
+
+    async def discard_clone(self, clone_name):
+        return None
+
     def list_snapshots(self, vm_name):
         return ["clean-baseline", "infected-state"]
 

@@ -63,12 +63,25 @@ def cmd_gui(args, cfg):
     return gui_main([sys.argv[0]])
 
 
+def _exit_code(details):
+    # exit codes for pipelines: 3 = malicious, 4 = analysis failed/timed out (verdict incomplete)
+    if not details:
+        return 1
+    if details.get("status") in ("failed", "timeout"):
+        return 4
+    return 3 if details.get("verdict") == "malicious" else 0
+
+
 def cmd_analyze(args, cfg):
     from yemu.core.orchestrator import Orchestrator
 
-    if not os.path.isfile(args.sample):
-        problem = "is a folder, not a file" if os.path.isdir(args.sample) else "not found"
-        print(f"Sample {problem}: {args.sample}", file=sys.stderr)
+    for sample in args.sample:
+        if not os.path.isfile(sample):
+            problem = "is a folder, not a file" if os.path.isdir(sample) else "not found"
+            print(f"Sample {problem}: {sample}", file=sys.stderr)
+            return 2
+    if args.jobs < 1 or args.jobs > 16:
+        print("--jobs must be 1 to 16.", file=sys.stderr)
         return 2
 
     if args.wait is not None and not 5 <= args.wait <= 86400:
@@ -78,36 +91,56 @@ def cmd_analyze(args, cfg):
     for key, value in (("windows_defender", args.defender), ("windows_defender_scan", args.defender_scan)):
         if value is not None:
             cfg["analysis"][key] = value == "on"
+    # more than one at a time: the runs past the first use clones of the VM
+    cfg["analysis"]["parallel"] = max(cfg["analysis"]["parallel"], args.jobs)
     backend = create_backend(args.backend or cfg["vm"]["backend"], ui_callback=callback, config=cfg)
+    if args.jobs > 1 and not backend.supports_clones:
+        print(f"--jobs needs a backend that can clone VMs (qemu); {backend.name} runs one at a time.", file=sys.stderr)
+        return 2
+    many = len(args.sample) > 1
 
     async def run(db):
-        orch = Orchestrator(db, vm_manager=backend, ui_callback=callback, config=cfg)
-        analysis_id = await orch.run_analysis(
-            os.path.abspath(args.sample),
-            guest_os=args.vm or cfg["vm"]["default_vm"],
-            snapshot_name=args.snapshot or cfg["vm"]["default_snapshot"],
-            run_pcap=args.pcap,
-            execution_wait=args.wait,
-        )
-        return analysis_id, await db.get_analysis_details(analysis_id) if analysis_id else None
+        slots = asyncio.Semaphore(args.jobs)
 
-    analysis_id, details = asyncio.run(_with_db(run, cfg))
-    if not details:
-        print("Analysis failed to start; see messages above.", file=sys.stderr)
-        return 1
+        async def one(sample):
+            name = os.path.basename(sample)
 
+            def tagged(msg, severity="INFO"):
+                callback(f"[{name}] {msg}" if many else msg, severity)
+
+            async with slots:
+                # one orchestrator per run: it keeps per-run state (the YARA engine, the backend's callback)
+                orch = Orchestrator(db, vm_manager=backend, ui_callback=tagged, config=cfg)
+                analysis_id = await orch.run_analysis(
+                    os.path.abspath(sample),
+                    guest_os=args.vm or cfg["vm"]["default_vm"],
+                    snapshot_name=args.snapshot or cfg["vm"]["default_snapshot"],
+                    run_pcap=args.pcap,
+                    execution_wait=args.wait,
+                )
+                return sample, analysis_id, await db.get_analysis_details(analysis_id) if analysis_id else None
+
+        return await asyncio.gather(*(one(s) for s in args.sample))
+
+    results = asyncio.run(_with_db(run, cfg))
     if args.json:
-        print(json.dumps(details, indent=2, default=_json_default))
-    else:
-        print(f"\nAnalysis #{analysis_id}: {details['filename']}")
-        print(f"  status:  {details.get('status')}" + (f"  ({details['error']})" if details.get("error") else ""))
-        print(f"  verdict: {details['verdict'] or 'unknown'}")
-        print(f"  score:   {details['threat_score'] or 0}/100")
-        print(f"  report:  {paths.reports_dir() / f'report_{analysis_id}.json'}")
-    # exit codes for pipelines: 3 = malicious, 4 = analysis failed/timed out (verdict incomplete)
-    if details.get("status") in ("failed", "timeout"):
-        return 4
-    return 3 if details.get("verdict") == "malicious" else 0
+        records = [details for _s, _id, details in results]
+        print(json.dumps(records if many else records[0], indent=2, default=_json_default))
+    for sample, analysis_id, details in results:
+        if not details:
+            print(f"Analysis of {sample} failed to start; see messages above.", file=sys.stderr)
+        elif not args.json:
+            print(f"\nAnalysis #{analysis_id}: {details['filename']}")
+            print(f"  status:  {details.get('status')}" + (f"  ({details['error']})" if details.get("error") else ""))
+            print(f"  verdict: {details['verdict'] or 'unknown'}")
+            print(f"  score:   {details['threat_score'] or 0}/100")
+            print(f"  report:  {paths.reports_dir() / f'report_{analysis_id}.json'}")
+    codes = [_exit_code(details) for _s, _id, details in results]
+    # the worst: couldn't start, then failed, then malicious
+    for code in (1, 4, 3):
+        if code in codes:
+            return code
+    return 0
 
 
 def cmd_export(args, cfg):
@@ -608,8 +641,9 @@ def build_parser():
     sub.add_parser("gui", help="launch the desktop app").set_defaults(func=cmd_gui)
 
     p = sub.add_parser("analyze", help="detonate a sample and print the verdict")
-    p.add_argument("sample")
-    p.add_argument("--vm", help="libvirt domain (default from config)")
+    p.add_argument("sample", nargs="+", help="one or more files")
+    p.add_argument("--jobs", "-j", type=int, default=1, help="analyses at a time (past the first, on VM clones)")
+    p.add_argument("--vm", help="VM name (default from config)")
     p.add_argument("--snapshot", help="snapshot to revert to (default from config)")
     p.add_argument("--pcap", action="store_true", help="capture guest traffic")
     p.add_argument("--wait", type=int, metavar="SECONDS", help="most seconds the sample runs (default from config)")
