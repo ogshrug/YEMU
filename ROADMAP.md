@@ -26,7 +26,7 @@ Planned work after 0.6.0, in priority order. Tick items off as they land and mov
   - string extraction
   - capa capability detection, mapped to MITRE ATT&CK techniques
 - [ ] **Anti-evasion.** Make run length configurable per sample, simulate user activity, and reduce obvious VM and strace artefacts.
-- [ ] **Scoring calibration.** Build a labelled benign and malicious corpus. Tune the weights in `[scoring]` and `core/heuristics.py` against it, then keep the corpus as a regression test so score changes are measured.
+- [x] **Scoring calibration.** Build a labelled benign and malicious corpus. Tune the weights in `[scoring]` and `core/heuristics.py` against it, then keep the corpus as a regression test so score changes are measured. (0.9.9: 57 real traces in `tests/corpus`, `yemu calibrate`)
 
 ## 4. Bigger features
 

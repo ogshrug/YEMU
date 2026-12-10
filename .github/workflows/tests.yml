@@ -51,5 +51,5 @@ jobs:
         run: |
           echo "encrypt decrypt .locked" > sample.txt
           yemu doctor
-          yemu analyze sample.txt --backend mock --json
+          yemu analyze sample.txt --backend mock --json || [ $? -eq 3 ]  # 3: malicious (the mock's canned events)
           yemu reports

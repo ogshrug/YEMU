@@ -68,6 +68,19 @@ def sample_kind(path):
     return "unknown"
 
 
+GUEST_HEADROOM_MB = 512  # room left in the guest for the run's logs, captures and whatever the sample writes
+
+
+def check_guest_space(run, free_bytes):
+    """Refuses a sample the guest has no room for, before copying it (None: the guest didn't say)."""
+    need = run.size + (GUEST_HEADROOM_MB << 20)
+    if free_bytes is not None and free_bytes < need:
+        raise AnalysisAborted(
+            f"The VM has {free_bytes / 1048576:,.0f} MB free; this {run.size / 1048576:,.0f} MB sample needs "
+            f"{need / 1048576:,.0f} MB with room for the run. Use a VM with a bigger disk."
+        )
+
+
 def _hash_file(path):
     sha256, md5, size = hashlib.sha256(), hashlib.md5(), 0
     with open(path, "rb") as f:
@@ -154,6 +167,7 @@ class _Run:
         self.kind = sample_kind(sample_path) if os.path.isfile(sample_path) else "unknown"
         self.sha256 = self.md5 = ""
         self.size = 0
+        self.size = 0
         self.static_matches = []
         self.memory_matches = []
         self.dropped_matches = []  # YARA matches in files the run dropped (disk diff)
@@ -175,6 +189,7 @@ class _Run:
         self.fakenet = False  # the fake internet is answering in the guest
         self.fakenet_log = f"{self.workdir}/fakenet.log"
         self.windows = None  # a WindowsGuest when the VM runs Windows
+        self.signer = ""  # who validly signed the sample (Authenticode, checked in the clean guest before it ran)
         self.attempts: list[dict] = []  # Windows: connection attempts seen by the firewall audit
         self.relay = None  # Windows on QEMU with [fakenet].relay_proxy: the host side of the real-internet relay
         self.relay_task = None
@@ -220,7 +235,8 @@ class Orchestrator:
         except OSError as e:
             self._notify_ui(f"Cannot read sample: {e}", "CRITICAL")
             return None
-        if size > acfg["max_sample_mb"] * 1024 * 1024:
+        run.size = size
+        if acfg["max_sample_mb"] and size > acfg["max_sample_mb"] * 1024 * 1024:  # 0: no limit
             self._notify_ui(
                 f"Sample is {size / 1048576:.0f} MB; the limit is {acfg['max_sample_mb']} MB "
                 "([analysis].max_sample_mb).",
@@ -446,6 +462,8 @@ class Orchestrator:
             await run.windows.inject()
             return
         await self._cmd(run, f"mkdir -p -m 700 {q(run.workdir)}")
+        free = (await self._cmd(run, f"df -Pk {q(run.workdir)} | awk 'NR==2 {{print $4}}'")).strip()
+        check_guest_space(run, int(free) * 1024 if free.isdigit() else None)
         injected = False
         if hasattr(vm, "inject_file_via_agent"):
             injected = await vm.inject_file_via_agent(run.guest_os, run.sample_path, run.guest_sample)
@@ -912,12 +930,13 @@ class Orchestrator:
         acfg = self.config["analysis"]
         if not acfg.get("isolate_parsers", True):
             return await asyncio.to_thread(isolate.run_inline, task, args)
+        memory_mb = acfg.get("parser_memory_mb", 2048)
+        if task == "yara_scan":
+            # the target is mapped, and Windows charges a mapped file to the job's memory limit: add its size, so
+            # the parser's own memory stays capped while a file of any size can be scanned
+            memory_mb += os.path.getsize(args["target"]) >> 20
         result, lockdown = await asyncio.to_thread(
-            isolate.run,
-            task,
-            args,
-            timeout=acfg.get("parser_timeout", 300),
-            memory_mb=acfg.get("parser_memory_mb", 2048),
+            isolate.run, task, args, timeout=acfg.get("parser_timeout", 300), memory_mb=memory_mb
         )
         self.logger.debug("%s parsed in a worker (%s)", task, ", ".join(lockdown) or "no limits applied")
         return result
@@ -952,9 +971,9 @@ class Orchestrator:
             return
         findings["intel_matches"] = matches
         findings["intel_network"] = sum(m["kind"] not in ("sha256", "md5") for m in matches)
-        findings["intel_sample"] = any(m["kind"] in ("sha256", "md5") for m in matches)
+        findings.update(threat_intel.hash_findings(matches, run.signer))
         for m in matches:
-            text = threat_intel.describe(m)
+            text = threat_intel.describe(m, run.signer)
             findings["reasons"].append({"kind": "intel", "text": text})
             self._notify_ui(f"Threat intelligence: {text}", "WARN")
 

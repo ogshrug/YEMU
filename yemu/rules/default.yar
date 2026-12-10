@@ -14,8 +14,8 @@ rule Ransomware_Heuristic {
 
 rule Generic_Dropper {
     meta:
-        description = "Detects common dropper patterns"
-        score = 25
+        description = "Mentions a URL and a download tool (most installers and update scripts do too)"
+        score = 10
     strings:
         $h1 = "http://"
         $h2 = "https://"

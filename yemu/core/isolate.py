@@ -30,13 +30,17 @@ class ParserError(RuntimeError):
 
 
 def _yara_scan(args):
+    import mmap
+
     import yara
 
     from yemu.core.yara_engine import YaraEngine
 
     rules = yara.load(args["rules"])
+    # mapped, not read: any size scans without loading it into memory. Opened now, before the lockdown, which
+    # stops the worker from opening files
     with open(args["target"], "rb") as f:
-        data = f.read()
+        data = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) if os.fstat(f.fileno()).st_size else b""
     return lambda: [YaraEngine._format_match(m) for m in rules.match(data=data)]
 
 
@@ -290,8 +294,10 @@ def worker_main(argv):
         request = json.load(f)
     out = open(result_path, "w", encoding="utf-8")  # noqa: SIM115  (opened before the lockdown, kept to the end)
     try:
-        lockdown = _limit_resources(int(request["memory_mb"]), int(request["cpu_seconds"]))
+        # open the input first (imports, file handles, headers; a sample is mapped, not read), then limit, then
+        # lock down: Windows refuses to map a file bigger than the job's memory limit, though mapping costs none
         parse = TASKS[request["task"]](request["args"])
+        lockdown = _limit_resources(int(request["memory_mb"]), int(request["cpu_seconds"]))
         lockdown += _lockdown()
         json.dump({"ok": True, "result": parse(), "lockdown": lockdown}, out)
     except BaseException as e:  # noqa: BLE001  (MemoryError included: report it rather than die silently)

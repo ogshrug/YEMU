@@ -44,18 +44,35 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 
 ### Scoring
 
-Only activity from the sample's own process tree (from strace) is scored. Background traffic from the guest OS shows up in the PCAP as IOCs, but it doesn't count.
+Only activity from the sample's own process tree (strace on Linux, Process Monitor on Windows) is scored. Background traffic from the guest OS shows up in the PCAP as IOCs, but it doesn't count.
 
 | Finding | Points |
 |---|---|
-| YARA matches (static or in memory; each rule counts once) | Up to +40, scaled by the surest rule's `score` meta (0–100; unrated rules count as 75, YEMU's loose built-in heuristics as 20–75). +10 more if over 3 rules scored 50 or higher matched |
-| Connection to a public IP address | +30 |
-| Suspicious behaviour: reading sensitive files (`/etc/shadow`, SSH keys, ...); running downloaders, interpreters or system tools (`curl`, `wget`, `nc`, `python`, `crontab`, ...); spawning a shell; deleting files outside `/tmp` | +5 each, max +20 |
-| Persistence: writing to cron, systemd units, init scripts, shell profiles, `ld.so.preload` or `authorized_keys` | +10 |
-| [Threat intelligence](#threat-intelligence-abusech): the sample contacted an IP, domain or URL on an abuse.ch list | +40 |
+| YARA matches (static or in memory; each rule counts once) | Up to +80, times the square of the surest rule's `score` meta (0–100): a rule rated 90 gives +65, one rated 30 gives +7. Unrated rules count as 75 (+45). YEMU's loose built-in heuristics are rated 10–75, and their matches in memory aren't scored. +10 more if over 3 rules rated 50 or higher matched |
+| Connection to a public IP address | +15 |
+| Suspicious behaviour: reading sensitive files (`/etc/shadow`, SSH keys, browser logins, ...); running downloaders, interpreters or system tools (`curl`, `wget`, `nc`, `python`, `bitsadmin`, `rundll32`, ...; each tool once); spawning a shell; deleting files the sample didn't make | +5 each, max +20 |
+| Persistence: cron, systemd units, init scripts, shell profiles, `ld.so.preload`, `authorized_keys`, Run keys, the Startup folder, scheduled tasks, services | +20 |
+| Behaviour chain: a combination benign software rarely shows. Downloaded a file and ran it; dropped and ran a hidden file; deleted itself; downloaded then set up autostart; hid a file and set up autostart; piped a download into a shell; wiped shell history; collected data into a hidden file and uploaded it; ran a script straight from a URL (`regsvr32 /i:http`, `mshta http`) | +45 each |
+| Strong chain: decisive on its own. Gave a network connection a shell (reverse shell); read credentials or browser data, then connected out; planted an SSH key; deleted many user files; replaced files with encrypted copies; ran under a kernel thread's name (`[kworker/0:2]`) | +60 each |
+| [Threat intelligence](#threat-intelligence-abusech): the sample contacted an IP, domain or URL on an abuse.ch list | +60 |
 | Threat intelligence: the sample's own SHA-256 is on an abuse.ch list | +70 |
+| ... but the sample is validly signed (Windows guests check its Authenticode signature before it runs). Campaigns ship real tools alongside their payload (ClickFix and PuTTY), so the hit is reported but not scored as malware | +15 instead |
+
+Some activity is never scored: work done by `apt` and `dpkg` on the sample's behalf (their hooks start services), `sudo` checking a password, the guest's own DNS, and tidying files the sample made itself.
 
 The score is capped at 100. Under 30 is **clean**, 30–69 is **suspicious**, and 70 or more is **malicious**. You can change every weight and threshold in the `[scoring]` section of the config file. Each analysis stores the weights it was scored with and the list of reasons. The report's **Why this verdict** section shows that list.
+
+#### Calibration
+
+The default weights are tuned against a corpus of real traces in `tests/corpus`: 57 analyses from the real VMs. It covers real installers (Zoom, Firefox, Git, 7-Zip, Notepad++, PuTTY, Sysinternals, rustup, Docker, nvm, uv, Deno, Debian packages, ...), benign scripts, and imitations of common malware techniques (droppers, miners, reverse shells, stealers, ransomware, wipers, loaders, masquerading, Run keys, Startup scripts). The imitations' sources are in `tests/corpus/samples`. A test checks that every case still gets its expected verdict.
+
+```bash
+yemu calibrate export 42 --expect clean --name my-installer   # add an analysis to a corpus
+yemu calibrate run                     # score a corpus (default: <data>/corpus) with your [scoring] weights
+yemu calibrate run tests/corpus --search   # try weight sets and show the ones with the fewest wrong verdicts
+```
+
+When a YEMU update changes the default weights, weights you left at the old defaults move to the new ones. Weights you changed are kept (`[scoring].weights_version` records this).
 
 ## Platform support
 
@@ -371,6 +388,7 @@ yemu list-vms
 yemu update [check | rules [--force] | app]  # app + rule updates
 yemu sync-rules [--package core|extended|full | --repo URL --branch BRANCH] [--ref TAG_OR_SHA]
 yemu intel update | status | lookup <indicator>...   # abuse.ch lists, matched locally
+yemu calibrate export <id> --expect clean | run [dir] [--search]   # scoring corpus (see Calibration)
 yemu paths | yemu config [--init] | yemu doctor
 ```
 
@@ -404,7 +422,7 @@ The most important points:
   | Setting | Default | What it does |
   |---|---|---|
   | `timeout` | 900 s | After this, the analysis stops and the VM is powered off |
-  | `max_sample_mb` | 256 | Larger samples are refused |
+  | `max_sample_mb` | 0 (no limit) | Larger samples are refused. With no limit YEMU still checks the VM has room for the sample plus 512 MB before copying it. YARA maps the file instead of reading it, so the sample's size doesn't count against `parser_memory_mb` |
   | `max_events` | 20000 | Behaviour events stored per analysis |
   | `max_pcap_mb` | 200 | Larger captures aren't copied back to the host |
 

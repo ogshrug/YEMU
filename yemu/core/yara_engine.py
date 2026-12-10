@@ -218,7 +218,8 @@ class YaraEngine:
             return False
 
     HEADER = re.compile(r'^(\w+)\s+(?:\[(.*?)\]\s+)?(\S+)$')
-    META_PAIR = re.compile(r'(\w+)=("(?:[^"\\]|\\.)*"|[^,]*)')
+    # yara 4.x prints numeric meta as `score =25` (a space before the =), strings as `description="..."`
+    META_PAIR = re.compile(r'(\w+)\s*=("(?:[^"\\]|\\.)*"|[^,]*)')
 
     def parse_yara_cli_output(self, output):
         """
