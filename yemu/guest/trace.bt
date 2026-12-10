@@ -1,0 +1,136 @@
+// YEMU's eBPF tracer for Linux guests: the sample's syscalls, and those of everything it starts, without ptrace.
+// kprobes on the x86-64 syscall entry points: each gets the syscall's saved registers (struct pt_regs) in arg0, read
+// at their fixed offsets (di 112, si 104, dx 96, r10 56, orig_ax 120), so this needs no kernel headers and doesn't
+// depend on how the kernel's BTF names the wrappers' parameter ("regs" on 6.x, "__unused" on some of 7.0's).
+//
+// $1 is a number, secret until the run starts and above any PID: the process that calls kill($1, 0) becomes the root
+// of the traced tree (the launcher does, then execs the sample), which works in any PID namespace. Each printf is one
+// record,
+//   <kind> <pid> <tid> <ns> <nr> <n1> <n2> <n3> :: <string>
+// and `bpftrace -f json` writes each as one JSON object, so a file name with a newline in it can't forge another.
+// yemu/core/ebpf_trace.py turns the records into strace's format for YEMU's parser. <nr> is the syscall number.
+// Kinds: T clock (n1 = boot ns, string = epoch), P root adopted, C child (n1 = its pid), X exit, E syscall entry,
+// A argv[n1] of the last execve, S the second path of the last entry, R return value (n1) of the last entry.
+
+BEGIN { printf("T 0 0 0 0 %llu 0 0 :: %s\n", nsecs, strftime("%s.%f", nsecs)); }
+END { clear(@t); }
+
+kprobe:__x64_sys_kill /!@t[pid] && *(int64 *)(arg0 + 112) == $1 && *(int64 *)(arg0 + 104) == 0/ {
+  @t[pid] = 1;
+  printf("P %d %d %llu 0 0 0 0 :: \n", pid, tid, nsecs);
+}
+
+// a new process (not a new thread) of a traced one is traced too
+kfunc:vmlinux:wake_up_new_task /@t[pid] && (uint64)args.p->tgid != pid/ {
+  @t[args.p->tgid] = 1;
+  printf("C %d %d %llu 0 %d 0 0 :: \n", pid, tid, nsecs, args.p->tgid);
+}
+kfunc:vmlinux:do_exit /@t[pid] && pid == tid/ {
+  delete(@t[pid]);
+  printf("X %d %d %llu 0 %d 0 0 :: \n", pid, tid, nsecs, args.code);
+}
+
+kprobe:__x64_sys_execve /@t[pid]/ {
+  $r = arg0;
+  printf("E %d %d %llu 59 0 0 0 :: %s\n", pid, tid, nsecs, str(uptr(*(int64 *)($r + 112))));
+  $a = (uint64 *)uptr(*(int64 *)($r + 104));
+  $i = 0;
+  unroll (24) {
+    $p = *($a + $i);
+    if ($p != 0) { printf("A %d %d %llu 59 %d 0 0 :: %s\n", pid, tid, nsecs, $i, str(uptr($p))); $i++; }
+  }
+}
+kprobe:__x64_sys_execveat /@t[pid]/ {
+  $r = arg0;
+  printf("E %d %d %llu 322 0 0 %d :: %s\n", pid, tid, nsecs, *(int64 *)($r + 112), str(uptr(*(int64 *)($r + 104))));
+  $a = (uint64 *)uptr(*(int64 *)($r + 96));
+  $i = 0;
+  unroll (24) {
+    $p = *($a + $i);
+    if ($p != 0) { printf("A %d %d %llu 322 %d 0 0 :: %s\n", pid, tid, nsecs, $i, str(uptr($p))); $i++; }
+  }
+}
+
+// a path first: open(path, flags, mode), creat(path, mode), mkdir(path, mode), chmod(path, mode), chdir, unlink, rmdir
+kprobe:__x64_sys_open, kprobe:__x64_sys_creat, kprobe:__x64_sys_mkdir,
+kprobe:__x64_sys_chmod, kprobe:__x64_sys_chdir, kprobe:__x64_sys_unlink,
+kprobe:__x64_sys_rmdir /@t[pid]/ {
+  $r = arg0;
+  printf("E %d %d %llu %d %d %d 0 :: %s\n", pid, tid, nsecs, *(int64 *)($r + 120), *(int64 *)($r + 104), *(int64 *)($r + 96), str(uptr(*(int64 *)($r + 112))));
+}
+// a directory fd (n3), then a path: openat(.., flags, mode), unlinkat(.., flags), mkdirat(.., mode), fchmodat(.., mode)
+kprobe:__x64_sys_openat, kprobe:__x64_sys_unlinkat, kprobe:__x64_sys_mkdirat,
+kprobe:__x64_sys_fchmodat, kprobe:__x64_sys_fchmodat2 /@t[pid]/ {
+  $r = arg0;
+  printf("E %d %d %llu %d %d %d %d :: %s\n", pid, tid, nsecs, *(int64 *)($r + 120), *(int64 *)($r + 96), *(int64 *)($r + 56), *(int64 *)($r + 112),
+         str(uptr(*(int64 *)($r + 104))));
+}
+kprobe:__x64_sys_openat2 /@t[pid]/ {
+  $r = arg0;
+  $how = (uint64 *)uptr(*(int64 *)($r + 96));
+  printf("E %d %d %llu 437 %d %d %d :: %s\n", pid, tid, nsecs, *$how, *($how + 1), *(int64 *)($r + 112), str(uptr(*(int64 *)($r + 104))));
+}
+
+// a file descriptor: which files a process writes to, and when it lets go of them
+kprobe:__x64_sys_write, kprobe:__x64_sys_pwrite64, kprobe:__x64_sys_writev,
+kprobe:__x64_sys_close /@t[pid]/ {
+  $r = arg0;
+  printf("E %d %d %llu %d %d 0 0 :: \n", pid, tid, nsecs, *(int64 *)($r + 120), *(int64 *)($r + 112));
+}
+
+// two paths: rename(old, new), link(old, new), symlink(target, path)
+kprobe:__x64_sys_rename, kprobe:__x64_sys_link, kprobe:__x64_sys_symlink /@t[pid]/ {
+  $r = arg0;
+  printf("E %d %d %llu %d 0 0 0 :: %s\n", pid, tid, nsecs, *(int64 *)($r + 120), str(uptr(*(int64 *)($r + 112))));
+  printf("S %d %d %llu %d 0 0 0 :: %s\n", pid, tid, nsecs, *(int64 *)($r + 120), str(uptr(*(int64 *)($r + 104))));
+}
+// renameat(2) and linkat: (olddirfd, old, newdirfd, new)
+kprobe:__x64_sys_renameat, kprobe:__x64_sys_renameat2, kprobe:__x64_sys_linkat /@t[pid]/ {
+  $r = arg0;
+  printf("E %d %d %llu %d 0 0 %d :: %s\n", pid, tid, nsecs, *(int64 *)($r + 120), *(int64 *)($r + 112), str(uptr(*(int64 *)($r + 104))));
+  printf("S %d %d %llu %d 0 0 %d :: %s\n", pid, tid, nsecs, *(int64 *)($r + 120), *(int64 *)($r + 96), str(uptr(*(int64 *)($r + 56))));
+}
+// symlinkat(target, newdirfd, path)
+kprobe:__x64_sys_symlinkat /@t[pid]/ {
+  $r = arg0;
+  printf("E %d %d %llu 266 0 0 0 :: %s\n", pid, tid, nsecs, str(uptr(*(int64 *)($r + 112))));
+  printf("S %d %d %llu 266 0 0 %d :: %s\n", pid, tid, nsecs, *(int64 *)($r + 104), str(uptr(*(int64 *)($r + 96))));
+}
+
+// the socket address as 24 byte values: family, port, then an IPv4 address or (from byte 8) an IPv6 one
+kprobe:__x64_sys_connect /@t[pid]/ {
+  $r = arg0;
+  $b = (uint8 *)uptr(*(int64 *)($r + 104));
+  printf("E %d %d %llu 42 %d %d 0 :: %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
+    pid, tid, nsecs, *(int64 *)($r + 112), *(int64 *)($r + 96),
+    *($b), *($b + 1), *($b + 2), *($b + 3), *($b + 4), *($b + 5), *($b + 6), *($b + 7),
+    *($b + 8), *($b + 9), *($b + 10), *($b + 11), *($b + 12), *($b + 13), *($b + 14), *($b + 15),
+    *($b + 16), *($b + 17), *($b + 18), *($b + 19), *($b + 20), *($b + 21), *($b + 22), *($b + 23));
+}
+// the start of each datagram, as \x escapes: enough for the question of a DNS query
+kprobe:__x64_sys_sendto /@t[pid]/ {
+  $r = arg0;
+  printf("E %d %d %llu 44 %d %d 0 :: %rx\n", pid, tid, nsecs, *(int64 *)($r + 112), *(int64 *)($r + 96), buf(uptr(*(int64 *)($r + 104)), 128));
+}
+// sendmsg and sendmmsg (glibc's resolver): the first buffer of the first message
+kprobe:__x64_sys_sendmsg, kprobe:__x64_sys_sendmmsg /@t[pid]/ {
+  $r = arg0;
+  $msg = (uint64 *)uptr(*(int64 *)($r + 104));
+  $iov = (uint64 *)uptr(*($msg + 2));
+  printf("E %d %d %llu %d %d %d 0 :: %rx\n", pid, tid, nsecs, *(int64 *)($r + 120), *(int64 *)($r + 112), *($iov + 1),
+         buf(uptr(*$iov), 128));
+}
+
+kretprobe:__x64_sys_execve, kretprobe:__x64_sys_execveat, kretprobe:__x64_sys_open,
+kretprobe:__x64_sys_openat, kretprobe:__x64_sys_openat2, kretprobe:__x64_sys_creat,
+kretprobe:__x64_sys_write, kretprobe:__x64_sys_pwrite64, kretprobe:__x64_sys_writev,
+kretprobe:__x64_sys_close, kretprobe:__x64_sys_chdir, kretprobe:__x64_sys_unlink,
+kretprobe:__x64_sys_unlinkat, kretprobe:__x64_sys_rmdir, kretprobe:__x64_sys_mkdir,
+kretprobe:__x64_sys_mkdirat, kretprobe:__x64_sys_chmod, kretprobe:__x64_sys_fchmodat,
+kretprobe:__x64_sys_fchmodat2, kretprobe:__x64_sys_rename, kretprobe:__x64_sys_renameat,
+kretprobe:__x64_sys_renameat2, kretprobe:__x64_sys_link, kretprobe:__x64_sys_linkat,
+kretprobe:__x64_sys_symlink, kretprobe:__x64_sys_symlinkat, kretprobe:__x64_sys_connect,
+kretprobe:__x64_sys_sendto, kretprobe:__x64_sys_sendmsg, kretprobe:__x64_sys_sendmmsg
+/@t[pid]/ {
+  printf("R %d %d %llu 0 %d 0 0 :: \n", pid, tid, nsecs, retval);
+}

@@ -86,6 +86,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "capa": True,
         "capa_timeout": 600,  # seconds; big programs take minutes to disassemble
         "capa_memory_mb": 4096,
+        # Linux guests: how the sample's syscalls are followed. "ebpf" (bpftrace) is invisible to the sample, which
+        # strace's ptrace is not (TracerPid); "auto" uses it when the guest has bpftrace 0.20 or newer
+        "tracer": "auto",
         "run_as_root": False,  # run samples as root in the guest instead of the analyst account
         # Windows guests: Microsoft Defender's real-time protection, and whether it may scan (and quarantine) the
         # sample; both off by default so it can't remove the sample before it runs
@@ -202,6 +205,7 @@ disk_diff = true            # compare the guest's files before and after; copy o
 capa = true                 # capabilities of the sample's code, mapped to MITRE ATT&CK (PE and ELF files)
 capa_timeout = 600          # seconds; capa disassembles the sample, which takes minutes for big programs
 capa_memory_mb = 4096
+tracer = "auto"             # auto, ebpf or strace: eBPF (bpftrace) is invisible to the sample, ptrace is not
 run_as_root = false         # true: run samples as root in the guest (they can then tamper with the monitoring)
 windows_defender = false    # Windows guests: Defender's real-time protection on during the run
 windows_defender_scan = false  # Windows guests: Defender may scan (and quarantine) the sample
@@ -293,6 +297,7 @@ CHOICES = {
     ("fakenet", "unknown_names"): ("fake", "nxdomain"),
     ("fakenet", "tls"): ("close", "hold"),
     ("fakenet", "unknown_ips"): ("ask", "answer", "fail"),
+    ("analysis", "tracer"): ("auto", "ebpf", "strace"),
 }
 FAKENET_RANGES = {
     "dns_ttl": (0, 86400),

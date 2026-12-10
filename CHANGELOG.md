@@ -9,6 +9,12 @@
 - New settings: `[analysis].capa`, `capa_timeout` and `capa_memory_mb`. New dependency: `flare-capa`.
 - The release build's smoke test runs capa in the frozen worker.
 
+### Syscall tracing with eBPF (Linux guests)
+- Linux samples are traced with a bpftrace program instead of strace, so there's no ptrace for the sample to find (`TracerPid` is 0). It follows the sample and everything it starts, from the kernel.
+- Its records are turned into strace's format on the host and parsed by the same code, in the locked-down parser worker, so reports, scoring and exports don't change. Every field from the guest is checked; file names with quotes or newlines can't forge records.
+- New setting `[analysis].tracer` (`auto`, `ebpf`, `strace`). `auto` falls back to strace where the guest has no bpftrace 0.20+, BTF or `setpriv`. New VMs get `bpftrace`.
+- Samples are started through full paths to `setpriv` and `env`, so no PATH search shows up as failed execs.
+
 ## 0.9.17 (2026-12-10)
 
 ### Code signing (ready, not on yet)

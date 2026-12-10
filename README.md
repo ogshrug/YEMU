@@ -14,11 +14,11 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
         │
         ├─► revert VM to "clean-baseline" snapshot ─► start VM ─► wait for qemu-guest-agent
         │
-        ├─► inject sample into the guest ─► run as `analyst` under strace (Linux) or Procmon (Windows), + PCAP
+        ├─► inject sample into the guest ─► run as `analyst` under eBPF or strace (Linux) or Procmon (Windows), + PCAP
         │
         ├─► in-guest YARA scan of the sample's live processes
         │
-        ├─► collect strace / Procmon logs, PCAP ─► parse behaviour & network IOCs
+        ├─► collect eBPF / strace / Procmon logs, PCAP ─► parse behaviour & network IOCs
         │
         ├─► disk diff (file list before vs after) ─► copy out dropped programs ─► YARA + intel hash lookup
         │
@@ -37,6 +37,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | Rule sync (default: [YARA Forge](https://github.com/YARAHQ/yara-forge) core, refreshed weekly) | `yemu/core/yara_sync.py` |
 | App and rule update checks | `yemu/core/updates.py` |
 | strace / Procmon parsing | `yemu/core/behaviour_monitor.py` |
+| eBPF syscall tracer (bpftrace program, and its records as strace logs) | `yemu/guest/trace.bt`, `yemu/core/ebpf_trace.py` |
 | PCAP → IP and domain IOCs (scapy) | `yemu/core/network_capture.py` |
 | Disk diff and dropped programs | `yemu/core/disk_diff.py` |
 | Static analysis: ELF and PE headers, sections, imports, packers, embedded URLs and IPs | `yemu/core/static_info.py` |
@@ -51,7 +52,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 
 ### Scoring
 
-Only activity from the sample's own process tree (strace on Linux, Process Monitor on Windows) is scored. Background traffic from the guest OS shows up in the PCAP as IOCs, but it doesn't count.
+Only activity from the sample's own process tree (eBPF or strace on Linux, Process Monitor on Windows) is scored. Background traffic from the guest OS shows up in the PCAP as IOCs, but it doesn't count.
 
 | Finding | Points |
 |---|---|
@@ -99,6 +100,15 @@ For PE and ELF samples, YEMU runs Mandiant's [capa](https://github.com/mandiant/
 - The rules come from [capa-rules](https://github.com/mandiant/capa-rules) at the tag of the installed capa (they're released together). They're downloaded the first time they're needed (with `[rules].auto_update`) or with `yemu sync-rules`. `yemu doctor` shows whether they're ready.
 - Big programs take minutes to disassemble: `[analysis].capa_timeout` (default 600 s) stops it, and files over 64 MB are skipped. Set `[analysis].capa = false` to turn it off.
 
+#### Syscall tracing (eBPF)
+
+Linux samples are traced with an eBPF program ([bpftrace](https://github.com/bpftrace/bpftrace)) rather than strace. strace uses ptrace, which a sample can see (`TracerPid` in `/proc/self/status`, or a `ptrace(PTRACE_TRACEME)` that fails), and some malware stops when it does. The eBPF program watches from the kernel, so neither check shows anything.
+
+- It records the syscalls YEMU reads from strace: programs started, files written, renamed, linked, deleted and chmod-ed, connections and DNS queries, for the sample and every process it starts. The report is the same either way.
+- It needs bpftrace 0.20 or newer, an x86-64 guest whose kernel has BTF (`/sys/kernel/btf/vmlinux`), and `setpriv`. VMs made with `yemu vm create` from 0.9.19 on have bpftrace. Older VMs keep using strace until they're rebuilt, or until bpftrace is installed in the guest and the snapshot is retaken.
+- `[analysis].tracer`: `auto` (default) uses eBPF where the guest can run it and strace elsewhere, `ebpf` does the same but warns when it falls back, and `strace` always uses strace.
+- Strings (file names, arguments) are cut at 200 bytes; strace keeps 256. If the sample makes syscalls faster than the tracer can hand them over, some are lost, and the run says how many.
+
 ## Platform support
 
 | Host | CLI (`yemu`) | Real VM analysis | Desktop app |
@@ -115,7 +125,7 @@ YEMU has three VM backends. `[vm].backend = "auto"` (the default) picks the firs
 | `qemu` | Windows, Linux | Runs `qemu-system-x86_64` directly and talks to the guest agent over a local socket. Uses WHPX, KVM or TCG acceleration. Uses QEMU user-mode networking (`restrict=on` for analysis). Snapshots are qcow2 disk snapshots |
 | `mock` | any | Canned responses, so you can explore the UI and CLI without a hypervisor |
 
-Guests can be Linux (traced with strace) or Windows 11 (traced with Process Monitor). See "Preparing an analysis VM".
+Guests can be Linux (traced with eBPF, or strace where the guest has no bpftrace) or Windows 11 (traced with Process Monitor). See "Preparing an analysis VM".
 
 ## Installation
 
@@ -316,7 +326,7 @@ Every one gets an XFCE desktop that logs in by itself as `analyst`, so interacti
 The desktop app's **Prepare New VM** button runs the same flow:
 
 1. Downloads the distro's cloud image. It's cached, so the next VM reuses it.
-2. Builds a cloud-init seed. It creates the `analyst` account with a random password, turns off SSH password login, and installs `qemu-guest-agent`, `strace`, `tcpdump`, `yara` and the desktop. The guest logs the install to `/var/log/yemu-provision.log`, and YEMU stops with the failing step if one fails.
+2. Builds a cloud-init seed. It creates the `analyst` account with a random password, turns off SSH password login, and installs `qemu-guest-agent`, `strace`, `bpftrace`, `tcpdump`, `yara` and the desktop. The guest logs the install to `/var/log/yemu-provision.log`, and YEMU stops with the failing step if one fails.
 3. Boots the VM on a **NAT** network so the guest can install its tools (`yemu-provision` on libvirt, user-mode NAT on qemu).
 4. Moves the VM onto the **isolated** analysis network: `malware-analysis` with no `<forward>` on libvirt, or `restrict=on` on qemu. Then it checks that the VM can no longer reach the internet.
 5. Waits for the desktop to start, takes the `clean-baseline` snapshot and prints the `analyst` password. Interactive sessions set a fresh one each time.
@@ -361,7 +371,7 @@ Other VM commands: `yemu vm list`, `yemu vm start <name> [--console]`, `yemu vm 
 1. Create a VM in `virt-manager`, for example `ubuntu-clean`.
 2. Inside the guest, install and enable the agent and the monitoring tools:
    ```bash
-   sudo apt install -y qemu-guest-agent strace tcpdump yara
+   sudo apt install -y qemu-guest-agent strace bpftrace tcpdump yara
    sudo systemctl enable --now qemu-guest-agent
    ```
 3. Make sure the domain XML has the agent channel:
@@ -450,8 +460,9 @@ Some malware checks whether it's in a sandbox and does nothing if it is. YEMU ma
 - **Hardware names** (QEMU backend, `[qemu].disguise`): the firmware, system, board and chassis (SMBIOS) report an ordinary office PC with a serial that stays the same for each VM, the ACPI tables don't say `BOCHS`, and Windows guests' disk isn't `QEMU HARDDISK`. VMs created from 0.9.14 on also get an Intel network card address instead of QEMU's `52:54:00:...`. Existing VMs keep theirs, because a Linux guest's network configuration is tied to it.
 - **A user**: the mouse moves around the screen while the sample runs (`[analysis].simulate_user`), for samples that wait for input before doing anything.
 - **Time**: samples that sleep before acting can be given longer, per sample (`--wait`, **Run for**).
+- **No debugger**: Linux samples are traced with eBPF, so `TracerPid` is 0 and `ptrace(PTRACE_TRACEME)` works (see "Syscall tracing (eBPF)").
 
-What a determined sample can still see: Linux guests use virtio disks and network cards (vendor Red Hat), the CPU reports a hypervisor, and strace shows as the tracer in `/proc/self/status`. Running under a debugger-free monitor (eBPF) is on the roadmap.
+What a determined sample can still see: Linux guests use virtio disks and network cards (vendor Red Hat), the CPU reports a hypervisor, and the tracer (bpftrace, or strace) is in the process list.
 
 Each analysis ends with a **status**: `completed`, `failed` (the VM couldn't be prepared safely), `timeout`, or `manual` (interactive session). If YEMU was killed mid-run, the status is `interrupted`.
 
