@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.20 (2026-12-10)
 
 ### Online hash lookups (VirusTotal, MalwareBazaar)
 - New, off by default: look the sample's SHA-256 up on MalwareBazaar (with the abuse.ch Auth-Key) and VirusTotal (with its own API key). Only the hash is sent, never the file. Settings has a new **Online hash lookups** card, and the config a new `[enrichment]` section.
