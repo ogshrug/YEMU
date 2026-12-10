@@ -193,10 +193,10 @@ yemu config           # shows the effective settings
 | Section | Keys |
 |---|---|
 | `[vm]` | `backend` (`auto`/`libvirt`/`qemu`/`mock`), `default_vm`, `default_snapshot`, `agent_timeout` |
-| `[qemu]` | `bin_dir` (where QEMU is installed, if not on PATH), `accel` (`auto`/`whpx`/`kvm`/`hvf`/`tcg`), `extra_args` |
+| `[qemu]` | `bin_dir` (where QEMU is installed, if not on PATH), `accel` (`auto`/`whpx`/`kvm`/`hvf`/`tcg`), `extra_args`, `disguise` (default `true`: the guest sees an ordinary PC's firmware, board and disk names instead of QEMU's; see [Anti-evasion](#anti-evasion)) |
 | `[network]` | `name`, `allow_internet` (lets samples run on a libvirt NAT network; QEMU's NAT is always refused), `fake_internet` (default `true`: every DNS name resolves to `203.0.113.1` and every TCP connection is answered inside the guest, so the report shows the domains, HTTP requests, TLS server names and raw connections the sample tried; needs `python3` and `nft` in the guest) |
 | `[fakenet]` | What the fake internet answers; the desktop app's **Fake internet** page edits all of it. `answer_ip` and `unknown_names` (`fake`, or `nxdomain` so only listed names resolve), `dns_ttl`, `[[fakenet.dns_overrides]]` (`name` with wildcards, `ip`; an empty `ip` answers NXDOMAIN), `tcp_ports` (empty = every port), the default HTTP response (`http_status`, `http_content_type`, `http_headers`, `http_body`) and `[[fakenet.http_rules]]` (`host`/`path` wildcards, `status`, `content_type`, `body`; first match wins), `tls` (`close` or `hold`), `[[fakenet.banners]]` (`port`, `text` sent on connect, for SMTP/FTP-style protocols), `read_timeout`, `capture_bytes` (request payload kept in the log) and `max_log_mb`. Connections to any answer address count as the sample reaching out. Windows guests also have `unknown_ips` (a connection to a hard-coded address: `ask` in the desktop app, `answer` with the fake internet, or `fail`) and `relay_proxy` (`socks5://host:port`, `http://host:port` or `direct`: when set, the question also offers to send that one connection to the real internet through it; qemu backend only) |
-| `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits), `timeout`, `max_sample_mb`, `max_events`, `max_pcap_mb`, `disk_diff` (default `true`: compare the guest's files before and after the run; see [Disk changes](#disk-changes)), `isolate_parsers` (default `true`: the sample, guest logs and captures are parsed in a separate locked-down process; see the [threat model](docs/threat-model.md)), `parser_timeout` and `parser_memory_mb` (its limits), `run_as_root` (default `false`: samples run as the unprivileged `analyst`), `windows_defender` and `windows_defender_scan` (Windows guests: Defender's real-time protection, and whether it may scan the sample; both `false`, also on the Settings page and as `yemu analyze --defender on --defender-scan on`) |
+| `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits; per sample with `yemu analyze --wait` or the Analyze page's **Run for**), `simulate_user` (default `true`: move the guest's mouse while the sample runs), `timeout`, `max_sample_mb`, `max_events`, `max_pcap_mb`, `disk_diff` (default `true`: compare the guest's files before and after the run; see [Disk changes](#disk-changes)), `isolate_parsers` (default `true`: the sample, guest logs and captures are parsed in a separate locked-down process; see the [threat model](docs/threat-model.md)), `parser_timeout` and `parser_memory_mb` (its limits), `run_as_root` (default `false`: samples run as the unprivileged `analyst`), `windows_defender` and `windows_defender_scan` (Windows guests: Defender's real-time protection, and whether it may scan the sample; both `false`, also on the Settings page and as `yemu analyze --defender on --defender-scan on`) |
 | `[scoring]` | score weights and verdict thresholds |
 | `[rules]` | `sources` (one `[[rules.sources]]` table per rule set, see [YARA rules](#yara-rules)), `auto_update`, `update_interval_days`, `max_download_mb` (per source) |
 | `[intel]` | `enabled`, `feeds` (`feodo`, `threatfox`, `urlhaus`), `auth_key` (abuse.ch Auth-Key for ThreatFox and URLhaus; `YEMU_ABUSECH_KEY` overrides it), `auto_update`, `update_interval_hours`, `max_download_mb`. See [Threat intelligence](#threat-intelligence-abusech) |
@@ -375,7 +375,7 @@ yemu gui              # or: python main.py, or the yemu-gui launcher
 
 | Page | What it does |
 |---|---|
-| **Analyze** | Drag a file onto the drop zone (or click to browse), pick the VM and snapshot, and optionally turn on PCAP or an interactive console session. While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress next to a live log. When it finishes, a result card shows the score and verdict. |
+| **Analyze** | Drag a file onto the drop zone (or click to browse), pick the VM and snapshot, set how long it may run, and optionally turn on PCAP or an interactive console session. While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress next to a live log. When it finishes, a result card shows the score and verdict. |
 | **History** | Every analysis, with verdict counts, search by file name or ID, and a verdict filter. Double-click a row to open its report. |
 | **Report** | Score gauge and verdict. Hashes and times. Counts of YARA hits, processes, file operations and network IOCs. Tabs for the **process tree**, **YARA** matches (with matched strings), a filterable **behaviour** timeline (files, processes, network and, for Windows samples, registry), the **files** the sample changed, **network** IOCs, the **static** analysis of the file, and raw JSON. Export to PDF, JSON, a one-file HTML report, a STIX 2.1 bundle or a MISP event. |
 | **VMs** | Shows the backend and its acceleration, and each VM's state and snapshots. Create a VM (with live progress), start, stop, open its console, or delete it. |
@@ -397,6 +397,7 @@ yemu vm create ubuntu-clean                  # once
 yemu analyze sample.bin                      # uses [vm] defaults from config
 yemu analyze sample.bin --vm ubuntu-clean --snapshot clean-baseline --pcap
 yemu analyze sample.bin --backend mock --json
+yemu analyze slow.exe --wait 600                # let one sample run up to 10 minutes
 yemu reports                                  # recent analyses
 yemu report 12                                # one analysis + events, as JSON
 yemu export 12 --format html|stix|misp|json|pdf [-o FILE | -o -]   # default: the reports folder
@@ -424,6 +425,16 @@ yemu paths | yemu config [--init] | yemu doctor
 - **MISP**: an unpublished, organisation-only event (import it with *Add event from JSON* or the API): a `file` object for the sample, network attributes with `to_ids` set when the verdict isn't clean, dropped programs, YARA rules and the reasons.
 
 Only what the sample's own processes used becomes an indicator: PCAP-only traffic can be the guest OS's, and the fake internet's addresses aren't real. A fake-internet name with no process (Windows) counts when the sample's command lines contain it. URLs and IPs only written in the file are included but never marked for detection.
+
+#### Anti-evasion
+
+Some malware checks whether it's in a sandbox and does nothing if it is. YEMU makes the common checks harder to pass:
+
+- **Hardware names** (QEMU backend, `[qemu].disguise`): the firmware, system, board and chassis (SMBIOS) report an ordinary office PC with a serial that stays the same for each VM, the ACPI tables don't say `BOCHS`, and Windows guests' disk isn't `QEMU HARDDISK`. VMs created from 0.9.14 on also get an Intel network card address instead of QEMU's `52:54:00:...`. Existing VMs keep theirs, because a Linux guest's network configuration is tied to it.
+- **A user**: the mouse moves around the screen while the sample runs (`[analysis].simulate_user`), for samples that wait for input before doing anything.
+- **Time**: samples that sleep before acting can be given longer, per sample (`--wait`, **Run for**).
+
+What a determined sample can still see: Linux guests use virtio disks and network cards (vendor Red Hat), the CPU reports a hypervisor, and strace shows as the tracer in `/proc/self/status`. Running under a debugger-free monitor (eBPF) is on the roadmap.
 
 Each analysis ends with a **status**: `completed`, `failed` (the VM couldn't be prepared safely), `timeout`, or `manual` (interactive session). If YEMU was killed mid-run, the status is `interrupted`.
 

@@ -40,6 +40,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "bin_dir": "",  # folder with qemu-system-x86_64 / qemu-img; empty = PATH + usual dirs
         "accel": "auto",  # auto | whpx | kvm | hvf | tcg
         "extra_args": [],
+        "disguise": True,  # report a real PC's firmware, board and disk instead of QEMU's names
     },
     "network": {
         "name": "malware-analysis",
@@ -71,6 +72,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "analysis": {
         "execution_wait": 60,  # longest the sample runs; logs are collected as soon as everything it started exits
         "timeout": 900,  # hard limit for a whole analysis; the VM is powered off after it
+        "simulate_user": True,  # move the mouse while the sample runs (samples that wait for a user)
         "max_sample_mb": 0,  # refuse larger samples; 0: no limit (the VM's free space is still checked)
         "max_events": 20000,  # behaviour events stored per analysis (the rest are counted, not stored)
         "max_pcap_mb": 200,  # captures larger than this are not copied back to the host
@@ -144,6 +146,7 @@ agent_timeout = 300
 bin_dir = ""                # e.g. 'C:\Program Files\qemu'; empty = PATH + usual install dirs
 accel = "auto"              # auto | whpx | kvm | hvf | tcg
 extra_args = []
+disguise = true             # the guest sees a real PC's firmware, board and disk names, not QEMU's
 
 [network]
 name = "malware-analysis"
@@ -181,6 +184,7 @@ max_log_mb = 5
 [analysis]
 execution_wait = 60         # most seconds the sample runs; collection starts early once it exits
 timeout = 900               # seconds; the VM is powered off when it expires
+simulate_user = true        # move the mouse while the sample runs; some samples wait for a user
 max_sample_mb = 0           # refuse larger samples; 0 = no limit (YEMU still checks the VM has room)
 max_events = 20000
 max_pcap_mb = 200

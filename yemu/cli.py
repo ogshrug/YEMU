@@ -71,6 +71,9 @@ def cmd_analyze(args, cfg):
         print(f"Sample {problem}: {args.sample}", file=sys.stderr)
         return 2
 
+    if args.wait is not None and not 5 <= args.wait <= 86400:
+        print("--wait must be 5 to 86400 seconds.", file=sys.stderr)
+        return 2
     callback = _printer(quiet=args.json)
     for key, value in (("windows_defender", args.defender), ("windows_defender_scan", args.defender_scan)):
         if value is not None:
@@ -84,6 +87,7 @@ def cmd_analyze(args, cfg):
             guest_os=args.vm or cfg["vm"]["default_vm"],
             snapshot_name=args.snapshot or cfg["vm"]["default_snapshot"],
             run_pcap=args.pcap,
+            execution_wait=args.wait,
         )
         return analysis_id, await db.get_analysis_details(analysis_id) if analysis_id else None
 
@@ -608,6 +612,7 @@ def build_parser():
     p.add_argument("--vm", help="libvirt domain (default from config)")
     p.add_argument("--snapshot", help="snapshot to revert to (default from config)")
     p.add_argument("--pcap", action="store_true", help="capture guest traffic")
+    p.add_argument("--wait", type=int, metavar="SECONDS", help="most seconds the sample runs (default from config)")
     p.add_argument("--backend", choices=BACKENDS, help="override [vm].backend")
     p.add_argument("--json", action="store_true", help="print the analysis record as JSON")
     p.add_argument("--defender", choices=("on", "off"), help="Windows guests: Defender real-time protection")

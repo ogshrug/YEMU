@@ -257,7 +257,7 @@ class WindowsGuest:
         run.launched = asyncio.get_running_loop().time()
 
     async def wait_for_exit(self):
-        loop, wait = asyncio.get_running_loop(), self.orch.config["analysis"]["execution_wait"]
+        loop, wait = asyncio.get_running_loop(), self.run.execution_wait
         await asyncio.sleep(3)  # the task takes a moment to start the process
         while loop.time() < self.run.launched + wait and await self.tree_pids():
             await asyncio.sleep(3)

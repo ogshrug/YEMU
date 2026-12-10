@@ -4,6 +4,7 @@ import os
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QApplication,
     QCheckBox,
     QComboBox,
@@ -12,6 +13,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QProgressBar,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -116,6 +118,16 @@ class AnalyzePage(QWidget):
         vm_row.addWidget(refresh)
         form.addRow("VM", vm_row)
         form.addRow("Snapshot", self.snap_combo)
+        self.run_for = QSpinBox()
+        self.run_for.setRange(5, 86400)
+        self.run_for.setSuffix(" s")
+        self.run_for.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.run_for.setValue(int(self.ctx.config["analysis"]["execution_wait"]))
+        self.run_for.setToolTip(
+            "The most this sample runs. Logs are collected as soon as everything it started has exited. "
+            "Some samples sleep for minutes before doing anything."
+        )
+        form.addRow("Run for", self.run_for)
         ol.addLayout(form)
         self.pcap = QCheckBox("Capture network traffic (PCAP)")
         self.pcap.setChecked(True)
@@ -207,6 +219,7 @@ class AnalyzePage(QWidget):
 
         ctx.log.message.connect(self._on_message)
         ctx.backend_changed.connect(self.refresh_vms)
+        ctx.config_changed.connect(self._config_changed)
         self.refresh_vms()
         self._update_start()
 
@@ -257,6 +270,10 @@ class AnalyzePage(QWidget):
             self._update_start()
 
     # --- VMs ---
+    def _config_changed(self, *_):
+        if not self.ctx.analysis_running:  # Settings changed the default run length
+            self.run_for.setValue(int(self.ctx.config["analysis"]["execution_wait"]))
+
     def refresh_vms(self):
         backend = self.ctx.backend
         self.backend_note.setText(
@@ -339,6 +356,7 @@ class AnalyzePage(QWidget):
             snapshot_name=self.snap_combo.currentText(),
             run_gui=self.interactive.isChecked(),
             run_pcap=self.pcap.isChecked(),
+            execution_wait=self.run_for.value(),
         )
         self.ctx.bridge.call(coro, self._finished, self._crashed)
 

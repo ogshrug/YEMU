@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Anti-evasion
+- QEMU guests see an ordinary PC instead of QEMU: SMBIOS firmware, system, board and chassis strings with a per-VM serial, ACPI OEM ids that aren't `BOCHS`, and (Windows) a disk that isn't `QEMU HARDDISK`. New VMs get an Intel network card address; existing VMs keep theirs, because a Linux guest's network configuration is tied to it. `[qemu].disguise = false` turns it off.
+- The mouse moves while the sample runs (`[analysis].simulate_user`), for samples that wait for a user.
+- Run length per sample: `yemu analyze --wait SECONDS`, and **Run for** on the Analyze page.
+- Verified on the real VMs: the Linux guest's `/sys/class/dmi` and the Windows guest's `Win32_ComputerSystem`, `Win32_BIOS` and `Win32_DiskDrive` report the Dell names, and analyses on both still complete.
+
+## Unreleased
+
 ### Export
 - `yemu export <id> --format html|stix|misp|json|pdf`, and an Export menu on the report page.
 - HTML: one self-contained file with no scripts (a strict Content-Security-Policy).

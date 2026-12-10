@@ -137,6 +137,10 @@ class VMBackend(ABC):
     @abstractmethod
     async def wait_for_guest_agent(self, vm_name, timeout=300): ...
 
+    async def move_pointer(self, vm_name, x, y):
+        """Moves the guest's mouse to (x, y), each 0 to 32767 across the screen. False where it can't."""
+        return False
+
     @abstractmethod
     async def open_gui(self, vm_name): ...
 
