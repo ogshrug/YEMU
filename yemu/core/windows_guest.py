@@ -242,6 +242,7 @@ class WindowsGuest:
         )
         if capturing.strip() != "True":
             self.orch._notify_ui("Procmon's driver did not load; the sample's behaviour may be missing.", "WARN")
+        await self.orch._disk_manifest(run)
         program, arguments = launch(run.guest_sample)
         task = q(f"yemu-{secrets.token_hex(4)}")
         await self.ps(
@@ -378,3 +379,4 @@ class WindowsGuest:
         run.events = await orch._parse(
             "procmon", {"zip": local, "sample": run.guest_sample, "day": datetime.now().isoformat()}
         )
+        await orch._disk_diff(run)

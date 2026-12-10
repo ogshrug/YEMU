@@ -20,6 +20,8 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
         │
         ├─► collect strace / Procmon logs, PCAP ─► parse behaviour & network IOCs
         │
+        ├─► disk diff (file list before vs after) ─► copy out dropped programs ─► YARA + intel hash lookup
+        │
         └─► threat score + verdict ─► SQLite + JSON/PDF report ─► stop VM
 ```
 
@@ -35,6 +37,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | App and rule update checks | `yemu/core/updates.py` |
 | strace / Procmon parsing | `yemu/core/behaviour_monitor.py` |
 | PCAP → IP and domain IOCs (scapy) | `yemu/core/network_capture.py` |
+| Disk diff and dropped programs | `yemu/core/disk_diff.py` |
 | Scoring and verdict (weights set in config) | `yemu/core/threat_scorer.py` |
 | SQLite storage (`samples`, `analyses`, `events`, `iocs`) | `yemu/storage/db.py` |
 | JSON and PDF reports | `yemu/storage/report_store.py`, `yemu/core/report_generator.py` |
@@ -73,6 +76,12 @@ yemu calibrate run tests/corpus --search   # try weight sets and show the ones w
 ```
 
 When a YEMU update changes the default weights, weights you left at the old defaults move to the new ones. Weights you changed are kept (`[scoring].weights_version` records this).
+
+#### Disk changes
+
+Before the sample runs, YEMU lists the guest's files (path, size, times and inode). It lists them again after the run and compares the two inside the guest. This finds files that were created, modified or deleted, including ones written by processes the trace doesn't follow (services, scheduled tasks, BITS). On Linux it covers `/` plus `/tmp`, `/dev/shm`, `/var/tmp` and `/run/user`. On Windows it covers the user profiles, `ProgramData`, `Program Files`, `Windows\Temp` and the scheduled-task folders.
+
+New or modified programs and scripts are **dropped files**: ELF, PE (`MZ`) or `#!` files on Linux, and executables, DLLs and scripts by extension on Windows. Each one is hashed and copied back to `<data>/captures/<id>-dropped/<sha256>` (up to 20 per run, 16 MB each; bigger ones are listed and hashed, not copied). It's YARA-scanned in the locked-down parser process, and its hash is checked against the [threat intelligence](#threat-intelligence-abusech) lists. YARA matches and listed hashes in dropped files score like the sample's own. A dropped file on an abuse.ch list counts as known malware even if the sample is signed. The file list itself is shown in the report but isn't scored, because it includes the guest OS's own changes. Set `[analysis].disk_diff = false` to turn it off.
 
 ## Platform support
 
@@ -181,7 +190,7 @@ yemu config           # shows the effective settings
 | `[qemu]` | `bin_dir` (where QEMU is installed, if not on PATH), `accel` (`auto`/`whpx`/`kvm`/`hvf`/`tcg`), `extra_args` |
 | `[network]` | `name`, `allow_internet` (lets samples run on a libvirt NAT network; QEMU's NAT is always refused), `fake_internet` (default `true`: every DNS name resolves to `203.0.113.1` and every TCP connection is answered inside the guest, so the report shows the domains, HTTP requests, TLS server names and raw connections the sample tried; needs `python3` and `nft` in the guest) |
 | `[fakenet]` | What the fake internet answers; the desktop app's **Fake internet** page edits all of it. `answer_ip` and `unknown_names` (`fake`, or `nxdomain` so only listed names resolve), `dns_ttl`, `[[fakenet.dns_overrides]]` (`name` with wildcards, `ip`; an empty `ip` answers NXDOMAIN), `tcp_ports` (empty = every port), the default HTTP response (`http_status`, `http_content_type`, `http_headers`, `http_body`) and `[[fakenet.http_rules]]` (`host`/`path` wildcards, `status`, `content_type`, `body`; first match wins), `tls` (`close` or `hold`), `[[fakenet.banners]]` (`port`, `text` sent on connect, for SMTP/FTP-style protocols), `read_timeout`, `capture_bytes` (request payload kept in the log) and `max_log_mb`. Connections to any answer address count as the sample reaching out. Windows guests also have `unknown_ips` (a connection to a hard-coded address: `ask` in the desktop app, `answer` with the fake internet, or `fail`) and `relay_proxy` (`socks5://host:port`, `http://host:port` or `direct`: when set, the question also offers to send that one connection to the real internet through it; qemu backend only) |
-| `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits), `timeout`, `max_sample_mb`, `max_events`, `max_pcap_mb`, `isolate_parsers` (default `true`: the sample, guest logs and captures are parsed in a separate locked-down process; see the [threat model](docs/threat-model.md)), `parser_timeout` and `parser_memory_mb` (its limits), `run_as_root` (default `false`: samples run as the unprivileged `analyst`), `windows_defender` and `windows_defender_scan` (Windows guests: Defender's real-time protection, and whether it may scan the sample; both `false`, also on the Settings page and as `yemu analyze --defender on --defender-scan on`) |
+| `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits), `timeout`, `max_sample_mb`, `max_events`, `max_pcap_mb`, `disk_diff` (default `true`: compare the guest's files before and after the run; see [Disk changes](#disk-changes)), `isolate_parsers` (default `true`: the sample, guest logs and captures are parsed in a separate locked-down process; see the [threat model](docs/threat-model.md)), `parser_timeout` and `parser_memory_mb` (its limits), `run_as_root` (default `false`: samples run as the unprivileged `analyst`), `windows_defender` and `windows_defender_scan` (Windows guests: Defender's real-time protection, and whether it may scan the sample; both `false`, also on the Settings page and as `yemu analyze --defender on --defender-scan on`) |
 | `[scoring]` | score weights and verdict thresholds |
 | `[rules]` | `sources` (one `[[rules.sources]]` table per rule set, see [YARA rules](#yara-rules)), `auto_update`, `update_interval_days`, `max_download_mb` (per source) |
 | `[intel]` | `enabled`, `feeds` (`feodo`, `threatfox`, `urlhaus`), `auth_key` (abuse.ch Auth-Key for ThreatFox and URLhaus; `YEMU_ABUSECH_KEY` overrides it), `auto_update`, `update_interval_hours`, `max_download_mb`. See [Threat intelligence](#threat-intelligence-abusech) |

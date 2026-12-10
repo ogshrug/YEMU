@@ -234,3 +234,15 @@ def test_signer_name():
     assert signer_name('CN="Contoso, Ltd", O=Contoso') == "Contoso, Ltd"
     assert signer_name("O=Org, CN=Last") == "Last"
     assert signer_name("") == ""
+
+
+def test_a_signature_never_excuses_a_dropped_file():
+    itself = {"kind": "sha256", "seen_as": "is the sample itself"}
+    dropped = {"kind": "sha256", "seen_as": "dropped /tmp/.x"}
+    host = {"kind": "domain", "seen_as": "looked up evil.example"}
+    hf = threat_intel.hash_findings
+    assert hf([itself]) == {"intel_sample": True, "intel_signed": False}
+    assert hf([itself], "Simon Tatham") == {"intel_sample": False, "intel_signed": True}
+    assert hf([dropped], "Simon Tatham") == {"intel_sample": True, "intel_signed": False}
+    assert hf([itself, dropped], "Simon Tatham") == {"intel_sample": True, "intel_signed": False}
+    assert hf([host], "Simon Tatham") == {"intel_sample": False, "intel_signed": False}
