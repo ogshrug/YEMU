@@ -23,6 +23,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
         ├─► disk diff (file list before vs after) ─► copy out dropped programs ─► YARA + intel hash lookup
         │
         └─► threat score + verdict ─► SQLite + JSON/PDF report ─► stop VM
+                                     (export: HTML, STIX 2.1, MISP)
 ```
 
 | Stage | Module |
@@ -42,6 +43,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | Scoring and verdict (weights set in config) | `yemu/core/threat_scorer.py` |
 | SQLite storage (`samples`, `analyses`, `events`, `iocs`) | `yemu/storage/db.py` |
 | JSON and PDF reports | `yemu/storage/report_store.py`, `yemu/core/report_generator.py` |
+| HTML, STIX 2.1 and MISP export | `yemu/core/export.py` |
 | Per-user paths and settings | `yemu/paths.py`, `yemu/config.py` |
 | CLI and desktop app | `yemu/cli.py`, `yemu/gui/` (PySide6) |
 | Normalized report model (shared by the GUI, CLI and PDF) | `yemu/core/report_model.py` |
@@ -375,7 +377,7 @@ yemu gui              # or: python main.py, or the yemu-gui launcher
 |---|---|
 | **Analyze** | Drag a file onto the drop zone (or click to browse), pick the VM and snapshot, and optionally turn on PCAP or an interactive console session. While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress next to a live log. When it finishes, a result card shows the score and verdict. |
 | **History** | Every analysis, with verdict counts, search by file name or ID, and a verdict filter. Double-click a row to open its report. |
-| **Report** | Score gauge and verdict. Hashes and times. Counts of YARA hits, processes, file operations and network IOCs. Tabs for the **process tree**, **YARA** matches (with matched strings), a filterable **behaviour** timeline (files, processes, network and, for Windows samples, registry), the **files** the sample changed, **network** IOCs and raw JSON. Export to PDF or JSON. |
+| **Report** | Score gauge and verdict. Hashes and times. Counts of YARA hits, processes, file operations and network IOCs. Tabs for the **process tree**, **YARA** matches (with matched strings), a filterable **behaviour** timeline (files, processes, network and, for Windows samples, registry), the **files** the sample changed, **network** IOCs, the **static** analysis of the file, and raw JSON. Export to PDF, JSON, a one-file HTML report, a STIX 2.1 bundle or a MISP event. |
 | **VMs** | Shows the backend and its acceleration, and each VM's state and snapshots. Create a VM (with live progress), start, stop, open its console, or delete it. |
 | **YARA rules** | Built-in rules (read-only), your own rules and synced rule sets, in an editor with syntax highlighting. **Validate** compiles the rule, and saving also checks it. Synced sets are read-only, because each update replaces them. **Update now** re-syncs every configured source, and the panel shows each source's synced version and date. |
 | **Fake internet** | Everything the in-guest fake internet answers: the answer address or NXDOMAIN, per-domain DNS answers, which ports to answer, the default HTTP response and host/path rules, TLS behaviour, per-port banners (with SMTP, FTP, POP3, IMAP, SSH and IRC presets), timeouts and log limits. **Save** checks the settings first. |
@@ -398,6 +400,7 @@ yemu analyze sample.bin --backend mock --json
 yemu analyze a.exe b.exe c.exe --jobs 2         # two at a time (QEMU: the second runs on a clone)
 yemu reports                                  # recent analyses
 yemu report 12                                # one analysis + events, as JSON
+yemu export 12 --format html|stix|misp|json|pdf [-o FILE | -o -]   # default: the reports folder
 yemu list-vms
 yemu update [check | rules [--force] | app]  # app + rule updates
 yemu sync-rules [--package core|extended|full | --repo URL --branch BRANCH] [--ref TAG_OR_SHA]
@@ -420,6 +423,14 @@ yemu paths | yemu config [--init] | yemu doctor
 One VM can run more than one analysis at a time on the QEMU backend. The first run uses the VM itself, as before. While it's busy, a second run (from `yemu analyze --jobs N`, another `yemu analyze` or the desktop app) gets a throwaway clone, `<vm>.clone<n>`: a qcow2 overlay on a read-only export of the `clean-baseline` snapshot, on the restricted network, with its own ports and folder. It's deleted when the run ends. `[analysis].parallel` (1 to 16) caps how many runs of one VM go at once; `--jobs` raises it for that command.
 
 The snapshot is exported once, the first time a clone needs it (about as big as the VM's disk), and again only after the snapshot is retaken. Each clone needs the VM's RAM. Clones don't show in `yemu vm list`, and deleting a VM deletes any a killed run left behind. libvirt runs one analysis per VM at a time.
+
+#### Exports
+
+- **HTML**: one file with no scripts and nothing loaded from elsewhere (a strict Content-Security-Policy), safe to attach to a ticket.
+- **STIX 2.1**: a bundle with the sample (`file`), a `malware-analysis` (result, times, everything it touched), a `note` with the reasons, and, when the verdict isn't clean, `indicator`s for the addresses, names and URLs the sample used and the hashes of the sample and its dropped programs. Exporting the same analysis twice gives the same ids. It passes the OASIS `stix2-validator --strict`.
+- **MISP**: an unpublished, organisation-only event (import it with *Add event from JSON* or the API): a `file` object for the sample, network attributes with `to_ids` set when the verdict isn't clean, dropped programs, YARA rules and the reasons.
+
+Only what the sample's own processes used becomes an indicator: PCAP-only traffic can be the guest OS's, and the fake internet's addresses aren't real. A fake-internet name with no process (Windows) counts when the sample's command lines contain it. URLs and IPs only written in the file are included but never marked for detection.
 
 Each analysis ends with a **status**: `completed`, `failed` (the VM couldn't be prepared safely), `timeout`, or `manual` (interactive session). If YEMU was killed mid-run, the status is `interrupted`.
 

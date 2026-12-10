@@ -34,5 +34,5 @@ Planned work after 0.6.0, in priority order. Tick items off as they land and mov
 - [x] **Windows guest analysis.** A Procmon, Sysmon or ETW collection pipeline and parser (`BehaviourMonitor.parse_procmon_csv` is a stub today), and Windows guest provisioning on the QEMU backend.
 - [ ] **Hyper-V backend (opt-in, Windows hosts).** QEMU stays the default. Hyper-V adds saved-state checkpoints that restore in seconds (QEMU can't save RAM under WHPX) and a stronger boundary than QEMU's emulated devices. YEMU must enforce a Private virtual switch on every run, use PowerShell Direct and `Copy-VMFile` in place of the guest agent, and capture packets with `pktmon`.
 - [x] **Parallel analyses.** A job queue plus linked-clone VMs (qcow2 overlays on one baseline), so several samples run at once. (QEMU: clones per slot, `[analysis].parallel`, `yemu analyze --jobs`)
-- [ ] **Export and sharing.** HTML reports, plus STIX 2.1 and MISP export of IOCs and findings.
+- [x] **Export and sharing.** HTML reports, plus STIX 2.1 and MISP export of IOCs and findings. (0.9.12: `yemu export`, report page Export menu)
 - [ ] **Optional online enrichment.** VirusTotal and MalwareBazaar hash lookups, off by default, with API keys stored in config. (abuse.ch's network lists are already matched offline, see section 3.)

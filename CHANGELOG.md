@@ -8,6 +8,15 @@
 - Analyses are recorded under the VM's own name, not the clone's. Clones are hidden from `yemu vm list`, and deleting a VM removes clones a killed run left behind.
 - Verified on WHPX: two analyses of `ubuntu-clean` overlapped (one on the VM, one on `ubuntu-clean.clone1`) and both finished in 48 seconds, including the one-time snapshot export.
 
+## 0.9.12 (2026-12-10)
+
+### Export
+- `yemu export <id> --format html|stix|misp|json|pdf`, and an Export menu on the report page.
+- HTML: one self-contained file with no scripts (a strict Content-Security-Policy).
+- STIX 2.1: sample, malware-analysis, a note with the reasons, and indicators when the verdict isn't clean. Reproducible ids; passes `stix2-validator --strict` on real Linux and Windows runs.
+- MISP event: a file object, network attributes (`to_ids` when the verdict isn't clean), dropped programs, YARA rules and reasons. Loads in PyMISP.
+- Only the sample's own indicators are exported as indicators; guest OS traffic and the fake internet's addresses are left out.
+
 ## 0.9.11 (2026-12-10)
 
 ### Static analysis

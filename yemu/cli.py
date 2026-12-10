@@ -139,6 +139,33 @@ def cmd_analyze(args, cfg):
     return 0
 
 
+def cmd_export(args, cfg):
+    from yemu.core import export
+    from yemu.core.report_model import build_report
+
+    async def fetch(db):
+        details = await db.get_analysis_details(args.id)
+        events = await db.get_analysis_events(args.id) if details else []
+        return details, events
+
+    details, events = asyncio.run(_with_db(fetch, cfg))
+    if not details:
+        print(f"Analysis #{args.id} not found.", file=sys.stderr)
+        return 1
+    report = build_report(details, events)
+    if args.output == "-":
+        if args.format == "pdf":
+            print("A PDF can't be printed: give a file with --output.", file=sys.stderr)
+            return 2
+        print(export.export_text(report, args.format))
+        return 0
+    path = args.output or str(paths.reports_dir() / f"report_{args.id}{export.FORMATS[args.format]}")
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    export.write(report, args.format, path, details, events)
+    print(path)
+    return 0
+
+
 def cmd_reports(args, cfg):
     rows = asyncio.run(_with_db(lambda db: db.get_recent_analyses(limit=args.limit), cfg))
     if args.json:
@@ -629,6 +656,12 @@ def build_parser():
     p = sub.add_parser("report", help="print one analysis with its events as JSON")
     p.add_argument("id", type=int)
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("export", help="export one analysis as HTML, STIX 2.1, a MISP event, JSON or PDF")
+    p.add_argument("id", type=int)
+    p.add_argument("--format", "-f", choices=["html", "stix", "misp", "json", "pdf"], default="html")
+    p.add_argument("--output", "-o", help="file to write (default: the reports folder); - prints it")
+    p.set_defaults(func=cmd_export)
 
     p = sub.add_parser("list-vms", help="list VMs and snapshots (same as `yemu vm list`)")
     p.add_argument("--backend", choices=BACKENDS)
