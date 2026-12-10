@@ -199,3 +199,25 @@ async def test_a_listed_sample_is_malicious_end_to_end(tmp_path, feeds):
     assert details["verdict"] == "malicious"
     reasons = json.loads(details["scoring"])["findings"]["reasons"]
     assert any(r["kind"] == "intel" and "XorDDoS" in r["text"] for r in reasons)
+
+
+def test_status_reads_only_the_small_metadata(feeds, monkeypatch):
+    from pathlib import Path
+
+    threat_intel.update(_icfg())
+    read = []
+    real = Path.read_text
+
+    def spy(self, *a, **kw):
+        read.append(self.name)
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", spy)
+    status = threat_intel.feed_status(_icfg())
+    assert [f["count"] for f in status] == [1, 4, 1]
+    assert sorted(read) == ["feodo.meta.json", "threatfox.meta.json", "urlhaus.meta.json"]
+    read.clear()
+    # a lookup reads each list once, whatever the number of values
+    found = threat_intel.IntelIndex(_icfg()).lookup_many(["50.16.16.211", "evil-c2.example", "nothing.example"])
+    assert [len(v) for v in found.values()] == [1, 1, 0]
+    assert sorted(n for n in read if not n.endswith(".meta.json")) == ["feodo.json", "threatfox.json", "urlhaus.json"]

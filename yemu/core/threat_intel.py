@@ -175,6 +175,11 @@ def _feed_file(feed_id):
     return paths.data_dir() / "intel" / f"{feed_id}.json"
 
 
+def _meta_file(feed_id):
+    # the count and time, so status checks don't read a list (tens of MB) just to show them
+    return paths.data_dir() / "intel" / f"{feed_id}.meta.json"
+
+
 def feed_status(icfg):
     """One dict per configured feed: id, name, updated (epoch or None), count, and why it can't update (or "")."""
     out = []
@@ -186,9 +191,10 @@ def feed_status(icfg):
         if feed.needs_key and not auth_key(icfg):
             info["blocked"] = "needs an abuse.ch Auth-Key"
         try:
-            meta = json.loads(_feed_file(fid).read_text(encoding="utf-8"))
-            info.update(updated=meta["updated"], count=len(meta["indicators"]))
-        except (OSError, ValueError, KeyError):
+            meta = json.loads(_meta_file(fid).read_text(encoding="utf-8"))
+            if _feed_file(fid).is_file():
+                info.update(updated=float(meta["updated"]), count=int(meta["count"]))
+        except (OSError, ValueError, KeyError, TypeError):
             pass
         out.append(info)
     return out
@@ -241,11 +247,15 @@ def update(icfg, progress=None):
         except (IntelError, ValueError, zipfile.BadZipFile, csv.Error) as e:
             result["failed"].append((feed.name, str(e)))
             continue
-        path = _feed_file(status["id"])
-        path.parent.mkdir(parents=True, exist_ok=True)
-        partial = path.with_suffix(f".{os.getpid()}.part")
-        partial.write_text(json.dumps({"updated": time.time(), "indicators": indicators}), encoding="utf-8")
-        os.replace(partial, path)
+        now = time.time()
+        for path, content in (
+            (_feed_file(status["id"]), {"updated": now, "indicators": indicators}),
+            (_meta_file(status["id"]), {"updated": now, "count": len(indicators)}),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            partial = path.with_suffix(f".{os.getpid()}.part")
+            partial.write_text(json.dumps(content), encoding="utf-8")
+            os.replace(partial, path)
         result["updated"].append((feed.name, len(indicators)))
     return result
 
@@ -254,32 +264,50 @@ def update(icfg, progress=None):
 
 
 class IntelIndex:
+    """The downloaded lists. They are read one at a time when matching, and only the hits are kept: all of them
+    loaded at once take about 150 MB."""
+
     def __init__(self, icfg):
-        self.entries: dict[str, list[dict]] = {}
-        for status in feed_status(icfg):
-            try:
-                meta = json.loads(_feed_file(status["id"]).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            for indicator, info in meta.get("indicators", {}).items():
-                self.entries.setdefault(indicator, []).append({**info, "source": status["name"]})
+        status = feed_status(icfg)
+        self.feeds = [(f["name"], _feed_file(f["id"])) for f in status if f["count"]]
+        self.count = sum(f["count"] for f in status)
 
     def __len__(self):
-        return len(self.entries)
+        return self.count
+
+    def _find(self, keys):
+        found: dict[str, list[dict]] = {}
+        for name, path in self.feeds:
+            try:
+                indicators = json.loads(path.read_text(encoding="utf-8")).get("indicators", {})
+            except (OSError, ValueError):
+                continue
+            for key in keys:
+                if key in indicators:
+                    found.setdefault(key, []).append({**indicators[key], "source": name})
+            del indicators
+        return found
+
+    @staticmethod
+    def _key(value):
+        value = str(value).strip()
+        if ip := norm_ip(value):
+            return f"ip:{ip}"
+        if url := norm_url(value):
+            return f"url:{url}"
+        if len(value) in (32, 64) and all(c in "0123456789abcdefABCDEF" for c in value):
+            return f"{'sha256' if len(value) == 64 else 'md5'}:{value.lower()}"
+        domain = norm_domain(value)
+        return f"domain:{domain}" if domain else ""
+
+    def lookup_many(self, values):
+        """{value: matches} for bare IPs, domains, URLs or hashes, as typed; the lists are read once."""
+        keys = {value: self._key(value) for value in values}
+        found = self._find({k for k in keys.values() if k})
+        return {value: found.get(key, []) for value, key in keys.items()}
 
     def lookup(self, value):
-        """Matches for a bare IP, domain, URL or hash, as typed."""
-        value = str(value).strip()
-        candidates = []
-        if ip := norm_ip(value):
-            candidates.append(f"ip:{ip}")
-        elif url := norm_url(value):
-            candidates.append(f"url:{url}")
-        elif len(value) in (32, 64) and all(c in "0123456789abcdefABCDEF" for c in value):
-            candidates.append(f"{'sha256' if len(value) == 64 else 'md5'}:{value.lower()}")
-        elif domain := norm_domain(value):
-            candidates.append(f"domain:{domain}")
-        return [m for c in candidates for m in self.entries.get(c, [])]
+        return self.lookup_many([value])[value]
 
     def match_run(self, events, fakenet_rows=(), sha256="", ignore_ips=()):
         """Indicators of one analysis that are on a list: [{"indicator", "kind", "seen_as", "malware", ...}]."""
@@ -311,9 +339,10 @@ class IntelIndex:
         if sha256:
             see(f"sha256:{sha256.lower()}", "is the sample itself")
 
+        found = self._find(observed)
         matches = []
         for key, how in observed.items():
-            for info in self.entries.get(key, []):
+            for info in found.get(key, []):
                 kind, _, value = key.partition(":")
                 matches.append({"indicator": value, "kind": kind, "seen_as": how, **info})
         return matches
