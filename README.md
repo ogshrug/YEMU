@@ -222,7 +222,7 @@ yemu config           # shows the effective settings
 | `[enrichment]` | `malwarebazaar`, `virustotal` (both off by default), `virustotal_key` (`YEMU_VIRUSTOTAL_KEY` overrides it), `virustotal_min_detections`, `timeout`. See [Online hash lookups](#online-hash-lookups-virustotal-malwarebazaar) |
 | `[intel]` | `enabled`, `feeds` (`feodo`, `threatfox`, `urlhaus`), `auth_key` (abuse.ch Auth-Key for ThreatFox and URLhaus; `YEMU_ABUSECH_KEY` overrides it), `auto_update`, `update_interval_hours`, `max_download_mb`. See [Threat intelligence](#threat-intelligence-abusech) |
 | `[updates]` | `check_on_startup`, `include_prereleases`, `check_interval_hours` |
-| `[ui]` | `theme` (`system`/`light`/`dark`) |
+| `[ui]` | `theme` (`system`/`light`/`dark`), `accent` (`terracotta`/`deep-teal`/`violet`/`cyan`) |
 
 You can also edit all of these on the desktop app's **Settings** page. If `config.toml` can't be parsed, or a value has the wrong type or an unknown choice (for example `timeout = "900"` or `backend = "qemuu"`), YEMU stops with a `Config error:` naming the file and the key instead of running on defaults; `yemu paths` and `yemu config --init --force` still work so you can find or reset the file.
 
@@ -411,9 +411,9 @@ yemu gui              # or: python main.py, or the yemu-gui launcher
 | **VMs** | Shows the backend and its acceleration, and each VM's state and snapshots. Create a VM (with live progress), start, stop, open its console, or delete it. |
 | **YARA rules** | Built-in rules (read-only), your own rules and synced rule sets, in an editor with syntax highlighting. **Validate** compiles the rule, and saving also checks it. Synced sets are read-only, because each update replaces them. **Update now** re-syncs every configured source, and the panel shows each source's synced version and date. |
 | **Fake internet** | Everything the in-guest fake internet answers: the answer address or NXDOMAIN, per-domain DNS answers, which ports to answer, the default HTTP response and host/path rules, TLS behaviour, per-port banners (with SMTP, FTP, POP3, IMAP, SSH and IRC presets), timeouts and log limits. **Save** checks the settings first. |
-| **Settings** | Backend, default VM and snapshot, timeouts, QEMU folder and acceleration, the network-isolation override, theme, and the list of YARA rule sources (**Add source**, **Remove**). Also shows where data is stored, and **Run checks** runs `yemu doctor`. |
+| **Settings** | Backend, default VM and snapshot, timeouts, QEMU folder and acceleration, the network-isolation override, theme and accent colour, and the list of YARA rule sources (**Add source**, **Remove**). Also shows where data is stored, and **Run checks** runs `yemu doctor`. |
 
-Shortcuts: `Ctrl+O` opens a sample, and `Ctrl+1` to `Ctrl+6` switch pages. The theme follows the system light/dark setting unless you set one in Settings.
+Shortcuts: `Ctrl+O` opens a sample, and `Ctrl+1` to `Ctrl+6` switch pages. The theme follows the system light/dark setting unless you set one in Settings, where you can also pick one of four accent colours. The app uses the bundled Inter and JetBrains Mono fonts (SIL Open Font License).
 
 ![Analyze page, dark theme](docs/screenshots/analyze-dark.png)
 ![Analyze page, light theme](docs/screenshots/analyze-light.png)

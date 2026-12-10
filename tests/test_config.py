@@ -66,6 +66,7 @@ def test_template_uses_rule_sources():
         ('[qemu]\naccel = "hyperv"\n', "[qemu].accel = 'hyperv' is not one of"),
         ("[ui]\ntheme = 5\n", "[ui].theme must be a string, got 5"),
         ('[ui]\ntheme = "blue"\n', "[ui].theme = 'blue' is not one of system, light, dark"),
+        ('[ui]\naccent = "red"\n', "[ui].accent = 'red' is not one of terracotta, deep-teal, violet, cyan"),
         ('ui = "dark"\n', "[ui] must be a table"),
         ('[[rules.sources]]\nsource = "svn"\n', "[[rules.sources]] entry 1 must be a table with source"),
     ],

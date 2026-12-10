@@ -148,6 +148,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "ui": {
         "theme": "system",  # system | light | dark
+        "accent": "terracotta",  # terracotta | deep-teal | violet | cyan
     },
 }
 
@@ -280,6 +281,7 @@ check_interval_hours = 24
 
 [ui]
 theme = "system"            # system | light | dark
+accent = "terracotta"       # terracotta | deep-teal | violet | cyan
 """
 
 
@@ -311,6 +313,7 @@ CHOICES = {
     ("vm", "backend"): BACKENDS,
     ("qemu", "accel"): ("auto", "whpx", "kvm", "hvf", "tcg"),
     ("ui", "theme"): ("system", "light", "dark"),
+    ("ui", "accent"): ("terracotta", "deep-teal", "violet", "cyan"),
     ("fakenet", "unknown_names"): ("fake", "nxdomain"),
     ("fakenet", "tls"): ("close", "hold"),
     ("fakenet", "unknown_ips"): ("ask", "answer", "fail"),

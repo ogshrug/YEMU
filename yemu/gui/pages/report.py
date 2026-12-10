@@ -225,6 +225,8 @@ class ReportPage(QWidget):
         for i, key in enumerate(("SHA-256", "MD5", "Size", "Started", "Finished")):
             meta.addWidget(label(key, "Muted"), i, 0)
             val = label("", selectable=True)
+            if key in ("SHA-256", "MD5"):
+                val.setProperty("mono", True)
             meta.addWidget(val, i, 1)
             self.meta[key] = val
         copy = button("", "copy", "Flat")
@@ -594,7 +596,7 @@ class ReportPage(QWidget):
             where = m.get("process_name") if m.get("source") == "memory" else ""
             top = QTreeWidgetItem([m.get("rule", "?"), m.get("source", ""), desc or where])
             top.setForeground(0, red)
-            f = top.font(0)
+            f = theme.mono_font(top.font(0))
             f.setBold(True)
             top.setFont(0, f)
             if m.get("tags"):
