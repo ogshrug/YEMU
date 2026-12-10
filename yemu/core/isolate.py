@@ -44,6 +44,16 @@ def _yara_scan(args):
     return lambda: [YaraEngine._format_match(m) for m in rules.match(data=data)]
 
 
+def _static_info(args):
+    import mmap
+
+    from yemu.core import static_info
+
+    with open(args["target"], "rb") as f:  # mapped, like the YARA scan
+        data = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) if os.fstat(f.fileno()).st_size else b""
+    return lambda: static_info.analyse(data)
+
+
 def _pcap(args):
     from yemu.core.network_capture import HAVE_SCAPY, PcapReader, iocs_from_packets
 
@@ -95,7 +105,7 @@ def _procmon(args):
     return run
 
 
-TASKS = {"yara_scan": _yara_scan, "pcap": _pcap, "strace": _strace, "procmon": _procmon}
+TASKS = {"yara_scan": _yara_scan, "static_info": _static_info, "pcap": _pcap, "strace": _strace, "procmon": _procmon}
 
 
 def run_inline(task, args):

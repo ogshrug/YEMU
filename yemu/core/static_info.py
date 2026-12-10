@@ -112,7 +112,8 @@ def _elf(data, info):
                                  executable=bool(s["flags"] & 4)) for s in sections if s["name"]]  # fmt: skip
 
     by_name = {s["name"]: s for s in sections}
-    libraries, functions = [], []
+    libraries: list[str] = []
+    functions: list[str] = []
     dynamic, dynstr, dynsym = by_name.get(".dynamic"), by_name.get(".dynstr"), by_name.get(".dynsym")
     if dynamic and dynstr:
         entry = 16 if bits == 64 else 8
@@ -196,7 +197,8 @@ def _pe(data, info):
                 return s["rptr"] + rva - s["vaddr"]
         return None
 
-    libraries, functions = [], []
+    libraries: list[str] = []
+    functions: list[str] = []
     budget = 4 * MAX_FUNCTIONS  # thunks read in all: a crafted table can't walk the whole file
     if len(dirs) > 1 and dirs[1][0]:
         desc = at(dirs[1][0])
@@ -260,7 +262,7 @@ def _entropy(chunk):
     for value in bytes(chunk):
         counts[value] += 1
     total = len(chunk)
-    return round(-sum(c / total * math.log2(c / total) for c in counts if c), 2)
+    return round(abs(sum(c / total * math.log2(c / total) for c in counts if c)), 2)  # abs: no -0.0
 
 
 def _cstr(data, offset, limit=256):
@@ -280,7 +282,7 @@ def _indicators(chunk, whole_ips=True):
     """URLs, public IPv4 addresses and registry keys in the file's ASCII and UTF-16 strings. An IP counts inside a
     URL, with a port (1.2.3.4:443), or as a whole string (whole_ips; not for PE files, whose version numbers look
     the same: 6.0.0.0)."""
-    found = {"urls": [], "ips": [], "registry": []}
+    found: dict[str, list[str]] = {"urls": [], "ips": [], "registry": []}
     seen = set()
 
     def keep(kind, value):
@@ -305,3 +307,22 @@ def _indicators(chunk, whole_ips=True):
         for m in REGISTRY.finditer(text):
             keep("registry", m.group().decode("ascii").rstrip("\\ "))
     return found
+
+
+def add_findings(findings, info, max_functions=300):
+    """Adds the static analysis to a run's findings: a summary for the report (imports trimmed), the number of
+    strong signals for scoring, and a reason for each."""
+    if not info:
+        return
+    imports = info.get("imports") or {}
+    findings["static"] = {
+        **{k: v for k, v in info.items() if k != "imports"},
+        "imports": {
+            "libraries": imports.get("libraries", []),
+            "functions": imports.get("functions", [])[:max_functions],
+            "function_count": len(imports.get("functions", [])),
+        },
+    }
+    findings["static_signals"] = len(info.get("strong", []))
+    for text in info.get("strong", []):
+        findings.setdefault("reasons", []).append({"kind": "static", "text": f"The file: {text}"})

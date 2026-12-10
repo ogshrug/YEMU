@@ -1,6 +1,8 @@
 import random
 import struct
 
+import pytest
+
 from yemu.core import static_info
 
 
@@ -102,3 +104,32 @@ def test_malformed_input_never_raises():
                 bad[rng.randrange(len(bad))] = rng.randrange(256)
             info = static_info.analyse(bytes(bad))
             assert len(info["imports"]["functions"]) <= static_info.MAX_FUNCTIONS if "imports" in info else True
+
+
+@pytest.mark.asyncio
+async def test_static_analysis_in_a_run_report_and_pdf(tmp_path):
+    from yemu.core.orchestrator import Orchestrator
+    from yemu.core.report_generator import PDFGenerator
+    from yemu.core.report_model import build_report, static_rows
+    from yemu.core.vm_manager import MockVMManager
+    from yemu.storage.db import Database
+
+    sample = tmp_path / "bot"
+    sample.write_bytes(_elf(sections=False))
+    db = Database(str(tmp_path / "t.db"))
+    await db.connect()
+    try:
+        aid = await Orchestrator(db, vm_manager=MockVMManager()).run_analysis(str(sample), guest_os="mock-ubuntu")
+        details = await db.get_analysis_details(aid)
+        events = await db.get_analysis_events(aid)
+    finally:
+        await db.close()
+    report = build_report(details, events)
+    static = report["static"]
+    assert static["type"] == "ELF 64-bit x86-64 executable" and static["strong"]
+    assert ("Type", "ELF 64-bit x86-64 executable") in static_rows(static)
+    assert any(r["kind"] == "static" and "without section headers" in r["text"] for r in report["findings"])
+    assert details["file_type"] == "ELF 64-bit x86-64 executable"
+    pytest.importorskip("reportlab")
+    PDFGenerator(str(tmp_path / "r.pdf")).generate(details, events)
+    assert (tmp_path / "r.pdf").stat().st_size > 1000

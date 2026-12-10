@@ -21,9 +21,10 @@ Planned work after 0.6.0, in priority order. Tick items off as they land and mov
 - [x] **Fake network services.** Simulate DNS, HTTP and HTTPS inside the isolated network (INetSim-style) so samples reveal their C2 requests and second-stage downloads instead of just failing to connect.
 - [x] **Threat intelligence (abuse.ch).** Feodo Tracker, ThreatFox and URLhaus lists downloaded and matched locally against the sample's connections, the fake internet's DNS, HTTP and TLS logs, and the sample's hash. Scored and shown under "Why this verdict"; `yemu intel update/status/lookup` and a Settings section.
 - [x] **Disk diffing.** After each run, compare the guest disk against the `clean-baseline` snapshot to find dropped, modified and deleted files that strace doesn't attribute. (0.9.10: file lists before and after the run, compared in the guest; dropped programs copied out, YARA-scanned and looked up)
-- [ ] **Static analysis:**
-  - PE and ELF parsing: imports, sections, entropy, packer detection
-  - string extraction
+- [x] **Static analysis:** (0.9.11: `yemu/core/static_info.py`, in the locked-down worker; scored signals, embedded indicators looked up)
+  - [x] PE and ELF parsing: imports, sections, entropy, packer detection
+  - [x] string extraction (URLs, IPs, registry keys)
+  - [ ] capa capability detection, mapped to MITRE ATT&CK techniques
   - capa capability detection, mapped to MITRE ATT&CK techniques
 - [ ] **Anti-evasion.** Make run length configurable per sample, simulate user activity, and reduce obvious VM and strace artefacts.
 - [x] **Scoring calibration.** Build a labelled benign and malicious corpus. Tune the weights in `[scoring]` and `core/heuristics.py` against it, then keep the corpus as a regression test so score changes are measured. (0.9.9: 57 real traces in `tests/corpus`, `yemu calibrate`)

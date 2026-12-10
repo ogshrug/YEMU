@@ -48,6 +48,7 @@ class ThreatScorer:
         "threat_intel_network": 60,
         "threat_intel_sample": 70,
         "threat_intel_signed": 15,
+        "static_signal": 15,
         "suspicious_threshold": 30,
         "malicious_threshold": 70,
     }
@@ -89,6 +90,8 @@ class ThreatScorer:
             score += w["threat_intel_sample"]
         elif findings.get("intel_signed"):
             score += w["threat_intel_signed"]
+        # the file itself: code injection imports, an ELF without section headers, ... (at most two count)
+        score += min(findings.get("static_signals", 0), 2) * w["static_signal"]
 
         return min(100, score)
 

@@ -309,7 +309,7 @@ class IntelIndex:
     def lookup(self, value):
         return self.lookup_many([value])[value]
 
-    def match_run(self, events, fakenet_rows=(), sha256="", ignore_ips=(), dropped=None):
+    def match_run(self, events, fakenet_rows=(), sha256="", ignore_ips=(), dropped=None, embedded=None):
         """Indicators of one analysis that are on a list: [{"indicator", "kind", "seen_as", "malware", ...}]."""
         observed: dict[str, str] = {}  # indicator key -> how the sample used it
 
@@ -340,6 +340,17 @@ class IntelIndex:
             see(f"sha256:{sha256.lower()}", "is the sample itself")
         for digest, path in (dropped or {}).items():  # programs the run dropped (disk diff)
             see(f"sha256:{digest.lower()}", f"dropped {path}")
+        # written in the sample's file (static analysis); what it did with them, seen above, wins
+        for raw in (embedded or {}).get("urls", []):
+            if not (url := norm_url(raw)):
+                continue
+            see(f"url:{url}", f"contains the URL {url}")
+            host = norm_domain(urlsplit(url).hostname)
+            if host and not norm_ip(host):
+                see(f"domain:{host}", f"contains the domain {host}")
+        for raw in (embedded or {}).get("ips", []):
+            if (ip := norm_ip(raw)) and ip not in ignore:
+                see(f"ip:{ip}", f"contains the address {ip}")
 
         found = self._find(observed)
         matches = []

@@ -64,6 +64,26 @@ class PDFGenerator:
         elements.append(t)
         elements.append(Spacer(1, 24))
 
+        # The file itself (static analysis)
+        try:
+            static = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('static') or {}
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            static = {}
+        if static:
+            from yemu.core.report_model import static_rows
+
+            elements.append(Paragraph("File", self.styles['Heading2']))
+            for name, value in static_rows(static):
+                elements.append(Paragraph(f"<b>{escape(name)}:</b> {escape(str(value))}", self.styles['Normal']))
+            for text in static.get('signals', []):
+                scored = " (scored)" if text in static.get('strong', []) else ""
+                elements.append(Paragraph(f"Signal{scored}: {escape(text)}", self.styles['Normal']))
+            ind = static.get('indicators') or {}
+            for label_, key in (("URL", "urls"), ("IP address", "ips"), ("Registry key", "registry")):
+                for value in ind.get(key, [])[:40]:
+                    elements.append(Paragraph(f"{label_}: {escape(value)}", self.styles['Normal']))
+            elements.append(Spacer(1, 24))
+
         # YARA Matches
         elements.append(Paragraph("YARA Matches", self.styles['Heading2']))
         try:
