@@ -1,0 +1,23 @@
+name: guest tool pins
+
+# Process Monitor is replaced in place upstream; this fails when any pinned guest tool has changed
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e .
+      - name: Check the pinned downloads
+        run: python scripts/check_guest_pins.py

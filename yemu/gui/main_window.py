@@ -24,6 +24,7 @@ from yemu.gui.pages.report import ReportPage
 from yemu.gui.pages.rules import RulesPage
 from yemu.gui.pages.settings import SettingsPage
 from yemu.gui.pages.vms import VMsPage
+from yemu.gui.widgets import MessageBox
 
 NAV = [
     ("analyze", "Analyze"),
@@ -206,7 +207,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         if (
             self.ctx.analysis_running
-            and QMessageBox.question(
+            and MessageBox.question(
                 self, "Analysis running", "An analysis is still running. Quit anyway? The VM will be left running."
             )
             != QMessageBox.StandardButton.Yes

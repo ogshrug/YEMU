@@ -57,7 +57,8 @@ Out of scope: a malicious local user with access to the host account, and supply
 | Hash lookups reveal what you analyse | Off by default. Turned on, only the sample's SHA-256 goes to MalwareBazaar or VirusTotal, never the file; a hash of a targeted sample can still tell its author it was found, so leave them off for sensitive cases. Answers are untrusted: each field is type-checked and cut to 120 characters, and a failed lookup is only a warning. The VirusTotal key is masked when the config is printed. |
 | Tampered updates | App updates are downloaded only when the user confirms, and are verified against the release's `SHA256SUMS.txt`, whose Ed25519 signature must match the release key built into YEMU. Rule updates go through the same pinned, size-capped and zip-slip-safe sync as manual syncs. |
 | Guest credentials | Each VM gets a random console password, and SSH password login is off. YEMU only talks to the guest through the agent. |
-| Forged report content | Reports escape guest strings (the PDF uses ReportLab's `escape`). The GUI renders guest data as plain text, never HTML. Scoring only counts behaviour attributed to the sample's own process tree. |
+| Tampered guest tools | virtio-win, Process Monitor, YARA, the Visual C++ runtime and embeddable Python are pinned to one version and SHA-256, checked after every download and on every cached copy, before they go into a guest. |
+| Forged report content | Reports escape guest strings (the PDF uses ReportLab's `escape`). The GUI renders guest data as plain text, never HTML, and so do its message boxes (Qt would otherwise render text that looks like HTML). Scoring only counts behaviour attributed to the sample's own process tree. |
 
 ## Residual risks (what the analyst must manage)
 

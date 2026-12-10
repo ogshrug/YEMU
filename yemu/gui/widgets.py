@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
@@ -14,6 +15,39 @@ from PySide6.QtWidgets import (
 )
 
 from yemu.gui import theme
+
+_Button = QMessageBox.StandardButton
+
+
+class MessageBox:
+    """QMessageBox's static dialogs, but the text is always plain. Qt renders text that looks like HTML as rich text,
+    and these texts carry error messages, file names and guest output that can contain anything."""
+
+    @staticmethod
+    def _show(icon, parent, title, text, buttons, default=_Button.NoButton):
+        box = QMessageBox(icon, title, text, buttons, parent)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        if default != _Button.NoButton:
+            box.setDefaultButton(default)
+        box.exec()
+        clicked = box.clickedButton()
+        return box.standardButton(clicked) if clicked else _Button.NoButton
+
+    @staticmethod
+    def information(parent, title, text, buttons=_Button.Ok, default=_Button.NoButton):
+        return MessageBox._show(QMessageBox.Icon.Information, parent, title, text, buttons, default)
+
+    @staticmethod
+    def warning(parent, title, text, buttons=_Button.Ok, default=_Button.NoButton):
+        return MessageBox._show(QMessageBox.Icon.Warning, parent, title, text, buttons, default)
+
+    @staticmethod
+    def critical(parent, title, text, buttons=_Button.Ok, default=_Button.NoButton):
+        return MessageBox._show(QMessageBox.Icon.Critical, parent, title, text, buttons, default)
+
+    @staticmethod
+    def question(parent, title, text, buttons=_Button.Yes | _Button.No, default=_Button.NoButton):
+        return MessageBox._show(QMessageBox.Icon.Question, parent, title, text, buttons, default)
 
 
 def change_filter(proxy, apply):

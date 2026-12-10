@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLineEdit,
-    QMessageBox,
     QPlainTextEdit,
     QRadioButton,
     QScrollArea,
@@ -20,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from yemu import config as yemu_config
-from yemu.gui.widgets import button, card, label, page_header, show_status
+from yemu.gui.widgets import MessageBox, button, card, label, page_header, show_status
 
 BANNER_PRESETS = {
     "SMTP (25)": (25, "220 mail.example.com ESMTP Postfix\r\n"),
@@ -387,16 +386,16 @@ class FakenetPage(QWidget):
 
     def save(self):
         if self.ctx.analysis_running:
-            QMessageBox.information(self, "YEMU", "Wait for the running analysis to finish before changing settings.")
+            MessageBox.information(self, "YEMU", "Wait for the running analysis to finish before changing settings.")
             return
         try:
             fcfg = self.collect()
         except ValueError as e:
-            QMessageBox.warning(self, "YEMU", str(e))
+            MessageBox.warning(self, "YEMU", str(e))
             return
         problem = yemu_config.fakenet_problem(fcfg)
         if problem:
-            QMessageBox.warning(self, "YEMU", f"Not saved: {problem}.")
+            MessageBox.warning(self, "YEMU", f"Not saved: {problem}.")
             return
         c = copy.deepcopy(self.ctx.config)
         c["fakenet"] = fcfg
