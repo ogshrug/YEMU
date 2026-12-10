@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### The emu logo
+- YEMU has a logo: an emu whose head is the Y. The sidebar shows it next to the wordmark, in ink on light themes and sand on dark ones.
+- **Settings → About** shows the stacked logo, the version, the licences and a link to the project.
+- The window and taskbar icon is the app icon in the active accent colour, and changes with it. The `.exe`, installer, Start menu and Linux menu icons use the neutral ink icon.
+- HTML exports have the logo at the top, the brand colours, and hashes in a monospace font (still one file that loads nothing). PDF tables use the same colours.
+
 ## 0.9.23 (2026-12-11)
 
 ### New look
