@@ -1,10 +1,12 @@
 # Changelog
 
-## 0.9.20 (2026-12-10)
+## Unreleased
 
 ### Hardening
 - Every message box shows its text as plain text. Qt renders text that looks like HTML as rich text, and these carry error messages, file names and guest output.
 - The Windows guest tools (virtio-win, Process Monitor, YARA, the Visual C++ runtime, embeddable Python) are pinned to one version and SHA-256. A download or cached copy that doesn't match is refused or downloaded again. virtio-win and the Visual C++ runtime now come from versioned URLs. A weekly workflow checks that the pins still match upstream.
+
+## 0.9.20 (2026-12-10)
 
 ### Online hash lookups (VirusTotal, MalwareBazaar)
 - New, off by default: look the sample's SHA-256 up on MalwareBazaar (with the abuse.ch Auth-Key) and VirusTotal (with its own API key). Only the hash is sent, never the file. Settings has a new **Online hash lookups** card, and the config a new `[enrichment]` section.
