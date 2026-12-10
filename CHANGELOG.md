@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.13 (2026-12-10)
 
 ### Parallel analyses
 - A VM that's busy with an analysis can run more at once on the QEMU backend: each extra run gets a throwaway clone (a qcow2 overlay on a read-only export of the snapshot, restricted network, its own ports), deleted afterwards. `[analysis].parallel` (default 1, up to 16) sets how many; runs from other `yemu` processes and the desktop app share the slots.
