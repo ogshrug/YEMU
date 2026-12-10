@@ -259,7 +259,8 @@ class Orchestrator:
         # two runs on one VM would revert its disk under each other, including runs from another process
         lock, clone = lock_vm(guest_os), None
         slots = int(acfg.get("parallel", 1) or 1)
-        if lock is None and slots > 1 and self.vm_manager.supports_clones:
+        # not for manual sessions: a clone is removed as soon as the run returns, with the analyst still in it
+        if lock is None and slots > 1 and self.vm_manager.supports_clones and not run_gui:
             # the VM is busy: run on a throwaway clone of its snapshot instead, one per free slot
             for slot in range(1, slots):
                 lock = lock_vm(f"{guest_os}.clone{slot}")
@@ -274,7 +275,7 @@ class Orchestrator:
                     self._notify_ui(f"{guest_os} is busy; running on its clone {clone}.")
                     break
         if lock is None:
-            more = "" if slots > 1 else " To run more at once, raise [analysis].parallel."
+            more = " To run more at once, raise [analysis].parallel." if slots == 1 and not run_gui else ""
             self._notify_ui(f"{guest_os} is busy with another analysis; wait for it to finish.{more}", "CRITICAL")
             return None
         try:

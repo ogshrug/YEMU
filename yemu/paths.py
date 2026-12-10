@@ -102,7 +102,24 @@ def vm_storage_dir():
         return _ensure(data_dir() / "vms")
     import getpass
 
-    return _ensure(Path("/var/tmp") / f"yemu-{getpass.getuser()}")
+    return _private_shared(Path("/var/tmp") / f"yemu-{getpass.getuser()}")
+
+
+def _private_shared(path):
+    """A folder of ours in a world-writable place: anyone could have made it first, so make sure it's ours.
+    0711: QEMU under libvirt (another user) can reach files by name, but nobody else can list or change it."""
+    path.mkdir(mode=0o711, exist_ok=True)
+    st = os.lstat(path)
+    import stat
+
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():  # type: ignore[attr-defined,unused-ignore]
+        raise RuntimeError(
+            f"{path} is not a folder owned by you (someone else may have made it). "
+            "Remove it, or set YEMU_VM_DIR to a folder of your own."
+        )
+    if stat.S_IMODE(st.st_mode) & 0o022:
+        os.chmod(path, 0o711)
+    return path
 
 
 def images_dir():

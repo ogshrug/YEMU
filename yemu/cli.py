@@ -525,7 +525,7 @@ def cmd_config(args, cfg):
         print(f"{'Wrote' if written else 'Already exists (use --force to overwrite)'}: {path}")
         return 0 if written else 1
     print(f"# effective config (file: {paths.config_file()})")
-    print(json.dumps(cfg, indent=2))
+    print(json.dumps(yemu_config.redacted(cfg), indent=2))
     return 0
 
 

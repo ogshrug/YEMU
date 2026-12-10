@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Security and reliability fixes (from an audit of the whole app)
+- The real-internet relay no longer writes the proxy's user name and password into connection records, analysis events, reports, exports or the log: it shows `socks5://***@host:port`.
+- A sample can no longer stop the relay by sending an overlong line, and the relay logs at most 2000 connections per run.
+- Manual sessions never run on a parallel-run clone. The clone was removed as soon as the session started, with the analyst still in it; now a busy VM is reported as busy.
+- On Linux, the shared VM folder `/var/tmp/yemu-$USER` must be owned by you (otherwise YEMU stops and says so) and is kept at mode 711, so other users can't plant or change VM disks or read cloud-init seeds.
+- `yemu config` masks the abuse.ch Auth-Key and any proxy password.
+
 ## 0.9.14 (2026-12-10)
 
 ### Anti-evasion
