@@ -80,10 +80,13 @@ def build_bundle(py, ver):
     sample = ROOT / "build" / "smoke-sample.sh"
     sample.write_text("encrypt decrypt .locked\ncurl http://example.invalid\n", encoding="utf-8")
     print("+ yemu analyze (mock), parsers in the bundle's locked-down worker", flush=True)
-    out = subprocess.run(
+    done = subprocess.run(
         [str(bundle / f"yemu{exe}"), "analyze", str(sample), "--backend", "mock", "--pcap", "--json"],
-        check=True, env=env, capture_output=True, text=True,
-    ).stdout
+        env=env, capture_output=True, text=True,
+    )
+    if done.returncode not in (0, 3):  # 3: a malicious verdict (the mock's canned events), not a failure
+        sys.exit(f"smoke test: yemu analyze exited with {done.returncode}\n{done.stdout}\n{done.stderr}")
+    out = done.stdout
     rules = [m["rule"] for m in json.loads(json.loads(out)["yara_matches"] or "[]")]
     if not rules:  # the static scan runs in the worker: no match means it failed in the frozen build
         sys.exit(f"smoke test: no YARA match from the isolated static scan\n{out}")
