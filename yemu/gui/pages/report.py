@@ -453,6 +453,7 @@ class ReportPage(QWidget):
         colors = {
             "persistence": theme.VERDICT_COLORS["malicious"],
             "network": theme.VERDICT_COLORS["malicious"],
+            "intel": theme.VERDICT_COLORS["malicious"],
             "suspicious": theme.VERDICT_COLORS["suspicious"],
         }
         hits: dict[tuple, list[str]] = {}

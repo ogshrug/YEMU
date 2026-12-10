@@ -216,6 +216,43 @@ class SettingsPage(QWidget):
         upl.addLayout(cols)
         grid.addWidget(up_card, 2, 0, 1, 2)
 
+        # Threat intelligence
+        ti_card, til = card()
+        til.addWidget(label("Threat intelligence (abuse.ch)", "SectionTitle"))
+        til.addWidget(
+            label(
+                "Known-bad IPs, domains, URLs and malware hashes from abuse.ch are downloaded and checked on this "
+                "computer: nothing from an analysis is sent anywhere. Feodo Tracker needs no key; ThreatFox and "
+                "URLhaus need a free Auth-Key from auth.abuse.ch.",
+                "Muted",
+                wrap=True,
+            )
+        )
+        tcols = QHBoxLayout()
+        tform = QFormLayout()
+        self.intel_enabled = QCheckBox("Check every analysis against the lists")
+        self.intel_key = QLineEdit()
+        self.intel_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.intel_key.setPlaceholderText("abuse.ch Auth-Key (for ThreatFox and URLhaus)")
+        self.intel_auto = QCheckBox("Update the lists automatically")
+        self.intel_interval = _spin(1, 168, " hours")
+        tform.addRow("", self.intel_enabled)
+        tform.addRow("Auth-Key", self.intel_key)
+        tform.addRow("", self.intel_auto)
+        tform.addRow("Update every", self.intel_interval)
+        tright = QVBoxLayout()
+        self.intel_status = label("", wrap=True)
+        self.intel_update = button("Update lists now", "refresh")
+        self.intel_update.clicked.connect(self._update_intel)
+        tright.addWidget(self.intel_status)
+        tright.addWidget(self.intel_update)
+        tright.addStretch(1)
+        tcols.addLayout(tform, 1)
+        tcols.addSpacing(24)
+        tcols.addLayout(tright, 1)
+        til.addLayout(tcols)
+        grid.addWidget(ti_card, 3, 0, 1, 2)
+
         actions = QHBoxLayout()
         actions.addStretch(1)
         reset = button("Revert")
@@ -288,7 +325,50 @@ class SettingsPage(QWidget):
         self.rules_interval.setValue(int(r["update_interval_days"]))
         self.app_check.setChecked(bool(c["updates"]["check_on_startup"]))
         self.prerelease.setChecked(bool(c["updates"]["include_prereleases"]))
+        i = c["intel"]
+        self.intel_enabled.setChecked(bool(i["enabled"]))
+        self.intel_key.setText(i["auth_key"])
+        self.intel_auto.setChecked(bool(i["auto_update"]))
+        self.intel_interval.setValue(int(i["update_interval_hours"]))
+        self._show_intel_status()
         self._source_changed()
+
+    def _intel_form(self):
+        return {
+            **self.ctx.config["intel"],
+            "enabled": self.intel_enabled.isChecked(),
+            "auth_key": self.intel_key.text().strip(),
+            "auto_update": self.intel_auto.isChecked(),
+            "update_interval_hours": self.intel_interval.value(),
+        }
+
+    def _show_intel_status(self):
+        from yemu.core import threat_intel
+
+        lines = []
+        for f in threat_intel.feed_status(self._intel_form()):
+            state = f["blocked"] or f"{f['count']:,} indicators, updated {threat_intel.age_text(f['updated'])}"
+            lines.append(f"{f['name']}: {state}")
+        self.intel_status.setText("\n".join(lines))
+
+    def _update_intel(self):
+        from yemu.core import threat_intel
+
+        self.intel_update.setEnabled(False)
+        self.intel_status.setText("Downloading the lists...")
+
+        def done(result):
+            self.intel_update.setEnabled(True)
+            self._show_intel_status()
+            failed = "; ".join(f"{name}: {why}" for name, why in result["failed"])
+            show_status(self, f"Threat intelligence updated. {failed}".strip(), 8000)
+
+        def failed(error):
+            self.intel_update.setEnabled(True)
+            self._show_intel_status()
+            show_status(self, f"Threat intelligence update failed: {error}", 8000)
+
+        self.ctx.bridge.call_sync(threat_intel.update, self._intel_form(), on_result=done, on_error=failed)
 
     def _source_changed(self):
         custom = self.rule_source.currentData() == "repo"
@@ -396,6 +476,7 @@ class SettingsPage(QWidget):
         c["updates"].update(
             check_on_startup=self.app_check.isChecked(), include_prereleases=self.prerelease.isChecked()
         )
+        c["intel"] = self._intel_form()
         path = yemu_config.save(c)
         self.ctx.reload_config()
         show_status(self, f"Settings saved to {path}. Backend: {self.ctx.backend_label()}", 6000)

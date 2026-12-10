@@ -159,6 +159,7 @@ class _Run:
         self.static_matches = []
         self.memory_matches = []
         self.events = []
+        self.fakenet_rows = []  # what the fake internet answered: DNS names, HTTP requests, TLS names, connections
         self.dropped_events = 0
         self.keep_vm = False
         # per-run guest paths; random so a sample can't predict or pre-plant them
@@ -666,6 +667,7 @@ class Orchestrator:
             return
         with open(local, encoding="utf-8", errors="replace") as f:
             rows = [json.loads(line) for line in f if line.startswith("{")]
+        run.fakenet_rows = [dict(r) for r in rows if isinstance(r, dict)]
         events = [("network", r.pop("time", 0), "INFO", {"action": r.pop("kind", "tcp"), **r, "source": "fakenet"})
                   for r in rows]  # fmt: skip
         await self.db.add_events(run.analysis_id, events)
@@ -868,6 +870,35 @@ class Orchestrator:
             run.analysis_id, [("network", 0, "INFO", {"type": t, "value": v, "source": "pcap"}) for t, v in iocs]
         )
 
+    async def _threat_intel(self, run, findings):
+        """Adds abuse.ch matches (downloaded lists, checked locally) to the findings."""
+        icfg = self.config["intel"]
+        if not icfg["enabled"]:
+            return
+        from yemu.core import threat_intel
+
+        try:
+            index = await asyncio.to_thread(threat_intel.IntelIndex, icfg)
+            if not len(index):
+                return
+            matches = await asyncio.to_thread(
+                index.match_run,
+                run.events,
+                run.fakenet_rows,
+                sha256=run.sha256,
+                ignore_ips=fake_ips(self.config["fakenet"]),
+            )
+        except Exception as e:  # a broken list must never cost the verdict
+            self._notify_ui(f"Threat intelligence check failed: {e}", "WARN")
+            return
+        findings["intel_matches"] = matches
+        findings["intel_network"] = sum(m["kind"] not in ("sha256", "md5") for m in matches)
+        findings["intel_sample"] = any(m["kind"] in ("sha256", "md5") for m in matches)
+        for m in matches:
+            text = threat_intel.describe(m)
+            findings["reasons"].append({"kind": "intel", "text": text})
+            self._notify_ui(f"Threat intelligence: {text}", "WARN")
+
     async def _score_and_save(self, run, status):
         from yemu.core.threat_scorer import ThreatScorer, rule_scores
 
@@ -879,6 +910,7 @@ class Orchestrator:
             findings = await asyncio.to_thread(
                 heuristics.analyse, run.events, kind=run.kind, fake_ips=fake_ips(self.config["fakenet"])
             )
+            await self._threat_intel(run, findings)
             scorer = ThreatScorer(self.config["scoring"])
             score = scorer.compute({**findings, "yara_scores": list(rule_scores(yara_matches).values())})
             verdict = scorer.get_verdict(score)

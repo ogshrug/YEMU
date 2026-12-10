@@ -92,8 +92,19 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "suspicious_syscall": 20,
         "network_c2": 30,
         "file_persistence": 10,
+        "threat_intel_network": 40,  # the sample contacted an IP, domain or URL on an abuse.ch list
+        "threat_intel_sample": 70,  # the sample's own hash is on an abuse.ch list
         "suspicious_threshold": 30,
         "malicious_threshold": 70,
+    },
+    "intel": {
+        # known-bad indicators from abuse.ch, downloaded and matched locally (yemu/core/threat_intel.py)
+        "enabled": True,
+        "feeds": ["feodo", "threatfox", "urlhaus"],  # ThreatFox and URLhaus need auth_key
+        "auth_key": "",  # free at https://auth.abuse.ch; YEMU_ABUSECH_KEY overrides it
+        "auto_update": True,
+        "update_interval_hours": 24,
+        "max_download_mb": 200,
     },
     "rules": {
         # every source is synced into its own set and loaded; entries are
@@ -181,8 +192,21 @@ suspicious_syscall_each = 5
 suspicious_syscall = 20
 network_c2 = 30
 file_persistence = 10
+threat_intel_network = 40   # contacted an IP, domain or URL on an abuse.ch list
+threat_intel_sample = 70    # the sample's own hash is on an abuse.ch list
 suspicious_threshold = 30
 malicious_threshold = 70
+
+# Known-bad IPs, domains, URLs and hashes from abuse.ch, downloaded and matched on this machine (nothing from an
+# analysis is sent anywhere). Feodo Tracker needs no key; ThreatFox and URLhaus need a free Auth-Key from
+# https://auth.abuse.ch (or set YEMU_ABUSECH_KEY).
+[intel]
+enabled = true
+feeds = ["feodo", "threatfox", "urlhaus"]
+auth_key = ""
+auto_update = true
+update_interval_hours = 24
+max_download_mb = 200
 
 [rules]
 max_download_mb = 100       # per source
@@ -275,6 +299,11 @@ def _validate(cfg, path):
     problem = fakenet_problem(cfg["fakenet"])
     if problem:
         raise ConfigError(f"{path}: [fakenet] {problem}")
+    from yemu.core.threat_intel import FEEDS
+
+    unknown = [f for f in cfg["intel"]["feeds"] if f not in FEEDS]
+    if unknown:
+        raise ConfigError(f"{path}: [intel].feeds has unknown feeds {unknown}; known: {', '.join(FEEDS)}")
     for n, entry in enumerate(cfg["rules"]["sources"], 1):
         if not isinstance(entry, dict) or entry.get("source") not in SOURCES:
             raise ConfigError(

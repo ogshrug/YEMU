@@ -1,0 +1,335 @@
+"""
+Known-bad network indicators and payload hashes from abuse.ch, downloaded and matched on this machine: nothing
+from an analysis is ever sent anywhere.
+
+- Feodo Tracker: botnet command-and-control IPs (Emotet, QakBot, ...). Free, no key.
+- ThreatFox: IPs, domains, URLs and payload hashes linked to malware. Needs a free abuse.ch Auth-Key.
+- URLhaus: URLs serving malware. Needs the same Auth-Key.
+
+Get a key at https://auth.abuse.ch and put it in [intel].auth_key (or the YEMU_ABUSECH_KEY environment variable).
+abuse.ch only serves indicators from roughly the last six months.
+"""
+
+import csv
+import io
+import ipaddress
+import json
+import logging
+import os
+import time
+import zipfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urlsplit
+
+try:
+    import requests
+except ImportError:
+    requests = None  # type: ignore[assignment]
+
+from yemu import paths
+
+logger = logging.getLogger(__name__)
+USER_AGENT = "YEMU threat-intel updater"
+
+
+class IntelError(RuntimeError):
+    pass
+
+
+# --- normalising indicators ----------------------------------------------------------------------------------------
+
+
+def norm_ip(value):
+    try:
+        return str(ipaddress.ip_address(str(value).strip().strip("[]")))
+    except ValueError:
+        return ""
+
+
+def norm_domain(value):
+    value = str(value or "").strip().lower().rstrip(".")
+    return value if value and " " not in value and "/" not in value else ""
+
+
+def norm_url(value):
+    """scheme://host[:port]/path?query with the scheme and host lowercased; "" if it isn't an http(s) URL."""
+    try:
+        parts = urlsplit(str(value).strip())
+    except ValueError:
+        return ""
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return ""
+    host = parts.hostname.lower()
+    default = {"http": 80, "https": 443}[parts.scheme.lower()]
+    try:
+        port = f":{parts.port}" if parts.port and parts.port != default else ""
+    except ValueError:
+        return ""
+    query = f"?{parts.query}" if parts.query else ""
+    return f"{parts.scheme.lower()}://{host}{port}{parts.path or '/'}{query}"
+
+
+# --- feeds ---------------------------------------------------------------------------------------------------------
+
+
+def _parse_feodo(data):
+    for row in json.loads(data):
+        ip = norm_ip(row.get("ip_address"))
+        if ip:
+            seen = row.get("last_online") or row.get("first_seen") or ""
+            yield f"ip:{ip}", {"malware": row.get("malware") or "", "threat": "botnet C2", "seen": str(seen)[:10]}
+
+
+def _csv_rows(text):
+    """abuse.ch CSV: comment lines start with '#', the last of them names the columns."""
+    header, body = None, []
+    for line in text.splitlines():
+        if line.startswith("#"):
+            if "," in line:
+                header = line.lstrip("# ").strip()
+            continue
+        if line.strip():
+            body.append(line)
+    if not header:
+        raise IntelError("the feed has no column header")
+    columns = [c.strip().strip('"') for c in next(csv.reader([header]))]
+    for values in csv.reader(body, skipinitialspace=True):
+        yield dict(zip(columns, (v.strip() for v in values), strict=False))  # short rows: missing columns
+
+
+def _unzip_text(data):
+    if data[:2] != b"PK":
+        return data.decode("utf-8", "replace")
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        name = next((n for n in z.namelist() if n.endswith(".csv")), None)
+        if not name:
+            raise IntelError("the archive holds no CSV file")
+        return z.read(name).decode("utf-8", "replace")
+
+
+THREATFOX_TYPES = {"ip:port": "ip", "domain": "domain", "url": "url", "sha256_hash": "sha256", "md5_hash": "md5"}
+
+
+def _parse_threatfox(data):
+    for row in _csv_rows(_unzip_text(data)):
+        kind = THREATFOX_TYPES.get(row.get("ioc_type", ""))
+        value = row.get("ioc_value", "")
+        if kind == "ip":
+            value = norm_ip(value.rsplit(":", 1)[0] if value.count(":") == 1 else value)
+        elif kind == "domain":
+            value = norm_domain(value)
+        elif kind == "url":
+            value = norm_url(value)
+        elif kind in ("sha256", "md5"):
+            value = value.lower()
+        if kind and value:
+            yield (
+                f"{kind}:{value}",
+                {
+                    "malware": row.get("malware_printable") or row.get("fk_malware") or "",
+                    "threat": (row.get("threat_type") or "").replace("_", " "),
+                    "seen": (row.get("last_seen_utc") or row.get("first_seen_utc") or "")[:10],
+                },
+            )
+
+
+def _parse_urlhaus(data):
+    for row in _csv_rows(_unzip_text(data)):
+        url = norm_url(row.get("url", ""))
+        if url:  # only whole URLs: many sit on shared hosts (code hosting, file sharing) that aren't malicious
+            yield (
+                f"url:{url}",
+                {
+                    "malware": row.get("tags") or row.get("threat") or "",
+                    "threat": (row.get("threat") or "malware download").replace("_", " "),
+                    "seen": (row.get("last_online") or row.get("dateadded") or "")[:10],
+                },
+            )
+
+
+@dataclass(frozen=True)
+class Feed:
+    name: str
+    url: str  # {key} is replaced by the Auth-Key
+    needs_key: bool
+    parse: Callable
+
+
+FEEDS = {
+    "feodo": Feed("Feodo Tracker", "https://feodotracker.abuse.ch/downloads/ipblocklist.json", False, _parse_feodo),
+    "threatfox": Feed(
+        "ThreatFox", "https://threatfox-api.abuse.ch/v2/files/exports/{key}/full.csv.zip", True, _parse_threatfox
+    ),
+    "urlhaus": Feed("URLhaus", "https://urlhaus-api.abuse.ch/v2/files/exports/{key}/recent.csv", True, _parse_urlhaus),
+}
+
+
+def auth_key(icfg):
+    return os.environ.get("YEMU_ABUSECH_KEY") or icfg.get("auth_key", "")
+
+
+def _feed_file(feed_id):
+    return paths.data_dir() / "intel" / f"{feed_id}.json"
+
+
+def feed_status(icfg):
+    """One dict per configured feed: id, name, updated (epoch or None), count, and why it can't update (or "")."""
+    out = []
+    for fid in icfg.get("feeds", []):
+        feed = FEEDS.get(fid)
+        if not feed:
+            continue
+        info: dict[str, Any] = {"id": fid, "name": feed.name, "updated": None, "count": 0, "blocked": ""}
+        if feed.needs_key and not auth_key(icfg):
+            info["blocked"] = "needs an abuse.ch Auth-Key"
+        try:
+            meta = json.loads(_feed_file(fid).read_text(encoding="utf-8"))
+            info.update(updated=meta["updated"], count=len(meta["indicators"]))
+        except (OSError, ValueError, KeyError):
+            pass
+        out.append(info)
+    return out
+
+
+def update_due(icfg, now=None):
+    if not icfg.get("enabled") or not icfg.get("auto_update"):
+        return False
+    now = now or time.time()
+    stale = icfg.get("update_interval_hours", 24) * 3600
+    return any(not f["blocked"] and (not f["updated"] or now - f["updated"] > stale) for f in feed_status(icfg))
+
+
+def _download(url, max_bytes):
+    if requests is None:
+        raise IntelError("the requests package is not installed")
+    try:
+        with requests.get(url, stream=True, timeout=(15, 120), headers={"User-Agent": USER_AGENT}) as r:
+            if r.status_code in (401, 403):
+                raise IntelError("abuse.ch refused the Auth-Key")
+            r.raise_for_status()
+            chunks, size = [], 0
+            for chunk in r.iter_content(1 << 16):
+                size += len(chunk)
+                if size > max_bytes:
+                    raise IntelError(f"the download is larger than {max_bytes >> 20} MB")
+                chunks.append(chunk)
+            return b"".join(chunks)
+    except requests.RequestException as e:
+        # never show the URL: it carries the Auth-Key
+        raise IntelError(f"download failed ({type(e).__name__})") from None
+
+
+def update(icfg, progress=None):
+    """Download every configured feed that can be; returns {"updated": [(name, count)], "failed": [(name, why)]}."""
+    result: dict[str, list] = {"updated": [], "failed": []}
+    key = auth_key(icfg)
+    for status in feed_status(icfg):
+        feed = FEEDS[status["id"]]
+        if status["blocked"]:
+            result["failed"].append((feed.name, status["blocked"]))
+            continue
+        if progress:
+            progress(f"Downloading {feed.name}...")
+        try:
+            data = _download(feed.url.format(key=key), icfg.get("max_download_mb", 200) << 20)
+            indicators = dict(feed.parse(data))
+            if not indicators:
+                raise IntelError("the feed was empty")
+        except (IntelError, ValueError, zipfile.BadZipFile, csv.Error) as e:
+            result["failed"].append((feed.name, str(e)))
+            continue
+        path = _feed_file(status["id"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_suffix(f".{os.getpid()}.part")
+        partial.write_text(json.dumps({"updated": time.time(), "indicators": indicators}), encoding="utf-8")
+        os.replace(partial, path)
+        result["updated"].append((feed.name, len(indicators)))
+    return result
+
+
+# --- matching ------------------------------------------------------------------------------------------------------
+
+
+class IntelIndex:
+    def __init__(self, icfg):
+        self.entries: dict[str, list[dict]] = {}
+        for status in feed_status(icfg):
+            try:
+                meta = json.loads(_feed_file(status["id"]).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            for indicator, info in meta.get("indicators", {}).items():
+                self.entries.setdefault(indicator, []).append({**info, "source": status["name"]})
+
+    def __len__(self):
+        return len(self.entries)
+
+    def lookup(self, value):
+        """Matches for a bare IP, domain, URL or hash, as typed."""
+        value = str(value).strip()
+        candidates = []
+        if ip := norm_ip(value):
+            candidates.append(f"ip:{ip}")
+        elif url := norm_url(value):
+            candidates.append(f"url:{url}")
+        elif len(value) in (32, 64) and all(c in "0123456789abcdefABCDEF" for c in value):
+            candidates.append(f"{'sha256' if len(value) == 64 else 'md5'}:{value.lower()}")
+        elif domain := norm_domain(value):
+            candidates.append(f"domain:{domain}")
+        return [m for c in candidates for m in self.entries.get(c, [])]
+
+    def match_run(self, events, fakenet_rows=(), sha256="", ignore_ips=()):
+        """Indicators of one analysis that are on a list: [{"indicator", "kind", "seen_as", "malware", ...}]."""
+        observed: dict[str, str] = {}  # indicator key -> how the sample used it
+
+        def see(key, how):
+            observed.setdefault(key, how)
+
+        ignore = {norm_ip(ip) for ip in ignore_ips}
+        for ev in events:
+            if ev.get("type") == "network" and ev.get("action") == "connect":
+                ip = norm_ip(ev.get("dst_ip", ""))
+                if ip and ip not in ignore:
+                    see(f"ip:{ip}", f"connected to {ip}:{ev.get('dst_port', '?')}")
+        for row in fakenet_rows:
+            kind = row.get("kind") or row.get("action")
+            if kind == "dns" and (name := norm_domain(row.get("query"))):
+                see(f"domain:{name}", f"looked up {name}")
+            host = norm_domain((row.get("host") or "").split(":")[0]) if kind == "http" else ""
+            if host:
+                see(f"domain:{host}", f"sent an HTTP request to {host}")
+                if url := norm_url(f"http://{row['host']}{row.get('path') or '/'}"):
+                    see(f"url:{url}", f"requested {url}")
+            if kind == "tls" and (sni := norm_domain(row.get("sni"))):
+                see(f"domain:{sni}", f"opened a TLS connection to {sni}")
+            ip = norm_ip(row.get("dst_ip", ""))
+            if ip and ip not in ignore:
+                see(f"ip:{ip}", f"connected to {ip}:{row.get('dst_port', '?')}")
+        if sha256:
+            see(f"sha256:{sha256.lower()}", "is the sample itself")
+
+        matches = []
+        for key, how in observed.items():
+            for info in self.entries.get(key, []):
+                kind, _, value = key.partition(":")
+                matches.append({"indicator": value, "kind": kind, "seen_as": how, **info})
+        return matches
+
+
+def describe(match):
+    """One line for the report's "Why this verdict"."""
+    what = match["malware"] or match["threat"] or "malware"
+    threat = f" ({match['threat']})" if match.get("threat") and match["malware"] else ""
+    seen = f", last seen {match['seen']}" if match.get("seen") else ""
+    if match["kind"] in ("sha256", "md5"):
+        return f"The sample is known malware: {what}{threat} ({match['source']}{seen})"
+    return f"The sample {match['seen_as']}, a known {what} indicator{threat} ({match['source']}{seen})"
+
+
+def age_text(updated):
+    if not updated:
+        return "never"
+    return datetime.fromtimestamp(updated, timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")

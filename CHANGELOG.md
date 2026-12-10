@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### New
+- Threat intelligence from abuse.ch: Feodo Tracker (botnet C2 IPs, no key needed), ThreatFox (IPs, domains, URLs and payload hashes) and URLhaus (malware URLs) are downloaded and matched on your computer; nothing from an analysis is sent out. YEMU checks the addresses the sample connected to, the fake internet's DNS names, HTTP URLs and TLS names, and the sample's own SHA-256. Matches appear under "Why this verdict" and score +40 (network) or +70 (the sample itself is listed). ThreatFox and URLhaus need a free abuse.ch Auth-Key: **Settings → Threat intelligence**, `[intel].auth_key` or `YEMU_ABUSECH_KEY`. New commands: `yemu intel update`, `yemu intel status`, `yemu intel lookup`.
+
 ## 0.9.5 (2026-12-10)
 
 ### Security

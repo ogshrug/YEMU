@@ -28,6 +28,8 @@ class ThreatScorer:
         "suspicious_syscall": 20,
         "network_c2": 30,
         "file_persistence": 10,
+        "threat_intel_network": 40,
+        "threat_intel_sample": 70,
         "suspicious_threshold": 30,
         "malicious_threshold": 70,
     }
@@ -56,6 +58,12 @@ class ThreatScorer:
 
         if findings.get("syscall_alerts", 0) > 0:
             score += min(w["suspicious_syscall"], findings["syscall_alerts"] * w["suspicious_syscall_each"])
+
+        # abuse.ch lists: the sample contacted a known-bad indicator, or is itself known malware
+        if findings.get("intel_network", 0) > 0:
+            score += w["threat_intel_network"]
+        if findings.get("intel_sample"):
+            score += w["threat_intel_sample"]
 
         return min(100, score)
 

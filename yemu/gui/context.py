@@ -110,6 +110,25 @@ class AppContext(QObject):
             self.log(f"Automatic YARA rule update skipped: {e}", "WARN")
         if updates.app_check_due(self.config):
             self.check_app_update(silent=True)
+        self.update_intel_if_due()
+
+    def update_intel_if_due(self):
+        from yemu.core import threat_intel
+
+        if not threat_intel.update_due(self.config["intel"]):
+            return
+
+        def done(result):
+            for name, why in result["failed"]:
+                if "Auth-Key" not in why:  # a missing key is a choice, not a failure to report every start
+                    self.log(f"Automatic threat intelligence update failed for {name}: {why}", "WARN")
+
+        self.bridge.call_sync(
+            threat_intel.update,
+            self.config["intel"],
+            on_result=done,
+            on_error=lambda e: self.log(f"Automatic threat intelligence update failed: {e}", "WARN"),
+        )
 
     def sync_rules(self, automatic=False, progress=None, on_done=None, on_error=None):
         from yemu.core import updates

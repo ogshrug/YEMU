@@ -10,15 +10,16 @@ Planned work after 0.6.0, in priority order. Tick items off as they land and mov
 
 ## 2. Trust and hardening
 
-- [ ] **Code-sign the Windows builds** (installer and executables) so SmartScreen and Defender don't warn on first run.
+- [ ] **Code-sign the Windows builds** (installer and executables) so SmartScreen and Defender don't warn on first run. No paid certificate is planned; the free option is applying to the SignPath Foundation (open-source signing). Until then the builds stay unsigned, and the signed `SHA256SUMS.txt` is what users and the updater verify.
 - [x] **Isolate host-side parsers.** The YARA static scan of the sample, the strace archive, the Procmon log and the PCAP are parsed in a locked-down worker process (`yemu/core/isolate.py`): memory, CPU and file-size limits, no child processes, no new files or sockets on Linux, Low integrity on Windows, JSON results. See [docs/threat-model.md](docs/threat-model.md).
 - [x] **Supply-chain checks:** Dependabot (pip and GitHub Actions, weekly), CodeQL code scanning (Python and Actions, on every PR and weekly), a hash-pinned build lockfile (`packaging/build-requirements*.txt`, installed with `--require-hashes`), and a CycloneDX SBOM per platform attached to each release.
-- [ ] **Branch protection on `main`:** require a PR and green CI (lint, type checks and tests on both platforms).
+- [x] **Branch protection on `main`:** merges need a PR with lint and the four test jobs green; force-pushes and deletion are blocked.
 - [x] **Repository hygiene:** `.idea/` is untracked and ignored. The tool that flattened Markdown tables wasn't found (no reformat-on-save in the IDE settings) and hasn't struck since; `tests/test_docs.py` now fails if a table in the docs is broken.
 
 ## 3. Better detection
 
 - [x] **Fake network services.** Simulate DNS, HTTP and HTTPS inside the isolated network (INetSim-style) so samples reveal their C2 requests and second-stage downloads instead of just failing to connect.
+- [x] **Threat intelligence (abuse.ch).** Feodo Tracker, ThreatFox and URLhaus lists downloaded and matched locally against the sample's connections, the fake internet's DNS, HTTP and TLS logs, and the sample's hash. Scored and shown under "Why this verdict"; `yemu intel update/status/lookup` and a Settings section.
 - [ ] **Disk diffing.** After each run, compare the guest disk against the `clean-baseline` snapshot to find dropped, modified and deleted files that strace doesn't attribute.
 - [ ] **Static analysis:**
   - PE and ELF parsing: imports, sections, entropy, packer detection
@@ -33,4 +34,4 @@ Planned work after 0.6.0, in priority order. Tick items off as they land and mov
 - [ ] **Hyper-V backend (opt-in, Windows hosts).** QEMU stays the default. Hyper-V adds saved-state checkpoints that restore in seconds (QEMU can't save RAM under WHPX) and a stronger boundary than QEMU's emulated devices. YEMU must enforce a Private virtual switch on every run, use PowerShell Direct and `Copy-VMFile` in place of the guest agent, and capture packets with `pktmon`.
 - [ ] **Parallel analyses.** A job queue plus linked-clone VMs (qcow2 overlays on one baseline), so several samples run at once.
 - [ ] **Export and sharing.** HTML reports, plus STIX 2.1 and MISP export of IOCs and findings.
-- [ ] **Optional online enrichment.** VirusTotal and MalwareBazaar hash lookups, off by default, with API keys stored in config.
+- [ ] **Optional online enrichment.** VirusTotal and MalwareBazaar hash lookups, off by default, with API keys stored in config. (abuse.ch's network lists are already matched offline, see section 3.)

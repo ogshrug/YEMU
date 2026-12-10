@@ -52,6 +52,8 @@ Only activity from the sample's own process tree (from strace) is scored. Backgr
 | Connection to a public IP address | +30 |
 | Suspicious behaviour: reading sensitive files (`/etc/shadow`, SSH keys, ...); running downloaders, interpreters or system tools (`curl`, `wget`, `nc`, `python`, `crontab`, ...); spawning a shell; deleting files outside `/tmp` | +5 each, max +20 |
 | Persistence: writing to cron, systemd units, init scripts, shell profiles, `ld.so.preload` or `authorized_keys` | +10 |
+| [Threat intelligence](#threat-intelligence-abusech): the sample contacted an IP, domain or URL on an abuse.ch list | +40 |
+| Threat intelligence: the sample's own SHA-256 is on an abuse.ch list | +70 |
 
 The score is capped at 100. Under 30 is **clean**, 30–69 is **suspicious**, and 70 or more is **malicious**. You can change every weight and threshold in the `[scoring]` section of the config file. Each analysis stores the weights it was scored with and the list of reasons. The report's **Why this verdict** section shows that list.
 
@@ -165,6 +167,7 @@ yemu config           # shows the effective settings
 | `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits), `timeout`, `max_sample_mb`, `max_events`, `max_pcap_mb`, `isolate_parsers` (default `true`: the sample, guest logs and captures are parsed in a separate locked-down process; see the [threat model](docs/threat-model.md)), `parser_timeout` and `parser_memory_mb` (its limits), `run_as_root` (default `false`: samples run as the unprivileged `analyst`), `windows_defender` and `windows_defender_scan` (Windows guests: Defender's real-time protection, and whether it may scan the sample; both `false`, also on the Settings page and as `yemu analyze --defender on --defender-scan on`) |
 | `[scoring]` | score weights and verdict thresholds |
 | `[rules]` | `sources` (one `[[rules.sources]]` table per rule set, see [YARA rules](#yara-rules)), `auto_update`, `update_interval_days`, `max_download_mb` (per source) |
+| `[intel]` | `enabled`, `feeds` (`feodo`, `threatfox`, `urlhaus`), `auth_key` (abuse.ch Auth-Key for ThreatFox and URLhaus; `YEMU_ABUSECH_KEY` overrides it), `auto_update`, `update_interval_hours`, `max_download_mb`. See [Threat intelligence](#threat-intelligence-abusech) |
 | `[updates]` | `check_on_startup`, `include_prereleases`, `check_interval_hours` |
 | `[ui]` | `theme` (`system`/`light`/`dark`) |
 
@@ -214,6 +217,24 @@ yemu sync-rules --repo https://github.com/<owner>/<repo> --branch main   # any G
 One failing source doesn't stop the others: its previous set stays in place, the failure is reported, and the command exits with 1. A full sync removes YEMU-managed sets that are no longer in `[rules].sources`, including one-off `--package`/`--repo` sets. Your own rules, in the **My rules** group or the `rules/custom` folder, are never touched.
 
 To automate this on a server, schedule `yemu update rules` with cron or Task Scheduler.
+
+### Threat intelligence (abuse.ch)
+
+YEMU downloads lists of known-bad indicators from [abuse.ch](https://abuse.ch) and checks every analysis against them **on your computer**: nothing from an analysis is sent anywhere. It matches the addresses the sample connected to, everything the fake internet saw (DNS names, HTTP URLs, TLS server names, the addresses it was asked for), and the sample's own SHA-256. A match is listed under **Why this verdict**, for example "The sample connected to 50.16.16.211:443, a known QakBot indicator (botnet C2) (Feodo Tracker, last seen 2026-03-12)", and adds to the score.
+
+| List | What it holds | Key |
+|---|---|---|
+| Feodo Tracker | Botnet command-and-control IPs (Emotet, QakBot, ...) | None |
+| ThreatFox | IPs, domains, URLs and payload hashes linked to malware | Free abuse.ch Auth-Key |
+| URLhaus | URLs serving malware (matched as whole URLs, never by host, since many sit on shared hosting) | Free abuse.ch Auth-Key |
+
+Get a key at [auth.abuse.ch](https://auth.abuse.ch) and enter it under **Settings → Threat intelligence**, or set `[intel].auth_key` (or `YEMU_ABUSECH_KEY`). The lists update every 24 hours by default. abuse.ch only serves indicators from roughly the last six months, and a match means "on a list", not proof: check the report's details before acting on it.
+
+```bash
+yemu intel update                       # download the lists now
+yemu intel status                       # what's downloaded, and when
+yemu intel lookup 50.16.16.211 evil.example <sha256>   # check indicators by hand
+```
 
 ### YEMU itself
 
@@ -349,6 +370,7 @@ yemu report 12                                # one analysis + events, as JSON
 yemu list-vms
 yemu update [check | rules [--force] | app]  # app + rule updates
 yemu sync-rules [--package core|extended|full | --repo URL --branch BRANCH] [--ref TAG_OR_SHA]
+yemu intel update | status | lookup <indicator>...   # abuse.ch lists, matched locally
 yemu paths | yemu config [--init] | yemu doctor
 ```
 
