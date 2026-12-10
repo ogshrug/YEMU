@@ -6,3 +6,7 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 YEMU uses capa (https://github.com/mandiant/capa) and downloads the capa rules
 (https://github.com/mandiant/capa-rules), both Copyright Mandiant / Google LLC and licensed under the
 Apache License, Version 2.0. MITRE ATT&CK is a registered trademark of The MITRE Corporation.
+
+The desktop app bundles the Inter typeface (https://github.com/rsms/inter, Copyright The Inter Project
+Authors) and JetBrains Mono (https://github.com/JetBrains/JetBrainsMono, Copyright The JetBrains Mono
+Project Authors), both licensed under the SIL Open Font License 1.1 (see yemu/gui/assets/fonts/).

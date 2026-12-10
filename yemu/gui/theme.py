@@ -1,49 +1,62 @@
 """Colours, stylesheet and line icons for the YEMU desktop app."""
 
+import logging
+from pathlib import Path
+
 from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
-# "Lab bench": warm paper and graphite neutrals with a petrol-teal accent. Teal stays clear of every
-# verdict colour, so an interactive element is never read as a verdict.
+logger = logging.getLogger(__name__)
+
+# Brand neutrals (yemu-brand-kit tokens): ink #121212 and sand #F3EDE2, hairline borders, warm muted text.
+# The accent is mixed in per theme by colors(); these hold everything that doesn't depend on it.
 LIGHT = {
-    "bg": "#f3f1ec",
-    "surface": "#fbfaf7",
-    "surface_alt": "#ebe8e1",
-    "border": "#d9d4ca",
-    "text": "#1d1c1a",
-    "muted": "#645f57",
-    "accent": "#0a6b6a",
-    "accent_hover": "#085756",
-    "accent_text": "#ffffff",
-    "accent_soft": "#d6e9e6",
-    "sidebar": "#e9e5dd",
+    "bg": "#ffffff",
+    "surface": "#f3ede2",
+    "field": "#ffffff",  # inputs and buttons, so they stand out on sand cards
+    "surface_alt": "#e9e2d5",
+    "border": "#e4dfd5",
+    "text": "#121212",
+    "muted": "#5b574f",
+    "sidebar": "#f3ede2",
     "sidebar_text": "#4a463f",
-    "sidebar_active": "#dcd7cc",
-    "code_bg": "#f8f6f1",
+    "sidebar_active": "#e6dece",
+    "code_bg": "#faf7f1",
     "ok": "#2b7a2f",
-    "warn": "#9a5800",
+    "warn": "#8f5200",
     "danger": "#b3261e",
 }
 DARK = {
-    "bg": "#131210",
-    "surface": "#1b1a17",
-    "surface_alt": "#23211e",
-    "border": "#34312c",
-    "text": "#ece7de",
-    "muted": "#a29b8f",
-    "accent": "#3fbfb6",
-    "accent_hover": "#5fd0c7",
-    "accent_text": "#0c1a19",
-    "accent_soft": "#183230",
-    "sidebar": "#0e0d0c",
-    "sidebar_text": "#b3ac9f",
-    "sidebar_active": "#221f1c",
-    "code_bg": "#171614",
+    "bg": "#121212",
+    "surface": "#1c1c1c",
+    "field": "#1c1c1c",
+    "surface_alt": "#242424",
+    "border": "#2e2e2e",
+    "text": "#f3ede2",
+    "muted": "#bdb7ab",
+    "sidebar": "#0c0c0c",
+    "sidebar_text": "#bdb7ab",
+    "sidebar_active": "#262626",
+    "code_bg": "#181818",
     "ok": "#5cbf62",
     "warn": "#e0a03a",
     "danger": "#f06a5c",
 }
+
+# Accent themes: (name, fill, text on the fill). Four more in the kit sat too close to the verdict colours.
+ACCENTS = {
+    "terracotta": ("Terracotta", "#a8401f", "#fff3e6"),
+    "deep-teal": ("Deep teal", "#0f5c5a", "#e6faf7"),
+    "violet": ("Violet", "#6b3fd4", "#f5f0ff"),
+    "cyan": ("Cyan", "#19c3e6", "#04222b"),
+}
+DEFAULT_ACCENT = "terracotta"
+
+# surfaces the accent is drawn on as text or a thin line, so it must stand out against each of them
+ACCENT_SURFACES = ("bg", "surface", "surface_alt", "sidebar", "sidebar_active")
+TEXT_CONTRAST = 4.5  # WCAG AA for text
+LINE_CONTRAST = 3.0  # WCAG for graphics: focus rings, underlines, selection bars
 
 # one radius scale for every rounded corner: controls and panels, and small marks (checkboxes, bars, badges)
 RADIUS = 4
@@ -125,6 +138,14 @@ def icon(name, color, size=20):
     return _render(_line_svg(_ICONS.get(name, _ICONS["file"]), color, 1.8), size)
 
 
+def swatch(color, size=14):
+    """A filled circle in color, for colour pickers."""
+    return _render(
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="{color}"/></svg>',
+        size,
+    )
+
+
 def rgba(hex_color, alpha):
     """Stylesheet rgba() from a palette hex colour (Qt reads 8-digit hex as #AARRGGBB)."""
     q = QColor(hex_color)
@@ -140,11 +161,72 @@ def is_dark(preference="system"):
     return QGuiApplication.palette().color(QPalette.ColorRole.Window).lightness() < 128
 
 
-def colors(preference="system"):
-    return DARK if is_dark(preference) else LIGHT
+def _mix(a, b, t):
+    """Blend hex colour a towards b by t (0..1)."""
+    qa, qb = QColor(a), QColor(b)
+    return QColor(
+        round(qa.red() + (qb.red() - qa.red()) * t),
+        round(qa.green() + (qb.green() - qa.green()) * t),
+        round(qa.blue() + (qb.blue() - qa.blue()) * t),
+    ).name()
+
+
+def _luminance(hex_color):
+    q = QColor(hex_color)
+
+    def channel(v):
+        v /= 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * channel(q.red()) + 0.7152 * channel(q.green()) + 0.0722 * channel(q.blue())
+
+
+def contrast(a, b):
+    """WCAG contrast ratio of two hex colours."""
+    hi, lo = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _readable(color, base, minimum):
+    """The accent itself where it reaches the ratio on every accent surface, else the least tint towards the
+    text colour that does: a dark accent on ink or a pale one on sand keeps its hue without failing contrast."""
+    for step in range(21):
+        c = _mix(color, base["text"], step / 20)
+        if all(contrast(c, base[k]) >= minimum for k in ACCENT_SURFACES):
+            return c
+    return base["text"]
+
+
+_palettes: dict = {}
+
+
+def _palette(dark, accent):
+    key = (dark, accent if accent in ACCENTS else DEFAULT_ACCENT)
+    if key not in _palettes:
+        base = DARK if dark else LIGHT
+        _, fill, on_fill = ACCENTS[key[1]]
+        _palettes[key] = {
+            **base,
+            "accent_key": key[1],
+            "accent": fill,  # fills only: primary buttons, checked boxes, progress, selection
+            "accent_text": on_fill,  # text and icons on an accent fill
+            # away from the foreground, so hovering never costs the button's text any contrast
+            "accent_hover": _mix(fill, "#000000" if _luminance(on_fill) > 0.5 else "#ffffff", 0.15),
+            "accent_soft": _mix(base["surface"], fill, 0.16),
+            "accent_fg": _readable(fill, base, TEXT_CONTRAST),  # accent as text or a small icon
+            "accent_line": _readable(fill, base, LINE_CONTRAST),  # focus rings, underlines, selection bars
+        }
+    return _palettes[key]
+
+
+def colors(preference="system", accent=None):
+    """The palette for a light/dark preference and an accent key (the last applied accent when None).
+    Returns the same dict for the same pair, so callers can compare by identity."""
+    return _palette(is_dark(preference), _accent if accent is None else accent)
 
 
 _active: dict | None = None
+_accent = DEFAULT_ACCENT
 
 
 def active():
@@ -152,6 +234,21 @@ def active():
     if _active is None:
         raise RuntimeError("theme.apply() has not been called yet")
     return _active
+
+
+FONTS_DIR = Path(__file__).resolve().parent / "assets" / "fonts"
+_fonts_loaded = False
+
+
+def load_fonts():
+    """Register the bundled Inter and JetBrains Mono once; the stylesheet falls back to system fonts without them."""
+    global _fonts_loaded
+    if _fonts_loaded:
+        return
+    _fonts_loaded = True
+    for path in sorted(FONTS_DIR.glob("*.ttf")):
+        if QFontDatabase.addApplicationFont(str(path)) < 0:
+            logger.warning(f"Could not load the font {path.name}")
 
 
 def _check_image(color):
@@ -165,6 +262,17 @@ def _check_image(color):
     return path.as_posix()
 
 
+MONO = '"JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", Consolas, monospace'
+
+
+def mono_font(base=None):
+    """A copy of base (or the default font) in the code face, for hashes and rule names in items and tables."""
+    f = QFont(base) if base is not None else QFont()
+    f.setFamilies(["JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", "Consolas"])
+    f.setStyleHint(QFont.StyleHint.Monospace)
+    return f
+
+
 def stylesheet(c):
     check = _check_image(c["accent_text"])
     r, rs = RADIUS, RADIUS_SM
@@ -174,23 +282,24 @@ def stylesheet(c):
         for v, col in VERDICT_COLORS.items()
     )
     return f"""
-    * {{ font-family: "Segoe UI", "Inter", "Cantarell", "Noto Sans", "Ubuntu", "Helvetica Neue", Arial, sans-serif; font-size: 13px; }}
+    * {{ font-family: "Inter", "Segoe UI", "Cantarell", "Noto Sans", "Ubuntu", "Helvetica Neue", Arial, sans-serif; font-size: 13px; }}
     QMainWindow, QWidget#Page, QDialog {{ background: {c['bg']}; color: {c['text']}; }}
     QWidget {{ color: {c['text']}; }}
     QLabel#Muted, QLabel[muted="true"] {{ color: {c['muted']}; }}
+    QLabel[mono="true"] {{ font-family: {MONO}; font-size: 12px; }}
     QLabel#PageTitle {{ font-size: 22px; font-weight: 600; letter-spacing: -0.3px; }}
     QLabel#PageSubtitle {{ color: {c['muted']}; font-size: 13px; }}
     QLabel#SectionTitle {{ font-size: 14px; font-weight: 600; }}
-    QLabel#StatValue {{ font-family: "Cascadia Mono", "JetBrains Mono", "DejaVu Sans Mono", Consolas, monospace;
+    QLabel#StatValue {{ font-family: {MONO};
         font-size: 24px; font-weight: 600; }}
     QLabel#StatLabel {{ color: {c['muted']}; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }}
 
     QFrame#Card {{ background: {c['surface']}; border: 1px solid {c['border']}; border-radius: {r}px; }}
-    QFrame#Banner {{ background: {c['accent_soft']}; border-left: 3px solid {c['accent']}; border-radius: {r}px; }}
+    QFrame#Banner {{ background: {c['accent_soft']}; border-left: 3px solid {c['accent_line']}; border-radius: {r}px; }}
     QFrame#WarnBanner {{ background: {rgba(c['warn'], 0.10)}; border: 1px solid {rgba(c['warn'], 0.40)};
         border-left: 3px solid {c['warn']}; border-radius: {r}px; }}
     QFrame#DropZone {{ border: 2px dashed {rgba(c['muted'], 0.45)}; border-radius: {r}px; background: transparent; }}
-    QFrame#DropZone[active="true"] {{ border-color: {c['accent']}; background: {rgba(c['accent'], 0.08)}; }}
+    QFrame#DropZone[active="true"] {{ border-color: {c['accent_line']}; background: {rgba(c['accent'], 0.08)}; }}
     QLabel#Badge {{ border-radius: {rs}px; padding: 3px 10px; font-weight: 700; font-size: 11px; letter-spacing: 1px; }}
 {badges}
 
@@ -202,12 +311,12 @@ def stylesheet(c):
         border-left: 3px solid transparent; border-radius: {r}px; }}
     QListWidget#Nav::item:hover {{ background: {c['sidebar_active']}; }}
     QListWidget#Nav::item:selected {{ background: {c['sidebar_active']}; color: {c['text']}; font-weight: 600;
-        border-left: 3px solid {c['accent']}; }}
+        border-left: 3px solid {c['accent_line']}; }}
     QLabel#SidebarFooter {{ color: {c['sidebar_text']}; font-size: 11px; }}
 
-    QPushButton {{ background: {c['surface']}; border: 1px solid {c['border']}; border-radius: {r}px; padding: 7px 14px; }}
+    QPushButton {{ background: {c['field']}; border: 1px solid {c['border']}; border-radius: {r}px; padding: 7px 14px; }}
     QPushButton:hover {{ border-color: {c['muted']}; }}
-    QPushButton:focus {{ border-color: {c['accent']}; }}
+    QPushButton:focus {{ border-color: {c['accent_line']}; }}
     QPushButton:pressed {{ background: {c['surface_alt']}; }}
     QPushButton:disabled {{ color: {c['muted']}; background: {c['surface_alt']}; }}
     QPushButton#Primary {{ background: {c['accent']}; color: {c['accent_text']}; border: 1px solid {c['accent']}; font-weight: 600; }}
@@ -217,37 +326,37 @@ def stylesheet(c):
     QPushButton#Danger {{ color: {c['danger']}; }}
     QPushButton#Danger:hover, QPushButton#Danger:focus {{ border-color: {c['danger']}; }}
     QPushButton#Flat {{ background: transparent; border: 1px solid transparent; padding: 4px 8px; }}
-    QPushButton#Flat:hover {{ color: {c['accent']}; }}
-    QPushButton#Flat:focus {{ border-color: {c['accent']}; }}
+    QPushButton#Flat:hover {{ color: {c['accent_fg']}; }}
+    QPushButton#Flat:focus {{ border-color: {c['accent_line']}; }}
 
-    QSpinBox {{ background: {c['surface']}; border: 1px solid {c['border']}; border-radius: {r}px; padding: 5px 4px 5px 8px; min-height: 20px; }}
-    QSpinBox:focus {{ border-color: {c['accent']}; }}
+    QSpinBox {{ background: {c['field']}; border: 1px solid {c['border']}; border-radius: {r}px; padding: 5px 4px 5px 8px; min-height: 20px; }}
+    QSpinBox:focus {{ border-color: {c['accent_line']}; }}
     QLineEdit, QComboBox, QPlainTextEdit, QTextEdit {{
-        background: {c['surface']}; border: 1px solid {c['border']}; border-radius: {r}px; padding: 6px 8px;
+        background: {c['field']}; border: 1px solid {c['border']}; border-radius: {r}px; padding: 6px 8px;
         selection-background-color: {c['accent']}; selection-color: {c['accent_text']}; }}
     QLineEdit:hover, QComboBox:hover, QSpinBox:hover {{ border-color: {c['muted']}; }}
-    QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{ border-color: {c['accent']}; }}
+    QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{ border-color: {c['accent_line']}; }}
     QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{ color: {c['muted']}; background: {c['surface_alt']}; }}
     QComboBox::drop-down {{ border: none; width: 22px; }}
-    QComboBox QAbstractItemView {{ background: {c['surface']}; border: 1px solid {c['border']}; selection-background-color: {c['accent_soft']}; selection-color: {c['text']}; }}
-    QPlainTextEdit#Code, QPlainTextEdit#Log, QTextEdit#Code {{ background: {c['code_bg']}; font-family: "Cascadia Mono", "JetBrains Mono", "DejaVu Sans Mono", Consolas, monospace; font-size: 12px; }}
+    QComboBox QAbstractItemView {{ background: {c['field']}; border: 1px solid {c['border']}; selection-background-color: {c['accent_soft']}; selection-color: {c['text']}; }}
+    QPlainTextEdit#Code, QPlainTextEdit#Log, QTextEdit#Code {{ background: {c['code_bg']}; font-family: {MONO}; font-size: 12px; }}
 
     QCheckBox {{ spacing: 8px; }}
-    QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {c['muted']}; border-radius: {rs}px; background: {c['surface']}; }}
-    QCheckBox::indicator:hover, QCheckBox::indicator:focus {{ border-color: {c['accent']}; }}
+    QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {c['muted']}; border-radius: {rs}px; background: {c['field']}; }}
+    QCheckBox::indicator:hover, QCheckBox::indicator:focus {{ border-color: {c['accent_line']}; }}
     QCheckBox::indicator:checked {{ background: {c['accent']}; border-color: {c['accent']}; image: url({check}); }}
     QTableView, QTreeWidget, QListWidget#Plain {{ background: {c['surface']}; border: 1px solid {c['border']}; border-radius: {r}px;
         gridline-color: {c['border']}; alternate-background-color: {c['surface_alt']};
         selection-background-color: {c['accent_soft']}; selection-color: {c['text']}; }}
-    QTableView:focus, QTreeWidget:focus, QListWidget#Plain:focus {{ border-color: {c['accent']}; }}
+    QTableView:focus, QTreeWidget:focus, QListWidget#Plain:focus {{ border-color: {c['accent_line']}; }}
     QHeaderView::section {{ background: {c['surface_alt']}; color: {c['muted']}; border: none; border-bottom: 1px solid {c['border']};
         padding: 6px 8px; font-weight: 600; font-size: 11px; text-transform: uppercase; }}
     QTabWidget::pane {{ border: 1px solid {c['border']}; border-radius: {r}px; background: {c['surface']}; top: -1px; }}
     QTabBar::tab {{ background: transparent; color: {c['muted']}; padding: 8px 14px; border: none; border-bottom: 2px solid transparent; }}
     QTabBar::tab:hover {{ color: {c['text']}; }}
-    QTabBar::tab:selected {{ color: {c['text']}; border-bottom: 2px solid {c['accent']}; }}
+    QTabBar::tab:selected {{ color: {c['text']}; border-bottom: 2px solid {c['accent_line']}; }}
     QProgressBar {{ background: {c['surface_alt']}; border: none; border-radius: {rs}px; height: 8px; text-align: center; color: transparent; }}
-    QProgressBar::chunk {{ background: {c['accent']}; border-radius: {rs}px; }}
+    QProgressBar::chunk {{ background: {c['accent_line']}; border-radius: {rs}px; }}
     QStatusBar {{ background: {c['surface']}; border-top: 1px solid {c['border']}; color: {c['muted']}; }}
     QScrollArea {{ border: none; background: transparent; }}
     QSplitter::handle {{ background: {c['border']}; }}
@@ -255,10 +364,13 @@ def stylesheet(c):
     """
 
 
-def apply(app, preference="system", root=None):
+def apply(app, preference="system", root=None, accent=None):
     """Palette on the app, stylesheet on root (the main window). QApplication.setStyleSheet restyles every widget
     Qt knows about and took ~300 ms per theme switch; a window stylesheet does the same tree in ~50 ms."""
-    global _active
+    global _active, _accent
+    if accent is not None:
+        _accent = accent if accent in ACCENTS else DEFAULT_ACCENT
+    load_fonts()
     c = colors(preference)
     if app.style().name().lower() != "fusion":
         app.setStyle("Fusion")  # repolishes every widget, so only when it isn't Fusion already
@@ -276,7 +388,7 @@ def apply(app, preference="system", root=None):
     pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(c["surface"]))
     pal.setColor(QPalette.ColorRole.ToolTipText, QColor(c["text"]))
     app.setPalette(pal)
+    _active = c  # before the restyle: widgets re-read active() on their StyleChange event
     if root is not None:
         root.setStyleSheet(stylesheet(c))
-    _active = c
     return c

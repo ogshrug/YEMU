@@ -176,7 +176,7 @@ def test_theme_switch_restyles_the_window_not_the_app(gui, monkeypatch):
 
     app, ctx, win = gui
     assert not app.styleSheet() and win.colors["bg"] in win.styleSheet()
-    other = "light" if win.colors is theme.DARK else "dark"
+    other = "light" if win.colors["bg"] == theme.DARK["bg"] else "dark"
     settings = win.pages["settings"]
     settings.theme.setCurrentText(other)
     settings.save()
@@ -188,6 +188,21 @@ def test_theme_switch_restyles_the_window_not_the_app(gui, monkeypatch):
     settings.exec_wait.setValue(3)
     settings.save()
     assert calls == []
+
+
+def test_accent_switch_restyles_live(gui):
+    from yemu.gui import theme
+
+    app, ctx, win = gui
+    settings = win.pages["settings"]
+    assert settings.accent.currentData() == "terracotta" and settings.accent.count() == len(theme.ACCENTS)
+    settings.accent.setCurrentIndex(settings.accent.findData("violet"))
+    settings.save()
+    assert ctx.config["ui"]["accent"] == "violet"
+    assert win.colors["accent"] == "#6b3fd4" and "#6b3fd4" in win.styleSheet()
+    assert theme.active() is win.colors
+    assert win.pages["analyze"].drop._accent == win.colors["accent_fg"]  # baked icons follow the accent
+    assert yemu_config.load()["ui"]["accent"] == "violet"
 
 
 def test_update_badge_and_dialog(gui):

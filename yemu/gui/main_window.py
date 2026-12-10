@@ -38,7 +38,7 @@ NAV = [
 
 def _nav_icon(name, colors):
     ic = QIcon()
-    for mode, color in ((QIcon.Mode.Normal, colors["sidebar_text"]), (QIcon.Mode.Selected, colors["accent"])):
+    for mode, color in ((QIcon.Mode.Normal, colors["sidebar_text"]), (QIcon.Mode.Selected, colors["accent_fg"])):
         ic.addPixmap(theme.icon(name, color, 18).pixmap(QSize(18, 18)), mode)
     return ic
 
@@ -52,7 +52,7 @@ class MainWindow(QMainWindow):
         free = self.screen().availableGeometry()
         self.setMinimumSize(min(1040, free.width()), min(680, free.height()))
         self.resize(min(1320, free.width()), min(860, free.height()))
-        self.colors = theme.colors(ctx.config["ui"]["theme"])
+        self.colors = theme.colors(ctx.config["ui"]["theme"], ctx.config["ui"]["accent"])
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -69,7 +69,7 @@ class MainWindow(QMainWindow):
         sl.setSpacing(4)
         brand = QHBoxLayout()
         self.logo = QLabel()
-        self.logo.setPixmap(theme.icon("shield", self.colors["accent"], 26).pixmap(QSize(26, 26)))
+        self.logo.setPixmap(theme.icon("shield", self.colors["accent_fg"], 26).pixmap(QSize(26, 26)))
         brand.addWidget(self.logo)
         name = QVBoxLayout()
         name.setSpacing(0)
@@ -193,10 +193,11 @@ class MainWindow(QMainWindow):
     def _apply_theme(self):
         from PySide6.QtWidgets import QApplication
 
-        if theme.colors(self.ctx.config["ui"]["theme"]) is self.colors:
+        ui = self.ctx.config["ui"]
+        if theme.colors(ui["theme"], ui["accent"]) is self.colors:
             return  # config saved without a theme change: skip the restyle
-        self.colors = theme.apply(QApplication.instance(), self.ctx.config["ui"]["theme"], self)
-        self.logo.setPixmap(theme.icon("shield", self.colors["accent"], 26).pixmap(QSize(26, 26)))
+        self.colors = theme.apply(QApplication.instance(), ui["theme"], self, accent=ui["accent"])
+        self.logo.setPixmap(theme.icon("shield", self.colors["accent_fg"], 26).pixmap(QSize(26, 26)))
         for i, (key, _) in enumerate(NAV):
             self.nav.item(i).setIcon(_nav_icon(key, self.colors))
 

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QFrame,
@@ -216,6 +216,7 @@ class DropZone(QFrame):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._accent = None
         self.setObjectName("DropZone")
         self.setAcceptDrops(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -225,7 +226,7 @@ class DropZone(QFrame):
         lay.setSpacing(6)
         self.icon = QLabel()
         self.icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.icon.setPixmap(theme.icon("analyze", theme.active()["accent"], 36).pixmap(QSize(36, 36)))
+        self._paint_icon()
         self.title = label("Drop a sample here", "SectionTitle")
         self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint = label(
@@ -235,6 +236,17 @@ class DropZone(QFrame):
         for w in (self.icon, self.title, self.hint):
             lay.addWidget(w)
         self._set_active(False)
+
+    def _paint_icon(self):
+        color = theme.active()["accent_fg"]
+        if color != self._accent:
+            self._accent = color
+            self.icon.setPixmap(theme.icon("analyze", color, 36).pixmap(QSize(36, 36)))
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.StyleChange:  # the window was restyled for a new theme or accent
+            self._paint_icon()
+        super().changeEvent(event)
 
     def _set_active(self, active):
         self.setProperty("active", active)

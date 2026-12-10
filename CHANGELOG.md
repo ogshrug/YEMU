@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### New look
+- The desktop app uses the YEMU brand palette: ink and sand neutrals, light and dark, with a choice of four accent colours (terracotta, the default, deep teal, violet and cyan) under **Settings → Appearance** or `[ui] accent`. The accent switches live.
+- Where an accent is too dark or too light to read as text or a focus ring on the current background, YEMU uses a tint of it that passes WCAG contrast; buttons keep the exact brand colour with its own text colour.
+- Inter for the interface and JetBrains Mono for logs, YARA rules, hashes and rule names, both bundled (SIL Open Font License, see NOTICE).
+- Inputs and buttons are white on the sand cards in light mode, so empty fields stay visible. The drop-zone icon now follows theme changes.
+
 ## 0.9.22 (2026-12-11)
 
 ### Privacy page in the installer

@@ -36,9 +36,10 @@ def report_exception(exc_type, exc, tb):
 def create_window(app=None, db_path=None):
     ctx = AppContext(db_path=db_path)
     app = app or QApplication.instance()
-    theme.apply(app, ctx.config["ui"]["theme"])  # before the pages are built: they read theme.active()
+    ui = ctx.config["ui"]
+    theme.apply(app, ui["theme"], accent=ui["accent"])  # before the pages are built: they read theme.active()
     window = MainWindow(ctx)
-    theme.apply(app, ctx.config["ui"]["theme"], window)
+    theme.apply(app, ui["theme"], window, accent=ui["accent"])
     ctx.connect_db(on_ready=window.pages["history"].refresh)
     return ctx, window
 

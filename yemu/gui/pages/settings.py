@@ -26,6 +26,7 @@ from yemu import __version__, paths
 from yemu import config as yemu_config
 from yemu.core.vm_backend import BACKENDS
 from yemu.core.yara_sync import RuleSyncError, describe_source, syncs_from_config
+from yemu.gui import theme
 from yemu.gui.widgets import MessageBox, button, card, label, page_header, show_status
 
 RULE_SOURCES = [
@@ -155,6 +156,10 @@ class SettingsPage(QWidget):
         self.theme = QComboBox()
         self.theme.addItems(["system", "light", "dark"])
         f.addRow("Theme", self.theme)
+        self.accent = QComboBox()
+        for key, (name, fill, _) in theme.ACCENTS.items():
+            self.accent.addItem(theme.swatch(fill), name, key)
+        f.addRow("Accent", self.accent)
         ul.addLayout(f)
         ul.addStretch(1)
         grid.addWidget(u_card, 1, 1)
@@ -344,6 +349,7 @@ class SettingsPage(QWidget):
         self.allow_internet.setChecked(bool(c["network"]["allow_internet"]))
         self.allow_internet.blockSignals(False)
         self.theme.setCurrentText(c["ui"]["theme"])
+        self.accent.setCurrentIndex(max(0, self.accent.findData(c["ui"]["accent"])))
         r = c["rules"]
         self.sources = copy.deepcopy(r["sources"])
         self._show_sources()
@@ -499,6 +505,7 @@ class SettingsPage(QWidget):
             name=self.net_name.text().strip() or "malware-analysis", allow_internet=self.allow_internet.isChecked()
         )
         c["ui"]["theme"] = self.theme.currentText()
+        c["ui"]["accent"] = self.accent.currentData()
         c["rules"].update(
             sources=copy.deepcopy(self.sources),
             auto_update=self.rules_auto.isChecked(),
