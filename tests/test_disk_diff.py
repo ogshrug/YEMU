@@ -1,5 +1,7 @@
 import shlex
 
+import pytest
+
 from yemu.core import disk_diff
 
 SHA = "ab" * 32
@@ -41,3 +43,25 @@ def test_guest_scripts_quote_paths():
     win = disk_diff.windows_diff(r"C:\yemu-1\b", r"C:\yemu-1\a", r"C:\yemu-1\r", r"C:\yemu-1\it's.exe")
     assert r"'C:\yemu-1\it''s.exe'" in win
     assert r"'C:\Program Files (x86)'" in disk_diff.windows_manifest(r"C:\yemu-1\b")
+
+
+@pytest.mark.asyncio
+async def test_mock_runs_show_disk_changes_without_warnings(tmp_path):
+    from yemu.core.orchestrator import Orchestrator
+    from yemu.core.vm_manager import MockVMManager
+    from yemu.storage.db import Database
+
+    sample = tmp_path / "s.sh"
+    sample.write_text("echo hi\n", encoding="utf-8")
+    db = Database(str(tmp_path / "t.db"))
+    await db.connect()
+    messages = []
+    try:
+        aid = await Orchestrator(
+            db, vm_manager=MockVMManager(), ui_callback=lambda m, s="INFO": messages.append(m)
+        ).run_analysis(str(sample), guest_os="mock-ubuntu")
+        events = await db.get_analysis_events(aid)
+    finally:
+        await db.close()
+    assert not any("Disk diff failed" in m for m in messages), messages
+    assert any("/home/analyst/.bash_logout" in str(e) for e in events)

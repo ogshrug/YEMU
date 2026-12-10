@@ -573,6 +573,12 @@ class MockVMManager(VMBackend):
 
     # an empty but valid pcap (global header only)
     EMPTY_PCAP = bytes.fromhex("d4c3b2a1020004000000000000000000ffff000001000000")
+    MOCK_DISK_DIFF = (
+        "created\t64\t/home/analyst/.config/autostart/updater.desktop\n"
+        "modified\t3771\t/home/analyst/.bashrc\n"
+        "deleted\t220\t/home/analyst/.bash_logout\n"
+        "total\t3\t\n"
+    )
 
     async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         import shlex
@@ -666,6 +672,9 @@ packer_match [packer] /proc/5678/mem
                     info = tarfile.TarInfo(name)
                     info.size = len(data)
                     tar.addfile(info, io.BytesIO(data))
+        elif guest_path.endswith("/files.diff"):  # the disk diff report (disk_diff.parse_report)
+            with open(local_path, "w", encoding="utf-8") as f:
+                f.write(self.MOCK_DISK_DIFF)
         return True
 
 

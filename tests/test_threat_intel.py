@@ -246,3 +246,15 @@ def test_a_signature_never_excuses_a_dropped_file():
     assert hf([dropped], "Simon Tatham") == {"intel_sample": True, "intel_signed": False}
     assert hf([itself, dropped], "Simon Tatham") == {"intel_sample": True, "intel_signed": False}
     assert hf([host], "Simon Tatham") == {"intel_sample": False, "intel_signed": False}
+
+
+def test_indicators_written_in_the_sample_are_looked_up(feeds):
+    threat_intel.update(_icfg())
+    index = threat_intel.IntelIndex(_icfg())
+    found = index.match_run(
+        [{"type": "network", "action": "connect", "dst_ip": "50.16.16.211", "dst_port": 443}],
+        embedded={"urls": ["http://evil-c2.example/gate.php", "not a url"], "ips": ["50.16.16.211"]},
+    )
+    seen = {(m["kind"], m["indicator"]): m["seen_as"] for m in found}
+    assert seen[("domain", "evil-c2.example")] == "contains the domain evil-c2.example"
+    assert seen[("ip", "50.16.16.211")] == "connected to 50.16.16.211:443"  # what it did wins over what it holds

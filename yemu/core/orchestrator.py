@@ -14,7 +14,7 @@ from typing import Any
 
 from yemu import config as yemu_config
 from yemu import paths
-from yemu.core import disk_diff, heuristics, isolate
+from yemu.core import disk_diff, heuristics, isolate, static_info
 from yemu.core.qemu_backend import RELAY_GUEST_PORT
 from yemu.core.relay import Relay, relayable
 from yemu.core.vm_backend import GuestCommandError, create_backend, lock_vm
@@ -169,6 +169,7 @@ class _Run:
         self.size = 0
         self.size = 0
         self.static_matches = []
+        self.static_info: dict = {}  # static_info.analyse of the sample
         self.memory_matches = []
         self.dropped_matches = []  # YARA matches in files the run dropped (disk diff)
         self.dropped = []  # [{path, sha256, size, yara}] programs and scripts the run created or changed
@@ -314,12 +315,23 @@ class Orchestrator:
         except Exception as e:
             self.yara_engine = None  # type: ignore[assignment]
             self._notify_ui(f"Static analysis failed: {e}", "WARN")
+        try:  # headers, sections, imports and strings: also untrusted parsing, so also in the worker
+            run.static_info = await self._parse("static_info", {"target": run.sample_path})
+            self._notify_ui(f"File type: {run.static_info['type']}")
+            for text in run.static_info.get("strong", []):
+                self._notify_ui(f"Static analysis: {text}", "WARN")
+        except Exception as e:
+            self._notify_ui(f"Static file analysis failed: {e}", "WARN")
 
     async def _create_records(self, run):
         try:
             run.sha256, run.md5, run.size = await asyncio.to_thread(_hash_file, run.sample_path)
             sample_id = await self.db.add_sample(
-                run.sha256, run.md5, os.path.basename(run.sample_path), "unknown", run.size
+                run.sha256,
+                run.md5,
+                os.path.basename(run.sample_path),
+                (run.static_info.get("type") or "unknown")[:100],
+                run.size,
             )
             if not sample_id:
                 self._notify_ui("Failed to create sample record in database.", "CRITICAL")
@@ -931,7 +943,7 @@ class Orchestrator:
         if not acfg.get("isolate_parsers", True):
             return await asyncio.to_thread(isolate.run_inline, task, args)
         memory_mb = acfg.get("parser_memory_mb", 2048)
-        if task == "yara_scan":
+        if task in ("yara_scan", "static_info"):
             # the target is mapped, and Windows charges a mapped file to the job's memory limit: add its size, so
             # the parser's own memory stays capped while a file of any size can be scanned
             memory_mb += os.path.getsize(args["target"]) >> 20
@@ -965,6 +977,7 @@ class Orchestrator:
                 sha256=run.sha256,
                 ignore_ips=fake_ips(self.config["fakenet"]),
                 dropped={d["sha256"]: d["path"] for d in run.dropped},
+                embedded=run.static_info.get("indicators"),
             )
         except Exception as e:  # a broken list must never cost the verdict
             self._notify_ui(f"Threat intelligence check failed: {e}", "WARN")
@@ -988,6 +1001,7 @@ class Orchestrator:
             findings = await asyncio.to_thread(
                 heuristics.analyse, run.events, kind=run.kind, fake_ips=fake_ips(self.config["fakenet"])
             )
+            static_info.add_findings(findings, run.static_info)
             await self._threat_intel(run, findings)
             scorer = ThreatScorer(self.config["scoring"])
             score = scorer.compute({**findings, "yara_scores": list(rule_scores(yara_matches).values())})

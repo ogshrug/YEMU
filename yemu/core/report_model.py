@@ -5,6 +5,7 @@ shared by the GUI, the CLI and the PDF export.
 
 import json
 from collections import Counter
+from datetime import datetime, timezone
 
 
 def _loads(value, default):
@@ -98,6 +99,31 @@ def _changed_files(parsed):
     return out
 
 
+def static_rows(static):
+    """(label, value) rows describing the file, for the report page and the PDF."""
+    rows = [("Type", static.get("type", "?"))]
+    if static.get("arch"):
+        rows.append(("Architecture", f"{static['arch']}, {static.get('bits', '?')}-bit"))
+    rows.append(("Entropy", f"{static.get('entropy', 0)} of 8 (above 7.2: compressed or encrypted)"))
+    if static.get("packer"):
+        rows.append(("Packer", static["packer"]))
+    if static.get("linking"):
+        rows.append(("Linking", static["linking"]))
+    if static.get("stripped"):
+        rows.append(("Symbols", "stripped"))
+    if static.get("overlay"):
+        rows.append(
+            ("Appended data", f"{static['overlay']:,} bytes after the last section (where installers keep payloads)")
+        )
+    if static.get("format") == "pe":
+        rows.append((".NET", "yes" if static.get("dotnet") else "no"))
+        rows.append(("Signature block", "present (Authenticode)" if static.get("authenticode") else "none"))
+        ts = static.get("timestamp") or 0
+        if 315532800 < ts < 4102444800:  # 1980 to 2100; reproducible builds write a hash here instead
+            rows.append(("Compile time", datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")))
+    return rows
+
+
 def build_report(details, events):
     """
     details: row from Database.get_analysis_details; events: rows from get_analysis_events.
@@ -181,6 +207,7 @@ def build_report(details, events):
         "error": details.get("error") or "",
         "guest_os": details.get("guest_os") or "",
         "findings": (scoring.get("findings") or {}).get("reasons", []),
+        "static": (scoring.get("findings") or {}).get("static") or {},
         "score": details.get("threat_score") or 0,
         "yara_matches": yara_matches if isinstance(yara_matches, list) else [],
         "events": parsed,

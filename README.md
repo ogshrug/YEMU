@@ -10,7 +10,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 ## How it works
 
 ```
- sample ──► static YARA scan (host)
+ sample ──► static YARA scan + ELF/PE analysis (host, locked-down worker)
         │
         ├─► revert VM to "clean-baseline" snapshot ─► start VM ─► wait for qemu-guest-agent
         │
@@ -38,6 +38,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | strace / Procmon parsing | `yemu/core/behaviour_monitor.py` |
 | PCAP → IP and domain IOCs (scapy) | `yemu/core/network_capture.py` |
 | Disk diff and dropped programs | `yemu/core/disk_diff.py` |
+| Static analysis: ELF and PE headers, sections, imports, packers, embedded URLs and IPs | `yemu/core/static_info.py` |
 | Scoring and verdict (weights set in config) | `yemu/core/threat_scorer.py` |
 | SQLite storage (`samples`, `analyses`, `events`, `iocs`) | `yemu/storage/db.py` |
 | JSON and PDF reports | `yemu/storage/report_store.py`, `yemu/core/report_generator.py` |
@@ -60,6 +61,9 @@ Only activity from the sample's own process tree (strace on Linux, Process Monit
 | [Threat intelligence](#threat-intelligence-abusech): the sample contacted an IP, domain or URL on an abuse.ch list | +60 |
 | Threat intelligence: the sample's own SHA-256 is on an abuse.ch list | +70 |
 | ... but the sample is validly signed (Windows guests check its Authenticode signature before it runs). Campaigns ship real tools alongside their payload (ClickFix and PuTTY), so the hit is reported but not scored as malware | +15 instead |
+| Static signal in the file itself: an ELF without section headers, a UPX-packed ELF, a PE entry point outside every section, or imports for writing into and running code in another process | +15 each, max +30 |
+
+URLs and IP addresses written in the sample's file are looked up in the threat-intelligence lists too, so a listed C2 address counts even when the sample never got to contact it. The report's **Static** tab shows the file's type, architecture, entropy, sections, imports, packer, appended data, signature block and embedded indicators.
 
 Some activity is never scored: work done by `apt` and `dpkg` on the sample's behalf (their hooks start services), `sudo` checking a password, the guest's own DNS, and tidying files the sample made itself.
 

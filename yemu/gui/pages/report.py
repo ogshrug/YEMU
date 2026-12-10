@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from yemu.core.report_model import build_report
+from yemu.core.report_model import build_report, static_rows
 from yemu.gui import theme
 from yemu.gui.widgets import (
     ScoreGauge,
@@ -261,6 +261,13 @@ class ReportPage(QWidget):
         self.yara_tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.tabs.addTab(self.yara_tree, "YARA")
 
+        # Static: the file's type, headers, sections, imports and the indicators written in it
+        self.static_tree = QTreeWidget()
+        self.static_tree.setHeaderLabels(["Item", "Value"])
+        self.static_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.static_tree.setColumnWidth(0, 220)  # fits "Imported functions", "Appended data", ...
+        self.tabs.addTab(self.static_tree, "Static")
+
         # Behaviour
         bw = QWidget()
         bl = QVBoxLayout(bw)
@@ -353,6 +360,7 @@ class ReportPage(QWidget):
         self.findings.clear()
         self.proc_tree.clear()
         self.yara_tree.clear()
+        self.static_tree.clear()
         self.b_model.set_rows([])
         self.f_model.set_rows([])
         self.n_model.set_rows([])
@@ -389,6 +397,7 @@ class ReportPage(QWidget):
 
         self._fill_process_tree(r["processes"])
         self._fill_findings(r)
+        self._fill_static(r["static"])
         if r["status"] in ("failed", "timeout", "interrupted", "running"):
             color = theme.VERDICT_COLORS["suspicious" if r["status"] in ("interrupted", "running") else "malicious"]
             self.status_banner.setText(
@@ -475,6 +484,45 @@ class ReportPage(QWidget):
                 it.setForeground(0, QColor(color))
             self.findings.addTopLevelItem(it)
         self.findings.resizeColumnToContents(0)
+
+    def _fill_static(self, static):
+        self.static_tree.clear()
+        if not static:
+            self.static_tree.addTopLevelItem(QTreeWidgetItem(["No static analysis for this run", ""]))
+            return
+        red = QColor(theme.VERDICT_COLORS["malicious"])
+
+        def group(title, rows):
+            top = QTreeWidgetItem([title, str(len(rows)) if title != "File" else ""])
+            for name, value in rows:
+                top.addChild(QTreeWidgetItem([str(name), str(value)]))
+            self.static_tree.addTopLevelItem(top)
+            return top
+
+        group("File", static_rows(static))
+        strong = static.get("strong", [])
+        signals = group("Signals", [("scored" if s in strong else "note", s) for s in static.get("signals", [])])
+        for i in range(signals.childCount()):
+            if signals.child(i).text(0) == "scored":
+                signals.child(i).setForeground(1, red)
+        sections = []
+        for s in static.get("sections", []):
+            text = f"{human_size(s['size'])}, entropy {s['entropy']}" + (", executable" if s.get("executable") else "")
+            sections.append((s["name"] or "?", text))
+        group("Sections", sections)
+        imports = static.get("imports") or {}
+        group("Imported libraries", [(name, "") for name in imports.get("libraries", [])])
+        shown = imports.get("functions", [])
+        more = imports.get("function_count", len(shown)) - len(shown)
+        group("Imported functions", [(name, "") for name in shown] + ([(f"... {more} more", "")] if more > 0 else []))
+        ind = static.get("indicators") or {}
+        found = [("URL", u) for u in ind.get("urls", [])] + [("IP address", i) for i in ind.get("ips", [])]
+        group("Indicators", found + [("Registry key", k) for k in ind.get("registry", [])])
+        self.static_tree.expandToDepth(0)
+        for i in range(2, self.static_tree.topLevelItemCount()):  # long lists start folded
+            item = self.static_tree.topLevelItem(i)
+            if item is not None and item.childCount() > 12:
+                item.setExpanded(False)
 
     def _fill_yara(self, matches):
         self.yara_tree.clear()

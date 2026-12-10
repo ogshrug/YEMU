@@ -100,6 +100,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "threat_intel_network": 60,  # the sample contacted an IP, domain or URL on an abuse.ch list
         "threat_intel_sample": 70,  # the sample's own hash is on an abuse.ch list
         "threat_intel_signed": 15,  # ... but the sample is validly signed (a real tool a campaign shipped)
+        "static_signal": 15,  # each (at most 2): signs in the file itself benign software rarely shows
         "suspicious_threshold": 30,
         "malicious_threshold": 70,
     },
@@ -205,6 +206,7 @@ behaviour_chain_strong = 60 # each decisive one: reverse shell, secrets read the
 threat_intel_network = 60   # contacted an IP, domain or URL on an abuse.ch list
 threat_intel_sample = 70    # the sample's own hash is on an abuse.ch list
 threat_intel_signed = 15    # listed, but validly signed (Windows): a real tool a campaign shipped
+static_signal = 15          # each (at most 2): injection imports, ELF without section headers, UPX-packed ELF, ...
 suspicious_threshold = 30
 malicious_threshold = 70
 
