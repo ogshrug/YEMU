@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.19 (2026-12-10)
 
 ### Syscall tracing with eBPF (Linux guests)
 - Linux samples are traced with a bpftrace program instead of strace, so there's no ptrace for the sample to find (`TracerPid` is 0). It follows the sample and everything it starts, from the kernel.
