@@ -196,7 +196,8 @@ class ReportPage(QWidget):
         self.export_json = button("Export", "download")  # JSON, HTML, STIX 2.1, MISP
         menu = QMenu(self.export_json)
         for text, fmt in EXPORTS:
-            menu.addAction(text, lambda fmt=fmt: self._export(fmt))
+            menu.addAction(text).setData(fmt)
+        menu.triggered.connect(self._export_action)
         self.export_json.setMenu(menu)
         self.export_pdf = button("Export PDF", "download", "Primary")
         self.export_pdf.clicked.connect(self._export_pdf)
@@ -579,6 +580,9 @@ class ReportPage(QWidget):
         self.b_proxy.set_filter(self.b_search.text(), "" if t.startswith("All") else t)
 
     # --- export ---
+    def _export_action(self, action):
+        self._export(action.data())
+
     def _export(self, fmt):
         if not self.report:
             return
