@@ -386,10 +386,23 @@ def stylesheet(c):
     QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {c['muted']}; border-radius: {rs}px; background: {c['field']}; }}
     QCheckBox::indicator:hover, QCheckBox::indicator:focus {{ border-color: {c['accent_line']}; }}
     QCheckBox::indicator:checked {{ background: {c['accent']}; border-color: {c['accent']}; image: url({check}); }}
+    QRadioButton {{ spacing: 8px; }}
+    QRadioButton::indicator {{ width: 14px; height: 14px; border: 1px solid {c['muted']}; border-radius: 8px; background: {c['field']}; }}
+    QRadioButton::indicator:hover, QRadioButton::indicator:focus {{ border-color: {c['accent_line']}; }}
+    QRadioButton::indicator:checked {{ border-color: {c['accent']};
+        background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, stop:0 {c['accent']}, stop:0.45 {c['accent']}, stop:0.55 {c['field']}, stop:1 {c['field']}); }}
     QTableView, QTreeWidget, QListWidget#Plain {{ background: {c['field']}; border: 1px solid {c['border']}; border-radius: {r}px;
         gridline-color: {c['border']}; alternate-background-color: {c['surface_alt']};
         selection-background-color: {c['accent_soft']}; selection-color: {c['text']}; }}
     QTableView:focus, QTreeWidget:focus, QListWidget#Plain:focus {{ border-color: {c['accent_line']}; }}
+    QTreeView::item {{ padding: 3px 0; }}
+    QTableView::item {{ padding: 0 4px; }}
+    QTableView::item:selected {{ background: {c['accent_soft']}; color: {c['text']}; }}
+    QTreeView::item:selected, QListWidget#Plain::item:selected {{ background: {c['accent_soft']}; color: {c['text']}; }}
+    QListWidget#Plain::item {{ padding: 5px 6px; }}
+    /* a tree or table that is a whole report tab sits in the pane's frame already */
+    QTabWidget#ReportTabs > QStackedWidget > QTreeWidget, QTabWidget#ReportTabs > QStackedWidget > QTableView,
+    QTabWidget#ReportTabs > QStackedWidget > QPlainTextEdit {{ border: none; border-radius: 0; }}
     QHeaderView::section {{ background: {c['surface_alt']}; color: {c['muted']}; border: none; border-bottom: 1px solid {c['border']};
         padding: 6px 8px; font-weight: 600; font-size: 11px; text-transform: uppercase; }}
     QTabWidget::pane {{ border: 1px solid {c['border']}; border-radius: {r}px; background: {c['surface']}; top: -1px; }}
@@ -400,7 +413,7 @@ def stylesheet(c):
     QProgressBar::chunk {{ background: {c['accent_line']}; border-radius: {rs}px; }}
     QStatusBar {{ background: {c['surface']}; border-top: 1px solid {c['border']}; color: {c['muted']}; }}
     QScrollArea {{ border: none; background: transparent; }}
-    QSplitter::handle {{ background: {c['border']}; }}
+    QSplitter::handle {{ background: transparent; }}
     QToolTip {{ background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border']}; border-radius: {rs}px; padding: 4px; }}
     """
 

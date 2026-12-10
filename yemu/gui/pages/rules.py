@@ -117,6 +117,7 @@ class RulesPage(QWidget):
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.itemClicked.connect(self._open_item)
+        self.tree.itemActivated.connect(self._open_item)  # Enter on a keyboard-selected file
         ll.addWidget(self.tree, 1)
         new_btn = button("New rule", "plus")
         new_btn.clicked.connect(self._new_rule)
@@ -234,7 +235,9 @@ class RulesPage(QWidget):
 
     def _open_item(self, item):
         data = item.data(0, Qt.ItemDataRole.UserRole)
-        if not data or not self._confirm_discard():
+        if not data or (self.current and self.current[0] == Path(data[0])):
+            return  # a double-click is a click and an activation: open the file once
+        if not self._confirm_discard():
             return
         path, ro = Path(data[0]), data[1]
         try:

@@ -24,7 +24,10 @@ class UpdateDialog(QDialog):
         lay.setSpacing(12)
         published = (release.get("published") or "")[:10]
         lay.addLayout(
-            page_header(f"YEMU {release['version']} is available", f"You have {__version__}. Released {published}.")
+            page_header(
+                f"YEMU {release['version']} is available",
+                f"You have {__version__}." + (f" Released {published}." if published else ""),
+            )
         )
         notes = QPlainTextEdit(release.get("notes") or "No release notes.")
         notes.setObjectName("Code")

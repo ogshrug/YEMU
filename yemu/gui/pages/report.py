@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QPlainTextEdit,
+    QSizePolicy,
     QTableView,
     QTabWidget,
     QTreeWidget,
@@ -110,9 +111,12 @@ class _RowModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self.headers)
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-        if role != Qt.ItemDataRole.DisplayRole or not index.isValid():
+        if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole) or not index.isValid():
             return None
-        return self.rows[index.row()][index.column()]
+        value = self.rows[index.row()][index.column()]
+        if role == Qt.ItemDataRole.ToolTipRole:  # the whole text of a cell that is cut short
+            return value if len(str(value)) > 60 else None
+        return value
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if role != Qt.ItemDataRole.DisplayRole or orientation != Qt.Orientation.Horizontal:
@@ -129,6 +133,9 @@ def _table(headers, stretch_col):
     view.setSortingEnabled(True)
     view.setAlternatingRowColors(True)
     view.setShowGrid(False)
+    # long paths and command lines: one line, cut in the middle so both ends (drive, file name) stay visible
+    view.setWordWrap(False)
+    view.setTextElideMode(Qt.TextElideMode.ElideMiddle)
     view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     view.verticalHeader().hide()
@@ -227,6 +234,8 @@ class ReportPage(QWidget):
             val = label("", selectable=True)
             if key in ("SHA-256", "MD5"):
                 val.setProperty("mono", True)
+                # a clipped hash is worse than a wider page: never shrink below the text
+                val.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
             meta.addWidget(val, i, 1)
             self.meta[key] = val
         copy = button("", "copy", "Flat")
@@ -253,6 +262,7 @@ class ReportPage(QWidget):
         root.addLayout(stats)
 
         self.tabs = QTabWidget()
+        self.tabs.setObjectName("ReportTabs")
         root.addWidget(self.tabs, 1)
 
         # Overview: process tree + errors
