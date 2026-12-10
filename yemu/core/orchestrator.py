@@ -15,7 +15,7 @@ from typing import Any
 
 from yemu import config as yemu_config
 from yemu import paths
-from yemu.core import disk_diff, heuristics, isolate, static_info
+from yemu.core import capa_scan, disk_diff, heuristics, isolate, static_info
 from yemu.core.qemu_backend import RELAY_GUEST_PORT
 from yemu.core.relay import Relay, relayable
 from yemu.core.vm_backend import GuestCommandError, create_backend, lock_vm
@@ -173,6 +173,7 @@ class _Run:
         self.size = 0
         self.static_matches = []
         self.static_info: dict = {}  # static_info.analyse of the sample
+        self.capa_task: asyncio.Task | None = None  # capa runs alongside the VM; awaited when scoring
         self.memory_matches = []
         self.dropped_matches = []  # YARA matches in files the run dropped (disk diff)
         self.dropped = []  # [{path, sha256, size, yara}] programs and scripts the run created or changed
@@ -281,6 +282,8 @@ class Orchestrator:
         try:
             return await self._run(run)
         finally:
+            if run.capa_task and not run.capa_task.done():  # the run ended before scoring needed it
+                run.capa_task.cancel()
             if clone:
                 try:
                     await self.vm_manager.discard_clone(clone)
@@ -355,6 +358,42 @@ class Orchestrator:
                 self._notify_ui(f"Static analysis: {text}", "WARN")
         except Exception as e:
             self._notify_ui(f"Static file analysis failed: {e}", "WARN")
+        if self.config["analysis"].get("capa", True) and str(run.static_info.get("type", "")).startswith(("PE", "ELF")):
+            run.capa_task = asyncio.create_task(self._capa(run))
+
+    async def _capa(self, run):
+        """capa's capabilities, or None. Runs while the VM does; never fails the analysis."""
+        acfg = self.config["analysis"]
+        if capa_scan.version() is None:
+            return None
+        try:
+            if not capa_scan.rules_ready():
+                if not self.config["rules"].get("auto_update", True):
+                    self._notify_ui("capa rules are not downloaded; run `yemu sync-rules` to add capabilities.", "WARN")
+                    return None
+                self._notify_ui("Downloading the capa rules (once per capa version)...")
+                count = await asyncio.to_thread(capa_scan.sync_rules)
+                self._notify_ui(f"capa rules ready: {count} rules.")
+            args = {"rules": str(capa_scan.rules_dir()), "cache": str(capa_scan.cache_dir()), "target": run.sample_path}
+            if not acfg.get("isolate_parsers", True):
+                result = await asyncio.to_thread(isolate.run_inline, "capa", args)
+            else:
+                result, _ = await asyncio.to_thread(
+                    isolate.run, "capa", args, timeout=acfg.get("capa_timeout", 600),
+                    memory_mb=acfg.get("capa_memory_mb", 4096) + (os.path.getsize(run.sample_path) >> 20),
+                )  # fmt: skip
+        except Exception as e:
+            self._notify_ui(f"capa could not analyse the file: {e}", "WARN")
+            return None
+        if result.get("skipped"):
+            self._notify_ui(f"capa skipped the file: {result['skipped']}")
+            return None
+        found = capa_scan.techniques(result)
+        self._notify_ui(
+            f"capa: {result['total']} capabilities, {len(found)} ATT&CK techniques"
+            + (f" ({', '.join(t['id'] for t in found[:8])}{', ...' if len(found) > 8 else ''})" if found else "")
+        )
+        return result
 
     async def _create_records(self, run):
         try:
@@ -1051,6 +1090,20 @@ class Orchestrator:
             findings["reasons"].append({"kind": "intel", "text": text})
             self._notify_ui(f"Threat intelligence: {text}", "WARN")
 
+    async def _add_capa(self, run, findings):
+        """capa's result for the report; not scored (ordinary programs have many of the same capabilities)."""
+        if run.capa_task is None:
+            return
+        if not run.capa_task.done():
+            self._notify_ui("Waiting for capa to finish...")
+        try:
+            result = await run.capa_task
+        except Exception as e:
+            self._notify_ui(f"capa failed: {e}", "WARN")
+            return
+        if result:
+            findings["capa"] = {**result, "techniques": capa_scan.techniques(result)}
+
     async def _score_and_save(self, run, status):
         from yemu.core.threat_scorer import ThreatScorer, rule_scores
 
@@ -1063,6 +1116,7 @@ class Orchestrator:
                 heuristics.analyse, run.events, kind=run.kind, fake_ips=fake_ips(self.config["fakenet"])
             )
             static_info.add_findings(findings, run.static_info)
+            await self._add_capa(run, findings)
             await self._threat_intel(run, findings)
             scorer = ThreatScorer(self.config["scoring"])
             score = scorer.compute({**findings, "yara_scores": list(rule_scores(yara_matches).values())})

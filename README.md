@@ -40,6 +40,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | PCAP → IP and domain IOCs (scapy) | `yemu/core/network_capture.py` |
 | Disk diff and dropped programs | `yemu/core/disk_diff.py` |
 | Static analysis: ELF and PE headers, sections, imports, packers, embedded URLs and IPs | `yemu/core/static_info.py` |
+| Capabilities of the code ([capa](https://github.com/mandiant/capa)), mapped to MITRE ATT&CK and MBC | `yemu/core/capa_scan.py` |
 | Scoring and verdict (weights set in config) | `yemu/core/threat_scorer.py` |
 | SQLite storage (`samples`, `analyses`, `events`, `iocs`) | `yemu/storage/db.py` |
 | JSON and PDF reports | `yemu/storage/report_store.py`, `yemu/core/report_generator.py` |
@@ -88,6 +89,15 @@ When a YEMU update changes the default weights, weights you left at the old defa
 Before the sample runs, YEMU lists the guest's files (path, size, times and inode). It lists them again after the run and compares the two inside the guest. This finds files that were created, modified or deleted, including ones written by processes the trace doesn't follow (services, scheduled tasks, BITS). On Linux it covers `/` plus `/tmp`, `/dev/shm`, `/var/tmp` and `/run/user`. On Windows it covers the user profiles, `ProgramData`, `Program Files`, `Windows\Temp` and the scheduled-task folders.
 
 New or modified programs and scripts are **dropped files**: ELF, PE (`MZ`) or `#!` files on Linux, and executables, DLLs and scripts by extension on Windows. Each one is hashed and copied back to `<data>/captures/<id>-dropped/<sha256>` (up to 20 per run, 16 MB each; bigger ones are listed and hashed, not copied). It's YARA-scanned in the locked-down parser process, and its hash is checked against the [threat intelligence](#threat-intelligence-abusech) lists. YARA matches and listed hashes in dropped files score like the sample's own. A dropped file on an abuse.ch list counts as known malware even if the sample is signed. The file list itself is shown in the report but isn't scored, because it includes the guest OS's own changes. Set `[analysis].disk_diff = false` to turn it off.
+
+#### Capabilities (capa)
+
+For PE and ELF samples, YEMU runs Mandiant's [capa](https://github.com/mandiant/capa) on the file. capa disassembles the code and lists what it can do ("acquire debug privileges", "encode data using XOR", "inject shellcode"), each mapped to [MITRE ATT&CK](https://attack.mitre.org) techniques and [MBC](https://github.com/MBCProject/mbc-markdown) behaviours. The report's **Capabilities** tab lists the techniques first, then every capability by area. The HTML and PDF reports have a "Capabilities (capa)" section, the STIX export adds an `attack-pattern` per technique, and the MISP export tags the event with the MITRE ATT&CK galaxy.
+
+- capa runs while the VM does, in the locked-down parser process like every other parser of the sample. It reads the file first, then vivisect loads it from memory, so the worker still opens no file after locking down.
+- It shows what the code *can* do, not what it did, and ordinary programs have many of the same capabilities. So it isn't scored: the verdict still comes from the behaviour, YARA, static signals and threat intelligence.
+- The rules come from [capa-rules](https://github.com/mandiant/capa-rules) at the tag of the installed capa (they're released together). They're downloaded the first time they're needed (with `[rules].auto_update`) or with `yemu sync-rules`. `yemu doctor` shows whether they're ready.
+- Big programs take minutes to disassemble: `[analysis].capa_timeout` (default 600 s) stops it, and files over 64 MB are skipped. Set `[analysis].capa = false` to turn it off.
 
 ## Platform support
 

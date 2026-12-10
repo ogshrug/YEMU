@@ -82,6 +82,10 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "parser_timeout": 300,  # seconds per parser run
         "parser_memory_mb": 2048,
         "disk_diff": True,  # compare the guest's files before and after the run; scan the programs it dropped
+        # capa: what the sample's code can do, mapped to MITRE ATT&CK (PE and ELF; runs while the VM does)
+        "capa": True,
+        "capa_timeout": 600,  # seconds; big programs take minutes to disassemble
+        "capa_memory_mb": 4096,
         "run_as_root": False,  # run samples as root in the guest instead of the analyst account
         # Windows guests: Microsoft Defender's real-time protection, and whether it may scan (and quarantine) the
         # sample; both off by default so it can't remove the sample before it runs
@@ -195,6 +199,9 @@ isolate_parsers = true      # parse the sample, guest logs and captures in a loc
 parser_timeout = 300
 parser_memory_mb = 2048
 disk_diff = true            # compare the guest's files before and after; copy out and scan dropped programs
+capa = true                 # capabilities of the sample's code, mapped to MITRE ATT&CK (PE and ELF files)
+capa_timeout = 600          # seconds; capa disassembles the sample, which takes minutes for big programs
+capa_memory_mb = 4096
 run_as_root = false         # true: run samples as root in the guest (they can then tamper with the monitoring)
 windows_defender = false    # Windows guests: Defender's real-time protection on during the run
 windows_defender_scan = false  # Windows guests: Defender may scan (and quarantine) the sample

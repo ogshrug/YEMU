@@ -8,3 +8,16 @@ def isolated_yemu_home(tmp_path, monkeypatch):
     monkeypatch.setenv("YEMU_HOME", str(home))
     monkeypatch.delenv("YEMU_VM_DIR", raising=False)
     return home
+
+
+@pytest.fixture(autouse=True)
+def no_capa(request, monkeypatch):
+    """capa off unless a test asks for it (marker "capa"): it would download its rules and take seconds per file."""
+    if request.node.get_closest_marker("capa") is None:
+        from yemu.core import capa_scan
+
+        monkeypatch.setattr(capa_scan, "version", lambda: None)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "capa: the test uses capa (rules from the test, never downloaded)")

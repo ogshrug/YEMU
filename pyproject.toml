@@ -20,6 +20,7 @@ classifiers = [
 # Cross-platform core: CLI, YARA, reports, mock backend
 dependencies = [
     "yara-python>=4.3",
+    "flare-capa>=10.0",
     "aiosqlite>=0.19",
     "reportlab>=4.0",
     "requests>=2.31",

@@ -91,6 +91,7 @@ def build_bundle(py, ver):
     if not rules:  # the static scan runs in the worker: no match means it failed in the frozen build
         sys.exit(f"smoke test: no YARA match from the isolated static scan\n{out}")
     print(f"  static scan matched {rules}")
+    smoke_capa(bundle / f"yemu{exe}")
     run(bundle / f"yemu-gui{exe}", env=env)
 
     if IS_WIN:
@@ -107,6 +108,42 @@ def build_bundle(py, ver):
                 t.add(ROOT / "packaging" / "linux" / extra, arcname=extra, filter=_with_mode(mode))
     print(f"Bundle: {out}")
     return bundle
+
+
+CAPA_SMOKE_RULE = """rule:
+  meta:
+    name: smoke test executable
+    namespace: test/format
+    authors: [yemu]
+    scopes: {static: file, dynamic: file}
+    att&ck: ["Execution::Shared Modules [T1129]"]
+  features:
+    - or:
+      - format: pe
+      - format: elf
+"""
+
+
+def smoke_capa(yemu):
+    """capa in the frozen worker, on the frozen yemu itself: vivisect loads modules by name, which PyInstaller
+    can miss, and the worker must import them all before it locks itself down."""
+    print("+ capa in the bundle's locked-down worker", flush=True)
+    work = ROOT / "build" / "smoke-capa"
+    shutil.rmtree(work, ignore_errors=True)
+    (work / "rules").mkdir(parents=True)
+    (work / "rules" / "smoke.yml").write_text(CAPA_SMOKE_RULE, encoding="utf-8")
+    args = {"rules": str(work / "rules"), "cache": str(work / "cache"), "target": str(yemu)}
+    request = work / "request.json"
+    request.write_text(json.dumps({"task": "capa", "args": args, "memory_mb": 4096, "cpu_seconds": 600}),
+                       encoding="utf-8")
+    result = work / "result.json"
+    result.touch()
+    subprocess.run([str(yemu), "--yemu-isolated-worker", str(request), str(result)], cwd=work, timeout=900)
+    reply = json.loads(result.read_text(encoding="utf-8") or "{}")
+    names = [c["name"] for c in (reply.get("result") or {}).get("capabilities", [])]
+    if not reply.get("ok") or names != ["smoke test executable"]:
+        sys.exit(f"smoke test: capa in the frozen worker failed: {reply}")
+    print(f"  capa matched {names} (lockdown: {', '.join(reply.get('lockdown', []))})")
 
 
 def platform_tag():

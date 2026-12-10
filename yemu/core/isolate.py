@@ -105,7 +105,16 @@ def _procmon(args):
     return run
 
 
-TASKS = {"yara_scan": _yara_scan, "static_info": _static_info, "pcap": _pcap, "strace": _strace, "procmon": _procmon}
+def _capa(args):
+    from yemu.core import capa_scan
+
+    return capa_scan.prepare(args)
+
+
+TASKS = {
+    "yara_scan": _yara_scan, "static_info": _static_info, "pcap": _pcap, "strace": _strace, "procmon": _procmon,
+    "capa": _capa,
+}  # fmt: skip
 
 
 def run_inline(task, args):
