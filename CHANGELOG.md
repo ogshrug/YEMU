@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.26 (2026-12-11)
 
 ### Layout and polish (every page checked in light, dark and at the smallest window size)
 - Settings no longer scrolls sideways in a small window: below about 1150 px the cards stack in one column, and the Updates and Threat intelligence cards stack their own two columns. Long paths under Data locations shrink, cut in the middle, with the full path in a tooltip.
