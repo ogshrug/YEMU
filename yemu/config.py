@@ -71,7 +71,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "analysis": {
         "execution_wait": 60,  # longest the sample runs; logs are collected as soon as everything it started exits
         "timeout": 900,  # hard limit for a whole analysis; the VM is powered off after it
-        "max_sample_mb": 256,  # refuse larger samples
+        "max_sample_mb": 0,  # refuse larger samples; 0: no limit (the VM's free space is still checked)
         "max_events": 20000,  # behaviour events stored per analysis (the rest are counted, not stored)
         "max_pcap_mb": 200,  # captures larger than this are not copied back to the host
         # the sample, guest logs and captures are parsed in a separate locked-down process (yemu/core/isolate.py)
@@ -179,7 +179,7 @@ max_log_mb = 5
 [analysis]
 execution_wait = 60         # most seconds the sample runs; collection starts early once it exits
 timeout = 900               # seconds; the VM is powered off when it expires
-max_sample_mb = 256
+max_sample_mb = 0           # refuse larger samples; 0 = no limit (YEMU still checks the VM has room)
 max_events = 20000
 max_pcap_mb = 200
 isolate_parsers = true      # parse the sample, guest logs and captures in a locked-down process

@@ -230,7 +230,7 @@ class AnalyzePage(QWidget):
             self._update_start()
             return
         limit = self.ctx.config["analysis"]["max_sample_mb"]
-        if size > limit * 1024 * 1024:
+        if limit and size > limit * 1024 * 1024:  # 0: no limit
             self.file_meta.setText(
                 f"{human_size(size)} is over the {limit} MB sample limit (Largest sample in Settings)"
             )

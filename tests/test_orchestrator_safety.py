@@ -277,3 +277,31 @@ async def test_parsers_run_in_a_locked_down_worker(db, tmp_path, monkeypatch):
     assert details["status"] == "completed"
     assert {task for task, _ in calls} >= {"yara_scan", "strace"}
     assert all("memory" in lockdown for _, lockdown in calls)
+
+
+def test_no_size_limit_by_default_but_the_guest_must_have_room(tmp_path):
+    from yemu import config as yemu_config
+    from yemu.core.orchestrator import AnalysisAborted, _Run, check_guest_space
+
+    assert yemu_config.load()["analysis"]["max_sample_mb"] == 0  # 0: no limit
+    run = _Run(_sample(tmp_path, b"x"), "vm", "clean-baseline", False, False)
+    run.size = 3 << 30
+    check_guest_space(run, None)  # the guest didn't say: go ahead (the copy itself fails if it can't fit)
+    check_guest_space(run, 4 << 30)
+    with pytest.raises(AnalysisAborted, match="bigger disk"):
+        check_guest_space(run, 3 << 30)  # fits, but leaves no room for the run's logs
+
+
+def test_yara_scans_empty_and_mapped_files(tmp_path):
+    import yara
+
+    from yemu.core import isolate
+
+    rules = tmp_path / "r.yarc"
+    yara.compile(source='rule t { strings: $a = "needle" condition: $a or filesize == 0 }').save(str(rules))
+    empty, big = tmp_path / "empty", tmp_path / "big"
+    empty.write_bytes(b"")
+    big.write_bytes(b"\0" * (8 << 20) + b"needle")
+    for target in (empty, big):
+        result, _ = isolate.run("yara_scan", {"rules": str(rules), "target": str(target)}, memory_mb=64 + 8)
+        assert [m["rule"] for m in result] == ["t"]
