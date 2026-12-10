@@ -287,6 +287,14 @@ class ReportPage(QWidget):
         self.static_tree.setColumnWidth(0, 220)  # fits "Imported functions", "Appended data", ...
         self.tabs.addTab(self.static_tree, "Static")
 
+        # Capabilities (capa): what the code can do, with MITRE ATT&CK techniques and MBC behaviours
+        self.capa_tree = QTreeWidget()
+        self.capa_tree.setHeaderLabels(["Capability", "ATT&CK", "MBC"])
+        self.capa_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.capa_tree.setColumnWidth(1, 260)
+        self.capa_tree.setColumnWidth(2, 260)
+        self.tabs.addTab(self.capa_tree, "Capabilities")
+
         # Behaviour
         bw = QWidget()
         bl = QVBoxLayout(bw)
@@ -417,6 +425,7 @@ class ReportPage(QWidget):
         self._fill_process_tree(r["processes"])
         self._fill_findings(r)
         self._fill_static(r["static"])
+        self._fill_capa(r["capa"])
         if r["status"] in ("failed", "timeout", "interrupted", "running"):
             color = theme.VERDICT_COLORS["suspicious" if r["status"] in ("interrupted", "running") else "malicious"]
             self.status_banner.setText(
@@ -542,6 +551,40 @@ class ReportPage(QWidget):
             item = self.static_tree.topLevelItem(i)
             if item is not None and item.childCount() > 12:
                 item.setExpanded(False)
+
+    def _fill_capa(self, capa):
+        self.capa_tree.clear()
+        if not capa:
+            self.capa_tree.addTopLevelItem(QTreeWidgetItem(["No capa results (only PE and ELF files are analysed)"]))
+            return
+
+        def ids(entries):
+            return ", ".join(f"{e['id']} {e['name']}" for e in entries)
+
+        techniques = QTreeWidgetItem([f"ATT&CK techniques ({len(capa.get('techniques', []))})", "", ""])
+        for t in capa.get("techniques", []):
+            item = QTreeWidgetItem([f"{t['id']} {t['name']}", t.get("category", ""), ""])
+            for name in t.get("capabilities", []):
+                item.addChild(QTreeWidgetItem([name, "", ""]))
+            techniques.addChild(item)
+        self.capa_tree.addTopLevelItem(techniques)
+        groups: dict[str, QTreeWidgetItem] = {}
+        for c in capa.get("capabilities", []):
+            area = (c.get("namespace") or "other").split("/")[0]
+            if area not in groups:
+                groups[area] = QTreeWidgetItem([area, "", ""])
+                self.capa_tree.addTopLevelItem(groups[area])
+            item = QTreeWidgetItem([c["name"], ids(c.get("attack", [])), ids(c.get("mbc", []))])
+            item.setToolTip(0, c.get("namespace", ""))
+            item.setToolTip(1, item.text(1))  # long lists are cut off in the column
+            item.setToolTip(2, item.text(2))
+            groups[area].addChild(item)
+        for area, item in groups.items():
+            item.setText(0, f"{area} ({item.childCount()})")
+        more = capa.get("total", 0) - len(capa.get("capabilities", []))
+        if more > 0:
+            self.capa_tree.addTopLevelItem(QTreeWidgetItem([f"... {more} more not shown", "", ""]))
+        self.capa_tree.expandToDepth(0)
 
     def _fill_yara(self, matches):
         self.yara_tree.clear()

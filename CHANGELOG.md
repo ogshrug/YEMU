@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Capabilities (capa) and MITRE ATT&CK
+- For PE and ELF samples YEMU runs Mandiant's capa: what the code can do, mapped to MITRE ATT&CK techniques and MBC behaviours. New **Capabilities** tab, a section in the HTML and PDF reports, STIX `attack-pattern` objects and MISP ATT&CK galaxy tags.
+- capa and vivisect run in the locked-down parser worker. The worker reads the sample before it locks down and vivisect loads it from memory, so on Linux it still opens no new file. It runs while the VM does and isn't scored.
+- The capa rules are downloaded for the installed capa version, size-capped, only `.yml` files, staged and swapped in; `yemu sync-rules` fetches them too, and `yemu doctor` reports them.
+- New settings: `[analysis].capa`, `capa_timeout` and `capa_memory_mb`. New dependency: `flare-capa`.
+- The release build's smoke test runs capa in the frozen worker.
+
 ## 0.9.17 (2026-12-10)
 
 ### Code signing (ready, not on yet)

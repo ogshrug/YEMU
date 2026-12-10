@@ -84,6 +84,26 @@ class PDFGenerator:
                     elements.append(Paragraph(f"{label_}: {escape(value)}", self.styles['Normal']))
             elements.append(Spacer(1, 24))
 
+        # capa: capabilities and MITRE ATT&CK techniques
+        try:
+            capa = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('capa') or {}
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            capa = {}
+        if capa:
+            elements.append(Paragraph("Capabilities (capa)", self.styles['Heading2']))
+            for t in capa.get('techniques', []):
+                elements.append(
+                    Paragraph(
+                        f"<b>{escape(t['id'])} {escape(t['name'])}</b> ({escape(t.get('category', ''))}): "
+                        + escape("; ".join(t.get('capabilities', []))),
+                        self.styles['Normal'],
+                    )
+                )
+            names = [c['name'] for c in capa.get('capabilities', [])]
+            if names:
+                elements.append(Paragraph("All capabilities: " + escape(", ".join(names)), self.styles['Normal']))
+            elements.append(Spacer(1, 24))
+
         # YARA Matches
         elements.append(Paragraph("YARA Matches", self.styles['Heading2']))
         try:

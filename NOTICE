@@ -2,3 +2,7 @@ YEMU
 Copyright 2026 Armaan Guha
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+YEMU uses capa (https://github.com/mandiant/capa) and downloads the capa rules
+(https://github.com/mandiant/capa-rules), both Copyright Mandiant / Google LLC and licensed under the
+Apache License, Version 2.0. MITRE ATT&CK is a registered trademark of The MITRE Corporation.

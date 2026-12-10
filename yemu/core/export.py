@@ -123,6 +123,15 @@ def _pattern_value(value):
     return str(value).replace("\\", "\\\\").replace("'", "\\'")
 
 
+def techniques(report):
+    """The MITRE ATT&CK techniques capa found in the sample's code: [{"id", "name", "category", "capabilities"}]."""
+    return (report.get("capa") or {}).get("techniques") or []
+
+
+def attack_url(technique_id):
+    return "https://attack.mitre.org/techniques/" + technique_id.replace(".", "/") + "/"
+
+
 def to_stix(report):
     """A STIX 2.1 bundle: the sample (file), a malware-analysis with what it touched, a note with the reasons, and
     indicators for what the sample used when the verdict isn't clean."""
@@ -191,6 +200,23 @@ def to_stix(report):
         analysis["configuration_version"] = str(report["guest_os"])
     objects.append(analysis)
 
+    patterns = []
+    for t in techniques(report):
+        patterns.append(
+            {
+                "type": "attack-pattern",
+                "id": _sdo_id("attack-pattern", "mitre-attack", t["id"]),
+                **common,
+                "name": t["name"],
+                "description": "Capabilities capa found in the sample's code: " + "; ".join(t["capabilities"]),
+                "external_references": [
+                    {"source_name": "mitre-attack", "external_id": t["id"], "url": attack_url(t["id"])}
+                ],
+                **({"kill_chain_phases": [_phase(t["category"])]} if t.get("category") else {}),
+            }
+        )
+    objects += patterns
+
     reasons = [r.get("text", "") for r in report.get("findings", []) if r.get("text")]
     objects.append(
         {
@@ -199,7 +225,7 @@ def to_stix(report):
             **common,
             "abstract": f"YEMU verdict: {verdict}, score {report.get('score', 0)}/100",
             "content": "\n".join(reasons) or "No findings.",
-            "object_refs": [analysis["id"], sample["id"]],
+            "object_refs": [analysis["id"], sample["id"], *(p["id"] for p in patterns)],
         }
     )
 
@@ -227,6 +253,10 @@ def to_stix(report):
                 }
             )
     return {"type": "bundle", "id": _sdo_id("bundle", key, report.get("id")), "objects": objects}
+
+
+def _phase(tactic):
+    return {"kill_chain_name": "mitre-attack", "phase_name": tactic.strip().lower().replace(" ", "-")}
 
 
 # --- MISP ---
@@ -295,7 +325,8 @@ def to_misp(report):
             "analysis": "2",  # completed
             "distribution": "0",  # your organisation only
             "published": False,
-            "Tag": [{"name": f'yemu:verdict="{verdict}"'}, {"name": "tlp:amber"}],
+            "Tag": [{"name": f'yemu:verdict="{verdict}"'}, {"name": "tlp:amber"}]
+            + [{"name": f'misp-galaxy:mitre-attack-pattern="{t["name"]} - {t["id"]}"'} for t in techniques(report)],
             "Attribute": attributes,
             "Object": [
                 {
@@ -423,6 +454,32 @@ def to_html(report):
             ],
         )
     )
+    capa = report.get("capa") or {}
+    if capa:
+        parts.append("</div><h2>Capabilities (capa)</h2><div class='card'>")
+        parts.append(
+            _table(
+                ["Technique", "Tactic", "Capabilities"],
+                [
+                    (f"{t['id']} {t['name']}", t.get("category", ""), "; ".join(t["capabilities"]))
+                    for t in techniques(report)
+                ],
+            )
+        )
+        parts.append(
+            _table(
+                ["Capability", "Namespace", "ATT&CK", "MBC"],
+                [
+                    (
+                        c["name"],
+                        c.get("namespace", ""),
+                        ", ".join(a["id"] for a in c.get("attack", [])),
+                        ", ".join(m["id"] for m in c.get("mbc", [])),
+                    )
+                    for c in capa.get("capabilities", [])
+                ],
+            )
+        )
     parts.append("</div><h2>Network indicators</h2><div class='card'>")
     parts.append(
         _table(

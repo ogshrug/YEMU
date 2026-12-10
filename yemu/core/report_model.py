@@ -208,6 +208,8 @@ def build_report(details, events):
         "guest_os": details.get("guest_os") or "",
         "findings": (scoring.get("findings") or {}).get("reasons", []),
         "static": (scoring.get("findings") or {}).get("static") or {},
+        # capa: {"capabilities": [{name, namespace, attack, mbc, matches}], "techniques": [...], "total", "version"}
+        "capa": (scoring.get("findings") or {}).get("capa") or {},
         "score": details.get("threat_score") or 0,
         "yara_matches": yara_matches if isinstance(yara_matches, list) else [],
         "events": parsed,

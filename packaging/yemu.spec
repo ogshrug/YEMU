@@ -20,6 +20,12 @@ datas = [
 ]
 datas += collect_data_files("reportlab")
 hiddenimports = collect_submodules("yemu") + collect_submodules("scapy.layers") + ["pycdlib", "aiosqlite"]
+# capa and vivisect pick parsers, architectures and analysis passes by name at run time
+for pkg in ("capa", "vivisect", "envi", "viv_utils", "vstruct", "PE", "Elf"):
+    hiddenimports += collect_submodules(pkg, filter=lambda name: not any(
+        part in name for part in (".ida", ".ghidra", ".binja", ".tests", "vivisect.qt", "vqt", "vdb.qt")
+    ))
+datas += collect_data_files("capa") + collect_data_files("vivisect") + collect_data_files("envi")
 # Qt modules YEMU never uses; keeps the bundle a lot smaller
 excludes = [
     "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick", "PySide6.Qt3DCore",

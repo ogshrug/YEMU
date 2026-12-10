@@ -345,7 +345,22 @@ def _sync_all_rules(cfg):
         print(f"{failure['set_name']}: sync failed: {failure['error']}", file=sys.stderr)
     for name in result["removed"]:
         print(f"Removed {name} (no longer in [rules].sources)")
-    return 1 if result["failed"] else 0
+    return max(1 if result["failed"] else 0, _sync_capa_rules())
+
+
+def _sync_capa_rules():
+    """The capa rules for the installed capa (skipped without capa). Returns 1 on failure."""
+    from yemu.core import capa_scan
+
+    if capa_scan.version() is None:
+        return 0
+    try:
+        count = capa_scan.sync_rules()
+    except (capa_scan.CapaError, OSError) as e:
+        print(f"capa rules: sync failed: {e}", file=sys.stderr)
+        return 1
+    print(f"capa rules: v{capa_scan.version()}, {count} rules")
+    return 0
 
 
 def cmd_sync_rules(args, cfg):
@@ -545,6 +560,14 @@ def cmd_doctor(args, cfg):
         except Exception as e:
             _check(mod, False, str(e).splitlines()[0])
     _check("built-in rules", paths.BUILTIN_RULES_FILE.is_file(), str(paths.BUILTIN_RULES_FILE))
+    from yemu.core import capa_scan
+
+    if capa_scan.version() is None:
+        _check("capa (capabilities, ATT&CK)", False, "not installed: pip install flare-capa")
+    else:
+        ready = capa_scan.rules_ready()
+        detail = f"{capa_scan.version()}, rules " + ("ready" if ready else "not downloaded: yemu sync-rules")
+        _check("capa (capabilities, ATT&CK)", ready, detail)
 
     print("\nDesktop app:")
     try:
