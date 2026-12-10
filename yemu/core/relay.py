@@ -17,6 +17,7 @@ from urllib.parse import unquote, urlsplit
 
 POOL_SIZE = 4
 DIAL_TIMEOUT = 20
+MAX_RECORDS = 2000  # connections logged per run; a sample can open many more
 
 
 def proxy_problem(url):
@@ -32,6 +33,20 @@ def proxy_problem(url):
     except ValueError:
         return "the proxy port is not a number"
     return None
+
+
+def redact_proxy(url):
+    """The proxy URL without its user name and password, for reports and logs."""
+    if not url or url == "direct":
+        return url
+    parts = urlsplit(url)
+    if not parts.username and not parts.password:
+        return url
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    port = f":{parts.port}" if parts.port else ""
+    return parts._replace(netloc=f"***@{host}{port}").geturl()
 
 
 def relayable(ip):
@@ -98,6 +113,8 @@ class Relay:
         self.notify = notify or (lambda msg, severity="INFO": None)
         self.allowed: set[tuple[str, int]] = set()
         self.records: list[dict] = []  # one per relayed or refused connection, for the report
+        self.dropped = 0  # connections past MAX_RECORDS: counted, not logged
+        self.shown = redact_proxy(proxy)  # never the proxy's password in reports or logs
         self.tasks: set[asyncio.Task] = set()
         self.logger = logging.getLogger(__name__)
 
@@ -120,6 +137,10 @@ class Relay:
             try:
                 reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
                 line = await reader.readline()  # waits until the guest hands over a connection
+            except ValueError:  # a line past the stream limit: the guest is misbehaving, drop it
+                writer.close()
+                await asyncio.sleep(1)
+                continue
             except OSError:
                 await asyncio.sleep(2)
                 continue
@@ -148,8 +169,11 @@ class Relay:
     async def _serve(self, reader, writer, line):
         ip, _, port_text = line.decode(errors="replace").strip().rpartition(":")
         port = int(port_text) if port_text.isdigit() else 0
-        record = {"time": time.time(), "dst_ip": ip, "dst_port": port, "via": self.proxy}
-        self.records.append(record)
+        record = {"time": time.time(), "dst_ip": ip, "dst_port": port, "via": self.shown}
+        if len(self.records) < MAX_RECORDS:
+            self.records.append(record)
+        else:
+            self.dropped += 1
         if (ip, port) not in self.allowed:  # the guest asked for something the analyst didn't approve
             record["result"] = "refused"
             writer.close()
@@ -161,6 +185,6 @@ class Relay:
             self.notify(f"Real internet: could not reach {ip}:{port} ({record['result'][8:]})", "WARN")
             writer.close()
             return
-        self.notify(f"Real internet: {ip}:{port} connected through {self.proxy}")
+        self.notify(f"Real internet: {ip}:{port} connected through {self.shown}")
         sent, received = await asyncio.gather(_pipe(reader, up_writer), _pipe(up_reader, writer))
         record.update(result="relayed", bytes_out=sent, bytes_in=received)

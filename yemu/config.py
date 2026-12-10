@@ -479,3 +479,15 @@ def save(cfg, path=None):
     path = path or paths.config_file()
     path.write_text(dumps(cfg), encoding="utf-8")
     return path
+
+
+def redacted(cfg):
+    """A copy of cfg that is safe to print: no Auth-Key, no proxy password."""
+    from yemu.core.relay import redact_proxy
+
+    out = copy.deepcopy(cfg)
+    if out.get("intel", {}).get("auth_key"):
+        out["intel"]["auth_key"] = "***"
+    if out.get("fakenet", {}).get("relay_proxy"):
+        out["fakenet"]["relay_proxy"] = redact_proxy(out["fakenet"]["relay_proxy"])
+    return out

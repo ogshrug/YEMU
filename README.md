@@ -177,7 +177,7 @@ Inside **WSL2**, the script also:
 | Database, reports, captures, synced rules, logs | `~/.local/share/yemu/` | `%LOCALAPPDATA%\YEMU\` |
 | Log file (rotated, 5 × 5 MB) | `~/.local/share/yemu/logs/yemu.log` | `%LOCALAPPDATA%\YEMU\logs\yemu.log` |
 | Config file | `~/.config/yemu/config.toml` | `%LOCALAPPDATA%\YEMU\config.toml` |
-| VM disks and base images | `/var/tmp/yemu-$USER/` (must be readable by QEMU) | `%LOCALAPPDATA%\YEMU\vms\` |
+| VM disks and base images | `/var/tmp/yemu-$USER/` (must be readable by QEMU; YEMU refuses it if another user owns it, and keeps it at mode 711) | `%LOCALAPPDATA%\YEMU\vms\` |
 | `qemu` backend VMs (config, disk, console log) | `<VM storage>/qemu/<name>/` | same |
 | Built-in rules (always loaded) | `yemu/rules/default.yar` | same |
 
