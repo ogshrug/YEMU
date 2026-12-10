@@ -7,9 +7,11 @@ updates:
     groups:
       actions:
         patterns: ["*"]
-  # pyproject.toml and the hash-locked build requirements in packaging/
+  # pyproject.toml only. packaging/build-requirements*.txt are locked from pyproject.toml too, which Dependabot
+  # can't do from /packaging (it dropped every runtime dependency in #34): relock them with the uv commands in
+  # packaging/build-requirements.in. tests/test_packaging.py fails if the lock misses a dependency.
   - package-ecosystem: pip
-    directories: ["/", "/packaging"]
+    directory: /
     schedule:
       interval: weekly
     groups:
