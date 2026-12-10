@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SignPath artifact configuration "installer": the Inno Setup installer, built around the already signed
+     executables. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="YEMU-setup.exe" product-name="YEMU">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
