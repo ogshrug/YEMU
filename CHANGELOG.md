@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Layout and polish (every page checked in light, dark and at the smallest window size)
+- Settings no longer scrolls sideways in a small window: below about 1150 px the cards stack in one column, and the Updates and Threat intelligence cards stack their own two columns. Long paths under Data locations shrink, cut in the middle, with the full path in a tooltip.
+- Table headers line up with their cells (Qt centred them), and table cells have a little padding from the border.
+- Long paths and command lines in the report's Behaviour and Files tables are cut in the middle instead of wrapping into a fixed-height row (which left just "C:..."); hover for the whole text.
+- Trees (report YARA, Static, process tree, rule files) get the same comfortable row height as the tables.
+- Radio buttons (Fake internet → TCP and TLS) are styled like the checkboxes; unchecked ones were nearly invisible in dark mode.
+- The report's SHA-256 is never clipped under the copy button, and report tabs no longer draw a double frame.
+- YARA rules: Enter opens the selected rule file; the splitter between the list and the editor is no longer a solid bar.
+- Smaller fixes: "VM storage" and "Built-in rules" labels, a clearer entropy line ("high: probably compressed or encrypted" only when it is), and the update dialog no longer says "Released ." when GitHub gives no date.
+
 ## 0.9.25 (2026-12-11)
 
 ### README and polish

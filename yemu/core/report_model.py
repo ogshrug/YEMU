@@ -104,7 +104,9 @@ def static_rows(static):
     rows = [("Type", static.get("type", "?"))]
     if static.get("arch"):
         rows.append(("Architecture", f"{static['arch']}, {static.get('bits', '?')}-bit"))
-    rows.append(("Entropy", f"{static.get('entropy', 0)} of 8 (above 7.2: compressed or encrypted)"))
+    entropy = static.get("entropy", 0)
+    high = " (high: probably compressed or encrypted)" if entropy > 7.2 else ""
+    rows.append(("Entropy", f"{entropy} of 8{high}"))
     if static.get("packer"):
         rows.append(("Packer", static["packer"]))
     if static.get("linking"):

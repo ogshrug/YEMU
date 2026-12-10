@@ -5,6 +5,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+from PySide6 import QtCore, QtGui  # noqa: E402
 
 from yemu import config as yemu_config  # noqa: E402
 from yemu import paths  # noqa: E402
@@ -205,6 +206,35 @@ def test_accent_switch_restyles_live(gui):
     assert win.pages["analyze"].drop._accent == win.colors["accent_fg"]  # baked icons follow the accent
     assert theme._icon_accent == "violet" and not app.windowIcon().isNull()
     assert yemu_config.load()["ui"]["accent"] == "violet"
+
+
+def test_layout_fits_the_smallest_window(gui):
+    app, ctx, win = gui
+    win.show()
+    settings = win.pages["settings"]
+    win.stack.setCurrentWidget(settings)
+    scroll = settings.findChild(QtWidgets.QScrollArea)
+    for width, columns in ((1040, 1), (1600, 2)):  # 1040 is the window's minimum on a normal screen
+        win.resize(width, 860)
+        pump(app, lambda: False, 0.5)
+        assert settings._columns == columns
+        assert scroll.horizontalScrollBar().maximum() == 0, f"settings scrolls sideways at {width}px"
+    # table headers line up with their left-aligned cells
+    header = win.pages["history"].table.horizontalHeader()
+    assert header.defaultAlignment() & QtCore.Qt.AlignmentFlag.AlignLeft
+    # a hash is never squeezed below its own width
+    sha = win.pages["report"].meta["SHA-256"]
+    assert sha.sizePolicy().horizontalPolicy() == QtWidgets.QSizePolicy.Policy.Minimum
+
+
+def test_path_label_elides_in_the_middle(gui):
+    from yemu.gui.widgets import PathLabel
+
+    label = PathLabel("C:/" + "very-long-folder/" * 20 + "file.yar")
+    label.resize(200, 20)
+    label.resizeEvent(QtGui.QResizeEvent(label.size(), label.size()))
+    assert label.text().startswith("C:/") and label.text().endswith("file.yar") and "…" in label.text()
+    assert label.toolTip() == label.full
 
 
 def test_update_badge_and_dialog(gui):

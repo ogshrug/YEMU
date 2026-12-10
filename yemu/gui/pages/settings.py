@@ -6,6 +6,7 @@ from argparse import Namespace
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -28,7 +29,7 @@ from yemu.core.updates import REPO_URL
 from yemu.core.vm_backend import BACKENDS
 from yemu.core.yara_sync import RuleSyncError, describe_source, syncs_from_config
 from yemu.gui import theme
-from yemu.gui.widgets import BrandLogo, MessageBox, button, card, label, page_header, show_status
+from yemu.gui.widgets import BrandLogo, MessageBox, PathLabel, button, card, label, page_header, show_status
 
 RULE_SOURCES = [
     ("YARA Forge core (recommended)", "forge:core"),
@@ -67,7 +68,9 @@ class SettingsPage(QWidget):
         root.setSpacing(16)
         root.addLayout(page_header("Settings", f"Saved to {paths.config_file()}"))
 
-        grid = QGridLayout()
+        self._cards: list = []  # (card, spans both columns) in reading order; placed by _place_cards
+        self._columns = 0
+        grid = self.grid = QGridLayout()
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(16)
         root.addLayout(grid)
@@ -103,7 +106,7 @@ class SettingsPage(QWidget):
             )
             vl.addWidget(box)
         vl.addStretch(1)
-        grid.addWidget(vm_card, 0, 0)
+        self._cards.append((vm_card, False))
 
         # QEMU
         q_card, ql = card()
@@ -128,7 +131,7 @@ class SettingsPage(QWidget):
             label("WHPX is used on Windows, KVM on Linux; tcg is slow software emulation.", "Muted", wrap=True)
         )
         ql.addStretch(1)
-        grid.addWidget(q_card, 0, 1)
+        self._cards.append((q_card, False))
 
         # Network + UI
         n_card, nl = card()
@@ -137,7 +140,7 @@ class SettingsPage(QWidget):
         self.net_name = QLineEdit()
         f.addRow("Analysis network (libvirt)", self.net_name)
         nl.addLayout(f)
-        self.allow_internet = QCheckBox("Run samples on VMs whose network reaches the internet (libvirt NAT only)")
+        self.allow_internet = QCheckBox("Allow VMs whose network reaches the internet (libvirt NAT)")
         self.allow_internet.toggled.connect(self._warn_internet)
         nl.addWidget(self.allow_internet)
         nl.addWidget(
@@ -149,7 +152,7 @@ class SettingsPage(QWidget):
             )
         )
         nl.addStretch(1)
-        grid.addWidget(n_card, 1, 0)
+        self._cards.append((n_card, False))
 
         u_card, ul = card()
         ul.addWidget(label("Appearance", "SectionTitle"))
@@ -163,12 +166,12 @@ class SettingsPage(QWidget):
         f.addRow("Accent", self.accent)
         ul.addLayout(f)
         ul.addStretch(1)
-        grid.addWidget(u_card, 1, 1)
+        self._cards.append((u_card, False))
 
         # Updates
         up_card, upl = card()
         upl.addWidget(label("Updates", "SectionTitle"))
-        cols = QHBoxLayout()
+        cols = self._update_cols = QHBoxLayout()
         left = QFormLayout()
         self.sources: list[dict] = []
         self.source_list = QListWidget()
@@ -221,7 +224,7 @@ class SettingsPage(QWidget):
         cols.addSpacing(24)
         cols.addLayout(right, 1)
         upl.addLayout(cols)
-        grid.addWidget(up_card, 2, 0, 1, 2)
+        self._cards.append((up_card, True))
 
         # Threat intelligence
         ti_card, til = card()
@@ -235,7 +238,7 @@ class SettingsPage(QWidget):
                 wrap=True,
             )
         )
-        tcols = QHBoxLayout()
+        tcols = self._intel_cols = QHBoxLayout()
         tform = QFormLayout()
         self.intel_enabled = QCheckBox("Check every analysis against the lists")
         self.intel_key = QLineEdit()
@@ -258,7 +261,7 @@ class SettingsPage(QWidget):
         tcols.addSpacing(24)
         tcols.addLayout(tright, 1)
         til.addLayout(tcols)
-        grid.addWidget(ti_card, 3, 0, 1, 2)
+        self._cards.append((ti_card, True))
 
         # Online hash lookups
         lk_card, lkl = card()
@@ -283,7 +286,7 @@ class SettingsPage(QWidget):
         lform.addRow("API key", self.vt_key)
         lform.addRow("Known malware from", self.vt_min)
         lkl.addLayout(lform)
-        grid.addWidget(lk_card, 4, 0, 1, 2)
+        self._cards.append((lk_card, True))
 
         actions = QHBoxLayout()
         actions.addStretch(1)
@@ -301,8 +304,9 @@ class SettingsPage(QWidget):
         pg = QGridLayout()
         pg.setHorizontalSpacing(12)
         for i, (name, value) in enumerate(paths.summary().items()):
-            pg.addWidget(label(name.replace("_", " ").capitalize(), "Muted"), i, 0)
-            pg.addWidget(label(str(value), selectable=True), i, 1)
+            text = name.replace("_", " ").capitalize().replace("Vm ", "VM ").replace("Builtin", "Built-in")
+            pg.addWidget(label(text, "Muted"), i, 0)
+            pg.addWidget(PathLabel(value), i, 1)
             target = value if value.is_dir() else value.parent
             open_btn = button("Open", "folder", "Flat")
             open_btn.clicked.connect(lambda _=False, t=target: QDesktopServices.openUrl(QUrl.fromLocalFile(str(t))))
@@ -345,7 +349,38 @@ class SettingsPage(QWidget):
         al.addLayout(about, 1)
         root.addWidget(a_card)
         root.addStretch(1)
+        self._place_cards(2)
         self.load()
+
+    def _place_cards(self, columns):
+        """Two columns of cards where they fit, else one, so the page never scrolls sideways."""
+        if columns == self._columns:
+            return
+        self._columns = columns
+        for frame, _ in self._cards:
+            self.grid.removeWidget(frame)
+        row = col = 0
+        for frame, wide in self._cards:
+            if columns == 1 or wide:
+                if col:
+                    row, col = row + 1, 0
+                self.grid.addWidget(frame, row, 0, 1, columns)
+                row += 1
+            else:
+                self.grid.addWidget(frame, row, col)
+                row, col = (row, 1) if col == 0 else (row + 1, 0)
+        for c in range(2):
+            self.grid.setColumnStretch(c, 1 if c < columns else 0)
+        # the wide cards hold two columns of their own: stack those too on a narrow page
+        direction = QBoxLayout.Direction.LeftToRight if columns == 2 else QBoxLayout.Direction.TopToBottom
+        for box in (self._update_cols, self._intel_cols):
+            box.setDirection(direction)
+
+    def resizeEvent(self, event):
+        halves = [frame.minimumSizeHint().width() for frame, wide in self._cards if not wide]
+        two = 2 * max(halves) + self.grid.horizontalSpacing() + 2 * 28 + 20  # page margins and a scroll bar
+        self._place_cards(2 if self.width() >= two else 1)
+        super().resizeEvent(event)
 
     def load(self):
         c = self.ctx.config

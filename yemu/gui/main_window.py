@@ -4,6 +4,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -126,6 +127,10 @@ class MainWindow(QMainWindow):
         ctx.update_available.connect(self._on_update_available)
         ctx.rules_updated.connect(self._on_rules_updated)
         ctx.config_changed.connect(self._apply_theme)
+        # Qt centres table headers but the cells are left-aligned; line them up everywhere
+        for header in self.findChildren(QHeaderView):
+            if header.orientation() == Qt.Orientation.Horizontal:
+                header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         ctx.log.message.connect(self._on_log)
 
         QShortcut(QKeySequence.StandardKey.Open, self).activated.connect(

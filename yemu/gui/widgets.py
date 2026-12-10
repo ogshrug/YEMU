@@ -208,6 +208,26 @@ class StatCard(QFrame):
         self.value.setText(str(value))
 
 
+class PathLabel(QLabel):
+    """A file path that shrinks with its column: elided in the middle, the full path in the tooltip."""
+
+    def __init__(self, path, parent=None):
+        super().__init__(parent)
+        self.full = str(path)
+        self.setToolTip(self.full)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.setMinimumWidth(120)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setText(self.full)
+
+    def sizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance(self.full) + 4, super().sizeHint().height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setText(self.fontMetrics().elidedText(self.full, Qt.TextElideMode.ElideMiddle, self.width()))
+
+
 class BrandLogo(QLabel):
     """The YEMU lockup, ink or sand to match the theme; repaints itself when the window is restyled."""
 
