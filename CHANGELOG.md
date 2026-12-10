@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.10 (2026-12-10)
+## 0.9.11 (2026-12-10)
 
 ### Static analysis
 - YEMU parses ELF and PE files in the locked-down worker, using only the standard library and checking every bound: type and architecture, entropy, sections (size, entropy, executable), imported libraries and functions, packer (UPX, high entropy), appended data, .NET, Authenticode block, compile time, static or dynamic linking, stripped symbols, and URLs, public IP addresses and registry keys written in the file. The sample's type is stored with it instead of "unknown".
@@ -10,6 +10,8 @@
 
 ### Fixes
 - Mock runs no longer warn "Disk diff failed": the mock backend now returns a disk diff.
+
+## 0.9.10 (2026-12-10)
 
 ### Disk changes
 - YEMU lists the guest's files before the sample runs and again afterwards, then compares the lists in the guest. It finds files created, modified or deleted by anything during the run, including services, scheduled tasks and BITS that the trace doesn't follow. Linux covers `/` plus the tmpfs folders (`/tmp`, `/dev/shm`, `/var/tmp`, `/run/user`). Windows covers the user profiles, ProgramData, Program Files, Windows Temp and the scheduled-task folders. This replaces the old after-the-run `find -cnewer` list, which couldn't see deletions.
