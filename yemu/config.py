@@ -92,6 +92,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "suspicious_syscall": 20,
         "network_c2": 30,
         "file_persistence": 10,
+        "behaviour_chain": 30,  # each: downloaded and ran a file, dropped and ran a hidden file, deleted itself, ...
+        "behaviour_chain_strong": 60,  # each: reverse shell, secrets read then sent, SSH key planted, mass deletion
         "threat_intel_network": 40,  # the sample contacted an IP, domain or URL on an abuse.ch list
         "threat_intel_sample": 70,  # the sample's own hash is on an abuse.ch list
         "suspicious_threshold": 30,
@@ -192,6 +194,8 @@ suspicious_syscall_each = 5
 suspicious_syscall = 20
 network_c2 = 30
 file_persistence = 10
+behaviour_chain = 30        # each combination benign software rarely shows (see README, Scoring)
+behaviour_chain_strong = 60 # each decisive one: reverse shell, secrets read then sent, SSH key planted, mass deletion
 threat_intel_network = 40   # contacted an IP, domain or URL on an abuse.ch list
 threat_intel_sample = 70    # the sample's own hash is on an abuse.ch list
 suspicious_threshold = 30

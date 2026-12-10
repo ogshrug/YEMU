@@ -18,6 +18,7 @@ import os
 import platform
 import shutil
 import sys
+from pathlib import Path
 
 from yemu import __version__, paths
 from yemu import config as yemu_config
@@ -402,6 +403,52 @@ def cmd_intel_lookup(args, cfg):
     return 0 if any(results.values()) else 2
 
 
+def cmd_calibrate_export(args, cfg):
+    from yemu.core import calibration
+
+    async def fetch(db):
+        details = await db.get_analysis_details(args.id)
+        return details, (await db.get_analysis_events(args.id) if details else [])
+
+    details, events = asyncio.run(_with_db(fetch, cfg))
+    if not details:
+        print(f"Analysis #{args.id} not found.", file=sys.stderr)
+        return 1
+    name = args.name or f"analysis-{args.id}"
+    case = calibration.case_from_analysis(details, events, args.expect, name, note=args.note)
+    path = calibration.save_case(case, args.dir or paths.data_dir() / "corpus")
+    print(f"Saved {name} ({len(case['events'])} events, expects {'/'.join(case['expect'])}) to {path}")
+    return 0
+
+
+def cmd_calibrate_run(args, cfg):
+    from yemu.core import calibration
+
+    directory = args.dir or paths.data_dir() / "corpus"
+    cases = calibration.load_corpus(directory)
+    if not cases:
+        print(f"No cases in {directory}: add some with `yemu calibrate export <analysis id> --expect <verdict>`.")
+        return 1
+    results = calibration.evaluate(cases, cfg["scoring"])
+    for r in results:
+        mark = "ok  " if r["ok"] else "MISS"
+        print(f"  {mark} {r['name']:<28} {r['score']:>3} {r['verdict']:<10} expected {'/'.join(r['expect'])}")
+        if not r["ok"] and args.verbose:
+            for reason in r["reasons"]:
+                print(f"         - {reason['text'][:110]}")
+    misses, confusion = calibration.summary(results)
+    print(f"\n{len(results) - len(misses)}/{len(results)} cases get the expected verdict.")
+    print("  expected:  got:  " + "".join(f"{v:>12}" for v in calibration.VERDICTS))
+    for label, row in confusion.items():
+        print(f"  {label:<16}" + "".join(f"{row[v]:>12}" for v in calibration.VERDICTS))
+    if args.search:
+        print("\nBest weight sets (misses, smallest margin, changes from your config):")
+        for n, margin, weights in calibration.search(cases, cfg["scoring"]):
+            changed = {k: v for k, v in weights.items() if v != cfg["scoring"].get(k)}
+            print(f"  {n} misses, margin {margin:>3}: {changed or 'your current weights'}")
+    return 0 if not misses else 1
+
+
 def cmd_paths(args, cfg):
     for name, value in paths.summary().items():
         print(f"{name:<14} {value}")
@@ -610,6 +657,21 @@ def build_parser():
     p = intel_sub.add_parser("lookup", help="check IPs, domains, URLs or hashes against the downloaded lists")
     p.add_argument("indicators", nargs="+")
     p.set_defaults(func=cmd_intel_lookup)
+
+    cal = sub.add_parser("calibrate", help="check the [scoring] weights against labelled analyses")
+    cal_sub = cal.add_subparsers(dest="calibrate_command", required=True)
+    p = cal_sub.add_parser("export", help="save a stored analysis as a labelled case")
+    p.add_argument("id", type=int)
+    p.add_argument("--expect", required=True, nargs="+", choices=("clean", "suspicious", "malicious"))
+    p.add_argument("--name", help="case name (default: analysis-<id>)")
+    p.add_argument("--note", default="", help="what the sample is")
+    p.add_argument("--dir", type=Path, help="corpus folder (default: <data>/corpus)")
+    p.set_defaults(func=cmd_calibrate_export)
+    p = cal_sub.add_parser("run", help="score every case with the current weights")
+    p.add_argument("dir", type=Path, nargs="?", help="corpus folder (default: <data>/corpus)")
+    p.add_argument("--search", action="store_true", help="also try other weights and show the best sets")
+    p.add_argument("-v", "--verbose", action="store_true", help="show why each missed case scored as it did")
+    p.set_defaults(func=cmd_calibrate_run)
 
     p = sub.add_parser("update", help="check for / install YEMU and YARA rule updates")
     p.add_argument(

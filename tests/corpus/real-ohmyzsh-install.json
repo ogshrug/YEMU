@@ -1,0 +1,69 @@
+{
+ "expect": [
+  "clean"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": false
+ },
+ "kind": "",
+ "name": "real-ohmyzsh-install",
+ "note": "official oh-my-zsh install script",
+ "sample": "ohmyzsh-install.sh",
+ "yara": [
+  [
+   "Generic_Dropper",
+   10,
+   "static"
+  ],
+  [
+   "Self_Deletion",
+   20,
+   "static"
+  ]
+ ],
+ "events": [
+  {"action": "changed", "path": "/home/analyst/.xsession-errors", "source": "fsdiff", "type": "file"},
+  {"action": "changed", "path": "/home/analyst/.config/Thunar/uca.xml", "source": "fsdiff", "type": "file"},
+  {"action": "changed", "path": "/home/analyst/.config/gtk-3.0/bookmarks", "source": "fsdiff", "type": "file"},
+  {"action": "changed", "path": "/home/analyst/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml", "source": "fsdiff", "type": "file"},
+  {"action": "changed", "path": "/home/analyst/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-notifyd.xml", "source": "fsdiff", "type": "file"},
+  {"action": "changed", "path": "/home/analyst/.config/xfce4/desktop/accels.scm", "source": "fsdiff", "type": "file"},
+  {"action": "changed", "path": "/home/analyst/.config/xfce4/desktop/icons.screen0.yaml", "source": "fsdiff", "type": "file"},
+  {"action": "changed", "path": "/home/analyst/.config/xfce4/panel/launcher-13/17968715391.desktop", "source": "fsdiff", "type": "file"},
+  {"action": "changed", "path": "/home/analyst/.config/xfce4/panel/launcher-15/17968715393.desktop", "source": "fsdiff", "type": "file"},
+  {"action": "changed", "path": "/home/analyst/.config/xfce4/panel/launcher-14/17968715392.desktop", "source": "fsdiff", "type": "file"},
+  {"action": "changed", "path": "/home/analyst/.config/xfce4/panel/launcher-16/17968715394.desktop", "source": "fsdiff", "type": "file"},
+  {"action": "changed", "path": "/var/lib/systemd/timers/stamp-xfs_scrub_all.timer", "source": "fsdiff", "type": "file"},
+  {"action": "changed", "path": "/var/lib/AccountsService/users/analyst", "source": "fsdiff", "type": "file"},
+  {"action": "changed", "path": "/var/lib/xfsprogs/xfs_scrub_all_media.stamp", "source": "fsdiff", "type": "file"},
+  {"action": "changed", "path": "/var/log/syslog", "source": "fsdiff", "type": "file"},
+  {"type": "process"},
+  {"action": "execute", "cmdline": "env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/usr/bin/env", "pid": "1523", "ppid": "unknown", "process_name": "env", "raw": "1796871539.944784 execve(\"/usr/bin/env\", [\"env\", \"DISPLAY=:0\", \"XAUTHORITY=/home/analyst/.Xauthority\", \"HOME=/home/analyst\", \"XDG_RUNTIME_DIR=/run/user/1000\", \"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus\", \"/tmp/yemu-f2dea18b/ohmy", "type": "process"},
+  {"action": "open", "cmdline": "env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/etc/ld.so.cache", "pid": "1523", "ppid": "unknown", "process_name": "env", "raw": "1796871539.945318 openat(AT_FDCWD, \"/etc/ld.so.cache\", O_RDONLY|O_CLOEXEC) = 3", "type": "file"},
+  {"action": "open", "cmdline": "env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/usr/lib/x86_64-linux-gnu/libsystemd.so.0", "pid": "1523", "ppid": "unknown", "process_name": "env", "raw": "1796871539.945400 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libsystemd.so.0\", O_RDONLY|O_CLOEXEC) = 3", "type": "file"},
+  {"action": "open", "cmdline": "env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/usr/lib/x86_64-linux-gnu/libselinux.so.1", "pid": "1523", "ppid": "unknown", "process_name": "env", "raw": "1796871539.945597 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libselinux.so.1\", O_RDONLY|O_CLOEXEC) = 3", "type": "file"},
+  {"action": "open", "cmdline": "env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1", "pid": "1523", "ppid": "unknown", "process_name": "env", "raw": "1796871539.945780 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libgcc_s.so.1\", O_RDONLY|O_CLOEXEC) = 3", "type": "file"},
+  {"action": "open", "cmdline": "env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/usr/lib/x86_64-linux-gnu/libm.so.6", "pid": "1523", "ppid": "unknown", "process_name": "env", "raw": "1796871539.946057 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libm.so.6\", O_RDONLY|O_CLOEXEC) = 3", "type": "file"},
+  {"action": "open", "cmdline": "env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/usr/lib/x86_64-linux-gnu/libc.so.6", "pid": "1523", "ppid": "unknown", "process_name": "env", "raw": "1796871539.946356 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libc.so.6\", O_RDONLY|O_CLOEXEC) = 3", "type": "file"},
+  {"action": "open", "cmdline": "env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0", "pid": "1523", "ppid": "unknown", "process_name": "env", "raw": "1796871539.946583 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0\", O_RDONLY|O_CLOEXEC) = 3", "type": "file"},
+  {"action": "open", "cmdline": "env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/usr/share/coreutils/locales/uucore/en-US.ftl", "pid": "1523", "ppid": "unknown", "process_name": "env", "raw": "1796871539.949110 openat(AT_FDCWD, \"/usr/share/coreutils/locales/uucore/en-US.ftl\", O_RDONLY|O_CLOEXEC) = 3", "type": "file"},
+  {"action": "open", "cmdline": "env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/usr/share/coreutils/locales/env/en-US.ftl", "pid": "1523", "ppid": "unknown", "process_name": "env", "raw": "1796871539.949343 openat(AT_FDCWD, \"/usr/share/coreutils/locales/env/en-US.ftl\", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)", "result": "ENOENT", "type": "file"},
+  {"action": "execute", "cmdline": "/tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/tmp/yemu-f2dea18b/ohmyzsh-install.sh", "pid": "1523", "ppid": "unknown", "process_name": "ohmyzsh-install.sh", "raw": "1796871539.950189 execve(\"/tmp/yemu-f2dea18b/ohmyzsh-install.sh\", [\"/tmp/yemu-f2dea18b/ohmyzsh-install.sh\"], 0x6490dfd61780 /* 15 vars */) = 0", "type": "process"},
+  {"action": "open", "cmdline": "/tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/etc/ld.so.cache", "pid": "1523", "ppid": "unknown", "process_name": "ohmyzsh-install.sh", "raw": "1796871539.950856 openat(AT_FDCWD, \"/etc/ld.so.cache\", O_RDONLY|O_CLOEXEC) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/usr/lib/x86_64-linux-gnu/libc.so.6", "pid": "1523", "ppid": "unknown", "process_name": "ohmyzsh-install.sh", "raw": "1796871539.950931 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libc.so.6\", O_RDONLY|O_CLOEXEC) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/tmp/yemu-f2dea18b/ohmyzsh-install.sh", "pid": "1523", "ppid": "unknown", "process_name": "ohmyzsh-install.sh", "raw": "1796871539.951649 openat(AT_FDCWD, \"/tmp/yemu-f2dea18b/ohmyzsh-install.sh\", O_RDONLY) = 3", "type": "file"},
+  {"action": "write", "cmdline": "/tmp/yemu-f2dea18b/ohmyzsh-install.sh", "path": "/dev/null", "pid": "1523", "ppid": "unknown", "process_name": "ohmyzsh-install.sh", "raw": "1796871539.952255 openat(AT_FDCWD, \"/dev/null\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3", "type": "file"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 4460, "source": "fakenet", "type": "network"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"}
+ ]
+}

@@ -1,11 +1,26 @@
+import functools
+import re
+from pathlib import Path
+
 UNRATED_RULE_SCORE = 75  # rules without a `score` meta (YARA Forge rates its rules 0-100)
 STRONG_RULE_SCORE = 50  # only rules at least this sure count toward the many-matches bonus
 
 
+@functools.cache
+def builtin_rules():
+    """{rule: score} for YEMU's own loose string heuristics (yemu/rules/default.yar)."""
+    text = (Path(__file__).resolve().parent.parent / "rules" / "default.yar").read_text(encoding="utf-8")
+    return {m[1]: int(m[2]) for m in re.finditer(r"rule\s+(\w+)\s*\{.*?score\s*=\s*(\d+)", text, re.S)}
+
+
 def rule_scores(matches):
-    """{rule name: confidence 0-100} for YARA matches; a rule hit statically and in memory counts once."""
+    """{rule name: confidence 0-100} for YARA matches; a rule hit statically and in memory counts once.
+    The built-in rules look for API names and words that every process has in memory (system DLLs are
+    mapped into all of them), so their memory matches are shown but not scored."""
     best: dict[str, int] = {}
     for m in matches:
+        if m.get("source") == "memory" and m["rule"] in builtin_rules():
+            continue
         try:
             value = max(0, min(100, int((m.get("meta") or {}).get("score", UNRATED_RULE_SCORE))))
         except (TypeError, ValueError):
@@ -28,6 +43,8 @@ class ThreatScorer:
         "suspicious_syscall": 20,
         "network_c2": 30,
         "file_persistence": 10,
+        "behaviour_chain": 30,
+        "behaviour_chain_strong": 60,
         "threat_intel_network": 40,
         "threat_intel_sample": 70,
         "suspicious_threshold": 30,
@@ -58,6 +75,10 @@ class ThreatScorer:
 
         if findings.get("syscall_alerts", 0) > 0:
             score += min(w["suspicious_syscall"], findings["syscall_alerts"] * w["suspicious_syscall_each"])
+
+        # combinations benign software rarely shows (downloaded and ran a file, a reverse shell, ...)
+        score += findings.get("behaviour_chains", 0) * w["behaviour_chain"]
+        score += findings.get("strong_chains", 0) * w["behaviour_chain_strong"]
 
         # abuse.ch lists: the sample contacted a known-bad indicator, or is itself known malware
         if findings.get("intel_network", 0) > 0:
