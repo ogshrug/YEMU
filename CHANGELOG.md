@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.17 (2026-12-10)
 
 ### Code signing (ready, not on yet)
 - The release workflow can sign the Windows executables and installer through the SignPath Foundation: it signs `yemu.exe` and `yemu-gui.exe`, rebuilds the zip and installer around them, signs the installer and checks every signature. It turns on once the repository has the SignPath settings; see [docs/code-signing.md](docs/code-signing.md).
