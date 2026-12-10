@@ -80,3 +80,53 @@ def test_bad_config_raises_config_error(text, message):
 def test_missing_config_means_defaults():
     assert not paths.config_file().exists()
     assert yemu_config.load() == yemu_config.DEFAULTS
+
+
+def test_installer_choices_are_defaults_below_the_users_config(tmp_path, monkeypatch):
+    installed = tmp_path / "install-defaults.toml"
+    monkeypatch.setattr(paths, "install_defaults_file", lambda: installed)
+    assert yemu_config.load()["updates"]["check_on_startup"] is True  # no file: the built-in defaults
+    installed.write_text(
+        "[updates]\ncheck_on_startup = false\n[rules]\nauto_update = false\n[intel]\nauto_update = false\n"
+        "[analysis]\ntimeout = 1\n[fakenet]\nrelay_proxy = \"http://x\"\n",  # only the privacy choices are taken
+        encoding="utf-8",
+    )
+    cfg = yemu_config.load()
+    assert (cfg["updates"]["check_on_startup"], cfg["rules"]["auto_update"], cfg["intel"]["auto_update"]) == (
+        False, False, False,
+    )  # fmt: skip
+    assert (
+        cfg["analysis"]["timeout"] == yemu_config.DEFAULTS["analysis"]["timeout"]
+        and cfg["fakenet"]["relay_proxy"] == ""
+    )
+    assert yemu_config.DEFAULTS["updates"]["check_on_startup"] is True  # DEFAULTS itself is untouched
+
+    paths.config_file().write_text("[updates]\ncheck_on_startup = true\n", encoding="utf-8")
+    assert yemu_config.load()["updates"]["check_on_startup"] is True  # the user's own choice wins
+    assert yemu_config.load()["rules"]["auto_update"] is False
+
+    installed.write_text("[updates\nnot toml", encoding="utf-8")  # broken: ignored, never fatal
+    assert yemu_config.load()["rules"]["auto_update"] is True
+
+
+def test_install_defaults_only_exist_in_an_installed_bundle(monkeypatch, tmp_path):
+    import sys
+
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    assert paths.install_defaults_file() is None
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "yemu-gui.exe"))
+    assert paths.install_defaults_file() == tmp_path.resolve() / "install-defaults.toml"
+
+
+def test_the_config_template_keeps_the_installers_choices(tmp_path, monkeypatch):
+    installed = tmp_path / "install-defaults.toml"
+    installed.write_text("[rules]\nauto_update = false\n[intel]\nauto_update = false\n", encoding="utf-8")
+    monkeypatch.setattr(paths, "install_defaults_file", lambda: installed)
+    for line in yemu_config.TEMPLATE_CHOICE_LINES.values():
+        assert yemu_config.TEMPLATE.count(line) == 1, line
+    path, _ = yemu_config.write_template(tmp_path / "config.toml")
+    cfg = yemu_config.load(path)
+    assert (cfg["updates"]["check_on_startup"], cfg["rules"]["auto_update"], cfg["intel"]["auto_update"]) == (
+        True, False, False,
+    )  # fmt: skip
