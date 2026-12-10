@@ -1,12 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#6d64ff"/>
-      <stop offset="1" stop-color="#4338ca"/>
-    </linearGradient>
-  </defs>
-  <rect x="8" y="8" width="240" height="240" rx="56" fill="#111827"/>
-  <path d="M128 36 L204 64 V124 C204 172 172 206 128 220 C84 206 52 172 52 124 V64 Z" fill="url(#bg)"/>
-  <path d="M128 60 L184 81 V124 C184 159 161 185 128 197 C95 185 72 159 72 124 V81 Z" fill="none" stroke="#ffffff" stroke-opacity="0.25" stroke-width="4"/>
-  <path d="M96 96 L128 136 L160 96 M128 136 V170" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="YEMU app icon"><title>YEMU app icon</title><rect width="1024" height="1024" rx="230" fill="#121212"/><g transform="translate(284.1 233.0) scale(1.55) translate(-52 -40)"><mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="400" height="440"><rect width="400" height="440" fill="#fff"/><g fill="none" stroke="#000" stroke-width="6" stroke-linecap="round"><path d="M214 212 C234 190 286 190 320 236"/><path d="M226 238 C246 218 288 220 314 258"/></g></mask><g mask="url(#cut)"><path d="M72 60 L110 98 L148 60 M110 98 V150 C110 190 150 208 218 204" fill="none" stroke="#F3EDE2" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="254" cy="234" rx="80" ry="62" transform="rotate(14 254 234)" fill="#F3EDE2"/></g><g fill="none" stroke="#F3EDE2" stroke-linecap="round" stroke-linejoin="round"><path d="M254 290 L268 334 L240 378" stroke-width="22"/><path d="M206 380 H272" stroke-width="22"/></g><circle cx="268" cy="334" r="15" fill="#F3EDE2"/></g></svg>

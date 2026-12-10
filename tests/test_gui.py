@@ -181,6 +181,7 @@ def test_theme_switch_restyles_the_window_not_the_app(gui, monkeypatch):
     settings.theme.setCurrentText(other)
     settings.save()
     assert win.colors is theme.colors(other) and win.colors["bg"] in win.styleSheet() and not app.styleSheet()
+    assert win.logo.dark is (other == "dark")  # the lockup switches between ink and sand
 
     # saving other settings must not pay for a restyle
     calls = []
@@ -202,6 +203,7 @@ def test_accent_switch_restyles_live(gui):
     assert win.colors["accent"] == "#6b3fd4" and "#6b3fd4" in win.styleSheet()
     assert theme.active() is win.colors
     assert win.pages["analyze"].drop._accent == win.colors["accent_fg"]  # baked icons follow the accent
+    assert theme._icon_accent == "violet" and not app.windowIcon().isNull()
     assert yemu_config.load()["ui"]["accent"] == "violet"
 
 

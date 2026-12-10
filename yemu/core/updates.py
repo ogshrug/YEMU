@@ -31,7 +31,8 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 RELEASES_API = "https://api.github.com/repos/ogshrug/YEMU/releases"
-RELEASES_PAGE = "https://github.com/ogshrug/YEMU/releases"
+REPO_URL = "https://github.com/ogshrug/YEMU"
+RELEASES_PAGE = f"{REPO_URL}/releases"
 MAX_UPDATE_BYTES = 600 * 1024 * 1024
 # the release workflow signs SHA256SUMS.txt with the matching private key (secret YEMU_SIGNING_KEY), so a
 # compromised release page can't swap both a download and its checksum

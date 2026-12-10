@@ -111,6 +111,7 @@ _ICONS = {
     "folder": '<path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     "shield": '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
     "search": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+    "external": '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     "copy": '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
 }
 
@@ -207,6 +208,7 @@ def _palette(dark, accent):
         _, fill, on_fill = ACCENTS[key[1]]
         _palettes[key] = {
             **base,
+            "dark": dark,
             "accent_key": key[1],
             "accent": fill,  # fills only: primary buttons, checked boxes, progress, selection
             "accent_text": on_fill,  # text and icons on an accent fill
@@ -227,6 +229,7 @@ def colors(preference="system", accent=None):
 
 _active: dict | None = None
 _accent = DEFAULT_ACCENT
+_icon_accent: str | None = None
 
 
 def active():
@@ -236,7 +239,46 @@ def active():
     return _active
 
 
-FONTS_DIR = Path(__file__).resolve().parent / "assets" / "fonts"
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+FONTS_DIR = ASSETS_DIR / "fonts"
+# the brand kit draws every logo in ink on sand; the other colourings are the same file with these swapped
+INK, SAND = "#121212", "#F3EDE2"
+
+
+def brand_svg(name, ink=INK, sand=SAND):
+    """A brand-kit SVG from the assets folder with its ink and sand recoloured."""
+    svg = (ASSETS_DIR / name).read_text(encoding="utf-8")
+    return svg.replace(INK, "{ink}").replace(SAND, sand).replace("{ink}", ink)
+
+
+def _svg_pixmap(svg, height, ratio=2):
+    renderer = QSvgRenderer(QByteArray(svg.encode()))
+    size = renderer.defaultSize()
+    width = round(height * size.width() / size.height())  # keep the logo's proportions
+    pix = QPixmap(width * ratio, height * ratio)
+    pix.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pix)
+    renderer.render(painter)
+    painter.end()
+    pix.setDevicePixelRatio(ratio)
+    return pix
+
+
+def logo(kind, height, dark):
+    """The horizontal or stacked lockup: ink on light surfaces, sand on dark ones (brand rule: never the accent)."""
+    return _svg_pixmap(brand_svg(f"yemu-logo-{kind}.svg", ink=SAND if dark else INK), height)
+
+
+def app_icon(accent=None):
+    """The app icon on the accent's fill with its foreground, at the sizes window managers ask for."""
+    _, fill, on_fill = ACCENTS.get(accent or _accent, ACCENTS[DEFAULT_ACCENT])
+    svg = brand_svg("yemu.svg", ink=fill, sand=on_fill)
+    ic = QIcon()
+    for size in (16, 24, 32, 48, 64, 128, 256):
+        ic.addPixmap(_svg_pixmap(svg, size, ratio=1))
+    return ic
+
+
 _fonts_loaded = False
 
 
@@ -304,7 +346,6 @@ def stylesheet(c):
 {badges}
 
     QWidget#Sidebar {{ background: {c['sidebar']}; border-right: 1px solid {c['border']}; }}
-    QLabel#Brand {{ color: {c['text']}; font-size: 18px; font-weight: 700; letter-spacing: 3px; }}
     QLabel#BrandSub {{ color: {c['sidebar_text']}; font-size: 11px; }}
     QListWidget#Nav {{ background: transparent; border: none; outline: none; }}
     QListWidget#Nav::item {{ color: {c['sidebar_text']}; padding: 10px 12px 10px 9px; margin: 2px 4px;
@@ -367,7 +408,7 @@ def stylesheet(c):
 def apply(app, preference="system", root=None, accent=None):
     """Palette on the app, stylesheet on root (the main window). QApplication.setStyleSheet restyles every widget
     Qt knows about and took ~300 ms per theme switch; a window stylesheet does the same tree in ~50 ms."""
-    global _active, _accent
+    global _active, _accent, _icon_accent
     if accent is not None:
         _accent = accent if accent in ACCENTS else DEFAULT_ACCENT
     load_fonts()
@@ -388,6 +429,9 @@ def apply(app, preference="system", root=None, accent=None):
     pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(c["surface"]))
     pal.setColor(QPalette.ColorRole.ToolTipText, QColor(c["text"]))
     app.setPalette(pal)
+    if _icon_accent != _accent:
+        app.setWindowIcon(app_icon(_accent))
+        _icon_accent = _accent
     _active = c  # before the restyle: widgets re-read active() on their StyleChange event
     if root is not None:
         root.setStyleSheet(stylesheet(c))

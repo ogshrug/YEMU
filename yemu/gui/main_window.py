@@ -24,7 +24,7 @@ from yemu.gui.pages.report import ReportPage
 from yemu.gui.pages.rules import RulesPage
 from yemu.gui.pages.settings import SettingsPage
 from yemu.gui.pages.vms import VMsPage
-from yemu.gui.widgets import MessageBox
+from yemu.gui.widgets import BrandLogo, MessageBox
 
 NAV = [
     ("analyze", "Analyze"),
@@ -34,6 +34,9 @@ NAV = [
     ("fakenet", "Fake internet"),
     ("settings", "Settings"),
 ]
+
+
+LOGO_HEIGHT = 44  # the lockup's box, padding included: the wordmark stays readable and the mark sits over the nav
 
 
 def _nav_icon(name, colors):
@@ -67,20 +70,12 @@ class MainWindow(QMainWindow):
         sl = QVBoxLayout(side)
         sl.setContentsMargins(12, 22, 12, 16)
         sl.setSpacing(4)
-        brand = QHBoxLayout()
-        self.logo = QLabel()
-        self.logo.setPixmap(theme.icon("shield", self.colors["accent_fg"], 26).pixmap(QSize(26, 26)))
-        brand.addWidget(self.logo)
-        name = QVBoxLayout()
-        name.setSpacing(0)
-        title = QLabel("YEMU")
-        title.setObjectName("Brand")
+        self.logo = BrandLogo("horizontal", LOGO_HEIGHT)
+        sl.addWidget(self.logo)
         sub = QLabel("Malware analysis sandbox")
         sub.setObjectName("BrandSub")
-        name.addWidget(title)
-        name.addWidget(sub)
-        brand.addLayout(name, 1)
-        sl.addLayout(brand)
+        sub.setContentsMargins(4, 0, 0, 0)
+        sl.addWidget(sub)
         sl.addSpacing(18)
         self.nav = QListWidget()
         self.nav.setObjectName("Nav")
@@ -197,7 +192,6 @@ class MainWindow(QMainWindow):
         if theme.colors(ui["theme"], ui["accent"]) is self.colors:
             return  # config saved without a theme change: skip the restyle
         self.colors = theme.apply(QApplication.instance(), ui["theme"], self, accent=ui["accent"])
-        self.logo.setPixmap(theme.icon("shield", self.colors["accent_fg"], 26).pixmap(QSize(26, 26)))
         for i, (key, _) in enumerate(NAV):
             self.nav.item(i).setIcon(_nav_icon(key, self.colors))
 

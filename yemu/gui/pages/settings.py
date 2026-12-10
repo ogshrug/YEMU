@@ -3,7 +3,7 @@ import copy
 import io
 from argparse import Namespace
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -24,10 +24,11 @@ from PySide6.QtWidgets import (
 
 from yemu import __version__, paths
 from yemu import config as yemu_config
+from yemu.core.updates import REPO_URL
 from yemu.core.vm_backend import BACKENDS
 from yemu.core.yara_sync import RuleSyncError, describe_source, syncs_from_config
 from yemu.gui import theme
-from yemu.gui.widgets import MessageBox, button, card, label, page_header, show_status
+from yemu.gui.widgets import BrandLogo, MessageBox, button, card, label, page_header, show_status
 
 RULE_SOURCES = [
     ("YARA Forge core (recommended)", "forge:core"),
@@ -327,6 +328,22 @@ class SettingsPage(QWidget):
         )
         dl.addWidget(self.doctor_out)
         root.addWidget(d_card)
+
+        a_card, al = card(horizontal=True, spacing=24)
+        al.addWidget(BrandLogo("stacked", 120), 0, Qt.AlignmentFlag.AlignTop)
+        about = QVBoxLayout()
+        about.setSpacing(4)
+        about.addWidget(label(f"YEMU {__version__}", "SectionTitle"))
+        about.addWidget(label("YARA + QEMU malware identifier", "Muted"))
+        about.addSpacing(8)
+        about.addWidget(label("Apache License 2.0. Inter and JetBrains Mono are under the SIL Open Font License."))
+        repo = button("Open on GitHub", "external", "Flat")
+        repo.setToolTip(REPO_URL)
+        repo.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(REPO_URL)))
+        about.addWidget(repo, 0, Qt.AlignmentFlag.AlignLeft)
+        about.addStretch(1)
+        al.addLayout(about, 1)
+        root.addWidget(a_card)
         root.addStretch(1)
         self.load()
 

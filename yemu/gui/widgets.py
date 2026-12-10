@@ -208,6 +208,27 @@ class StatCard(QFrame):
         self.value.setText(str(value))
 
 
+class BrandLogo(QLabel):
+    """The YEMU lockup, ink or sand to match the theme; repaints itself when the window is restyled."""
+
+    def __init__(self, kind, height, parent=None):
+        super().__init__(parent)
+        self.kind, self.logo_height, self.dark = kind, height, None
+        self.setAccessibleName("YEMU")
+        self._paint()
+
+    def _paint(self):
+        dark = theme.active()["dark"]
+        if dark != self.dark:
+            self.dark = dark
+            self.setPixmap(theme.logo(self.kind, self.logo_height, dark))
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.StyleChange:
+            self._paint()
+        super().changeEvent(event)
+
+
 class DropZone(QFrame):
     """Dashed drop target that also opens a file picker when clicked."""
 
