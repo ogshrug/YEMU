@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.8 (2026-12-10)
 
 ### Changes
 - No sample size limit by default (`[analysis].max_sample_mb = 0`; set a number to keep one). YEMU checks that the VM has room for the sample plus 512 MB before copying it, and stops with a clear message if not. Settings shows "No limit".
