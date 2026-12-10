@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.10 (2026-12-10)
 
 ### Disk changes
 - YEMU lists the guest's files before the sample runs and again afterwards, then compares the lists in the guest. It finds files created, modified or deleted by anything during the run, including services, scheduled tasks and BITS that the trace doesn't follow. Linux covers `/` plus the tmpfs folders (`/tmp`, `/dev/shm`, `/var/tmp`, `/run/user`). Windows covers the user profiles, ProgramData, Program Files, Windows Temp and the scheduled-task folders. This replaces the old after-the-run `find -cnewer` list, which couldn't see deletions.
