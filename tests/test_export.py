@@ -63,6 +63,8 @@ def test_html_is_one_escaped_file_without_scripts():
     assert "default-src 'none'" in page and "src=" not in page and "href=" not in page
     for text in ("Downloaded a file and ran it", "Linux_Bot", "93.184.216.34:443", "/tmp/.x", "no section headers"):
         assert text in page
+    # the brand lockup is inline (the page loads nothing), and hashes are set in the code face
+    assert "<svg" in page and 'aria-label="YEMU logo"' in page and "<td class='mono'>" in page
 
 
 def test_stix_bundle_is_consistent_and_only_has_the_samples_own_indicators():

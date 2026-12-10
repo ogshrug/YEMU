@@ -72,3 +72,23 @@ def test_colors_is_cached_per_mode_and_accent():
     assert theme.colors("dark", "violet") is theme.colors("dark", "violet")
     assert theme.colors("dark", "violet") is not theme.colors("dark", "cyan")
     assert theme.colors("light", "nope") is theme.colors("light", theme.DEFAULT_ACCENT)
+
+
+@pytest.fixture
+def qapp():
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
+def test_brand_assets_recolour_and_keep_their_proportions(qapp):
+    svg = theme.brand_svg("yemu-logo-horizontal.svg", ink=theme.SAND)
+    assert theme.INK not in svg and theme.SAND in svg
+    # the accent icon is the kit's neutral icon with the accent fill and its foreground swapped in
+    _, fill, on_fill = theme.ACCENTS["violet"]
+    icon = theme.brand_svg("yemu.svg", ink=fill, sand=on_fill)
+    assert f'fill="{fill}"' in icon and on_fill in icon and theme.INK not in icon
+    pix = theme.logo("horizontal", 44, dark=True)
+    assert pix.height() == 88 and 2.3 < pix.width() / pix.height() < 2.6  # 2x for high-DPI, not squashed
+    sizes = {s.width() for s in theme.app_icon("cyan").availableSizes()}
+    assert {16, 32, 256} <= sizes

@@ -7,6 +7,9 @@ try:
     from reportlab.lib.pagesizes import letter
     from reportlab.lib.styles import getSampleStyleSheet
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    # brand neutrals: ink headers with sand text, sand rows, hairline grid
+    INK, SAND, HAIRLINE = colors.HexColor("#121212"), colors.HexColor("#F3EDE2"), colors.HexColor("#E4DFD5")
 except ImportError:
     letter = None
 
@@ -51,13 +54,13 @@ class PDFGenerator:
         t.setStyle(
             TableStyle(
                 [
-                    ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
-                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+                    ('BACKGROUND', (0, 0), (-1, 0), INK),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), SAND),
                     ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
                     ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
                     ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
-                    ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
-                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('BACKGROUND', (0, 1), (-1, -1), SAND),
+                    ('GRID', (0, 0), (-1, -1), 0.5, HAIRLINE),
                 ]
             )
         )
@@ -185,9 +188,9 @@ class PDFGenerator:
         et.setStyle(
             TableStyle(
                 [
-                    ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
-                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-                    ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+                    ('BACKGROUND', (0, 0), (-1, 0), INK),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), SAND),
+                    ('GRID', (0, 0), (-1, -1), 0.5, HAIRLINE),
                     ('VALIGN', (0, 0), (-1, -1), 'TOP'),
                 ]
             )

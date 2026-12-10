@@ -11,6 +11,7 @@ import json
 import os
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 from yemu import __version__
 from yemu.core.report_model import static_rows
@@ -347,21 +348,35 @@ def to_misp(report):
 VERDICT_COLORS = {"malicious": "#c0392b", "suspicious": "#c77d0a", "clean": "#2e7d4f"}
 
 CSS = """
-body{font-family:"Segoe UI",system-ui,-apple-system,sans-serif;margin:0;background:#f4f3ef;color:#1d1d1b}
+body{font-family:Inter,"Segoe UI",system-ui,-apple-system,sans-serif;margin:0;background:#fff;color:#121212}
 main{max-width:1100px;margin:0 auto;padding:32px 24px}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:20px;color:#5b574f;font-size:13px}
+.brand svg{height:40px;width:auto}
+.mono{font-family:"JetBrains Mono","Cascadia Mono",Consolas,monospace;font-size:12px}
 h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:32px 0 10px}
-.card{background:#fbfaf7;border:1px solid #dedbd2;border-radius:10px;padding:18px 20px}
+.card{background:#f3ede2;border:1px solid #e4dfd5;border-radius:4px;padding:18px 20px}
 .head{display:flex;gap:24px;align-items:center}
 .score{font-size:40px;font-weight:700;min-width:110px;text-align:center}
-.score small{display:block;font-size:12px;font-weight:400;color:#6b6a65}
-.badge{display:inline-block;padding:3px 10px;border-radius:6px;font-weight:700;font-size:12px;
+.score small{display:block;font-size:12px;font-weight:400;color:#5b574f}
+.badge{display:inline-block;padding:3px 10px;border-radius:2px;font-weight:700;font-size:12px;
 letter-spacing:.06em;text-transform:uppercase;color:#fff}
 table{border-collapse:collapse;width:100%;font-size:13px}
-th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e6e3da;vertical-align:top;word-break:break-all}
-td.nw,th{white-space:nowrap}th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#6b6a65}
-.meta td:first-child{width:130px;color:#6b6a65;word-break:normal}
-.warn{color:#c0392b}.muted{color:#6b6a65}footer{margin-top:40px;font-size:12px;color:#6b6a65}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e4dfd5;vertical-align:top;word-break:break-all}
+td.nw,th{white-space:nowrap}th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#5b574f}
+.meta td:first-child{width:130px;color:#5b574f;word-break:normal}
+.warn{color:#c0392b}.muted{color:#5b574f}footer{margin-top:40px;font-size:12px;color:#5b574f}
 """
+
+
+LOGO = Path(__file__).resolve().parent.parent / "gui" / "assets" / "yemu-logo-horizontal.svg"
+
+
+def _logo():
+    """The YEMU lockup as inline SVG (the page loads nothing, so no <img>); empty if the file is missing."""
+    try:
+        return LOGO.read_text(encoding="utf-8")
+    except OSError:
+        return ""
 
 
 def _e(value):
@@ -384,13 +399,14 @@ def _table(headers, rows, limit=MAX_HTML_ROWS):
 def to_html(report):
     """One HTML file with no scripts and nothing loaded from elsewhere (a strict Content-Security-Policy)."""
     verdict = report.get("verdict") or "unknown"
-    color = VERDICT_COLORS.get(verdict, "#6b6a65")
+    color = VERDICT_COLORS.get(verdict, "#5b574f")
     parts = [
         "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>",
         "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'\">",
         "<meta name='viewport' content='width=device-width, initial-scale=1'>",
         f"<title>YEMU report #{_e(report.get('id'))}: {_e(report.get('filename'))}</title>",
         f"<style>{CSS}</style></head><body><main>",
+        f"<div class='brand'>{_logo()}<span>Malware analysis report</span></div>",
         "<div class='card head'>",
         f"<div class='score' style='color:{color}'>{_e(report.get('score', 0))}<small>/ 100</small></div><div>",
         f"<h1>#{_e(report.get('id'))} {_e(report.get('filename'))}</h1>",
@@ -407,7 +423,8 @@ def to_html(report):
         ("Started", str(report.get("started_at") or "")[:19]),
         ("Finished", str(report.get("finished_at") or "")[:19]),
     ):
-        parts.append(f"<tr><td>{_e(name)}</td><td>{_e(value)}</td></tr>")
+        mono = " class='mono'" if name in ("SHA-256", "MD5") else ""
+        parts.append(f"<tr><td>{_e(name)}</td><td{mono}>{_e(value)}</td></tr>")
     parts.append("</table></div></div>")
 
     parts.append("<h2>Why this verdict</h2><div class='card'>")
