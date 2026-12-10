@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.25 (2026-12-11)
 
 ### README and polish
 - The README opens with the YEMU logo (ink or sand to match GitHub's theme) and has new screenshots: a real run on the Analyze page in both themes, a Windows 11 report, the four accent colours, and the Fake internet and VMs pages.
