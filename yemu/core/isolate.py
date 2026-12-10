@@ -87,6 +87,28 @@ def _strace(args):
     return run
 
 
+def _ebpf(args):
+    import gzip  # noqa: F401
+    import ipaddress  # noqa: F401
+    import json  # noqa: F401
+    import tarfile  # noqa: F401
+    import zlib  # noqa: F401
+
+    from yemu.core.behaviour_monitor import BehaviourMonitor  # noqa: F401
+    from yemu.core.ebpf_trace import to_strace
+    from yemu.core.orchestrator import _parse_strace_logs, _read_trace_archive
+
+    f = open(args["archive"], "rb")  # noqa: SIM115  (closed by run)
+
+    def run():
+        with f:
+            lines = _read_trace_archive(f)
+        logs, summary = to_strace(lines)
+        return {"logs": len(logs), "events": _parse_strace_logs(logs), "lost": summary["lost"]}
+
+    return run
+
+
 def _procmon(args):
     import io
     import zipfile
@@ -113,7 +135,7 @@ def _capa(args):
 
 TASKS = {
     "yara_scan": _yara_scan, "static_info": _static_info, "pcap": _pcap, "strace": _strace, "procmon": _procmon,
-    "capa": _capa,
+    "capa": _capa, "ebpf": _ebpf,
 }  # fmt: skip
 
 

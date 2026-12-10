@@ -7,7 +7,7 @@ import shlex
 from dataclasses import dataclass
 
 ANALYST = "analyst"  # the desktop account on every catalog VM; the console password is set per session
-TOOLS = "qemu-guest-agent strace tcpdump yara"
+TOOLS = "qemu-guest-agent strace bpftrace tcpdump yara"  # bpftrace: the eBPF tracer; strace is its fallback
 AUTOLOGIN = (
     "mkdir -p /etc/lightdm/lightdm.conf.d && "
     f"printf '[Seat:*]\\nautologin-user={ANALYST}\\nautologin-session=xfce\\n' "
