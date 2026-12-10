@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.23 (2026-12-11)
 
 ### New look
 - The desktop app uses the YEMU brand palette: ink and sand neutrals, light and dark, with a choice of four accent colours (terracotta, the default, deep teal, violet and cyan) under **Settings → Appearance** or `[ui] accent`. The accent switches live.
