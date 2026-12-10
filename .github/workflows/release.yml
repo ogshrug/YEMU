@@ -100,7 +100,7 @@ jobs:
       - name: Build the VM and detonate
         run: |
           sg libvirt -c "yemu vm create e2e --backend libvirt --no-desktop"
-          sg libvirt -c "yemu analyze tests/e2e/dropper.sh --backend libvirt --vm e2e --json" > result.json
+          sg libvirt -c "yemu analyze tests/e2e/dropper.sh --backend libvirt --vm e2e --json" > result.json || [ $? -eq 3 ]  # 3: malicious
           python3 tests/e2e/check.py < result.json
 
   publish:
