@@ -183,6 +183,10 @@ class WindowsGuest:
             f"icacls {w} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "
             "'*S-1-5-32-545:(OI)(CI)RX' | Out-Null"
         )
+        from yemu.core.orchestrator import check_guest_space
+
+        free = (await self.ps(f"(Get-Item {w}).PSDrive.Free")).strip()
+        check_guest_space(run, int(free) if free.isdigit() else None)
         if not await self.orch.vm_manager.inject_file_via_agent(run.guest_os, run.sample_path, run.guest_sample):
             raise AnalysisAborted("Failed to copy the sample into the VM.")
         digest = await self.ps(f"(Get-FileHash -Algorithm SHA256 -LiteralPath {q(run.guest_sample)}).Hash")
