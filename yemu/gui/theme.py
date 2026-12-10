@@ -386,7 +386,7 @@ def stylesheet(c):
     QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {c['muted']}; border-radius: {rs}px; background: {c['field']}; }}
     QCheckBox::indicator:hover, QCheckBox::indicator:focus {{ border-color: {c['accent_line']}; }}
     QCheckBox::indicator:checked {{ background: {c['accent']}; border-color: {c['accent']}; image: url({check}); }}
-    QTableView, QTreeWidget, QListWidget#Plain {{ background: {c['surface']}; border: 1px solid {c['border']}; border-radius: {r}px;
+    QTableView, QTreeWidget, QListWidget#Plain {{ background: {c['field']}; border: 1px solid {c['border']}; border-radius: {r}px;
         gridline-color: {c['border']}; alternate-background-color: {c['surface_alt']};
         selection-background-color: {c['accent_soft']}; selection-color: {c['text']}; }}
     QTableView:focus, QTreeWidget:focus, QListWidget#Plain:focus {{ border-color: {c['accent_line']}; }}

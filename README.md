@@ -1,8 +1,15 @@
-# YEMU
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/yemu-logo-horizontal-sand.svg">
+    <img src="docs/brand/yemu-logo-horizontal-ink.svg" alt="YEMU" width="300">
+  </picture>
+</h1>
+
+<p align="center">YARA + QEMU malware identifier</p>
 
 YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample inside a disposable QEMU virtual machine (KVM on Linux, Windows Hypervisor Platform on Windows), watches what it does, scans it with YARA, and gives it a 0–100 threat score and a verdict. It has a desktop app (Qt, same on both platforms) and a command-line tool (`yemu`).
 
-![YEMU report for a Windows 11 sample](docs/screenshots/report.png)
+![YEMU report for a Windows 11 sample: score 100, malicious, with the findings behind the verdict and the process tree](docs/screenshots/report.png)
 
 > [!WARNING]
 > This tool executes real malware. Only run samples on a host you are willing to lose, and check the VM network before every run (see [Safety](#safety)). The project is under active development and is not yet hardened for production use.
@@ -415,8 +422,15 @@ yemu gui              # or: python main.py, or the yemu-gui launcher
 
 Shortcuts: `Ctrl+O` opens a sample, and `Ctrl+1` to `Ctrl+6` switch pages. The theme follows the system light/dark setting unless you set one in Settings, where you can also pick one of four accent colours. The app uses the bundled Inter and JetBrains Mono fonts (SIL Open Font License).
 
-![Analyze page, dark theme](docs/screenshots/analyze-dark.png)
-![Analyze page, light theme](docs/screenshots/analyze-light.png)
+A finished run on an Ubuntu guest, in the dark and light themes:
+
+![Analyze page after a run, dark theme](docs/screenshots/analyze-dark.png)
+![Analyze page after a run, light theme](docs/screenshots/analyze-light.png)
+
+The four accent colours (terracotta, deep teal, violet and cyan), each in light or dark:
+
+![The Analyze page in each accent colour](docs/screenshots/accents.png)
+
 ![Fake internet page](docs/screenshots/fakenet.png)
 ![VMs page](docs/screenshots/vms.png)
 
@@ -571,10 +585,13 @@ scripts/setup_linux.sh     one-shot Linux / WSL2 setup
 tests/               pytest suites
 main.py              compatibility launcher for the GUI
 docs/threat-model.md       what YEMU defends against and what it doesn't
+docs/brand/                the YEMU logo for documents (the app's copies are in yemu/gui/assets/)
 ```
 
 ## License
 
-YEMU is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Armaan Guha; see [NOTICE](NOTICE).
+YEMU is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Armaan Guha; see [NOTICE](NOTICE). The app bundles the Inter and JetBrains Mono fonts under the SIL Open Font License 1.1.
+
+The logo is an emu (the "EMU" in YEMU) whose Y-shaped head is the "Y". Use the files in `docs/brand/` as they are: ink on light backgrounds, sand on dark ones, not recoloured or stretched.
 
 The planned next steps are in [ROADMAP.md](ROADMAP.md).
