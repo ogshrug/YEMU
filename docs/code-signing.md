@@ -57,6 +57,7 @@ version), which the Foundation requires on signed files.
 > | GitHub (api.github.com) | checking for a newer YEMU release | `[updates].check_on_startup = false`, or `YEMU_NO_UPDATE_CHECK=1` |
 > | GitHub (YARA Forge, rule repositories) | downloading YARA rules | `[rules].auto_update = false` |
 > | abuse.ch | downloading lists of known-bad addresses and hashes, matched on your machine | `[intel].enabled = false` |
+> | MalwareBazaar (mb-api.abuse.ch), VirusTotal | looking up the sample's SHA-256 (never the file); **off by default** | leave `[enrichment].malwarebazaar` and `virustotal` false (the default) |
 > | A proxy you choose | the real-internet relay, only for connections you approve during an analysis | leave `[fakenet].relay_proxy` empty (the default) |
 >
-> Nothing from an analysis (samples, reports, hashes) is sent anywhere.
+> Nothing from an analysis (samples, reports, hashes) is sent anywhere, unless you turn on the online hash lookups, which send the sample's SHA-256 only.

@@ -123,6 +123,15 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "update_interval_hours": 24,
         "max_download_mb": 200,
     },
+    "enrichment": {
+        # online lookups of the sample's SHA-256 (never the file), off by default: turned on, the hash leaves this
+        # machine. yemu/core/enrichment.py
+        "malwarebazaar": False,  # uses [intel].auth_key
+        "virustotal": False,
+        "virustotal_key": "",  # free at virustotal.com; YEMU_VIRUSTOTAL_KEY overrides it
+        "virustotal_min_detections": 5,  # engines that must flag the sample for it to count as known malware
+        "timeout": 20,  # seconds per lookup
+    },
     "rules": {
         # every source is synced into its own set and loaded; entries are
         # {source = "yara-forge", package = core | extended | full, ref} (curated weekly bundle) or
@@ -239,6 +248,14 @@ auto_update = true
 update_interval_hours = 24
 max_download_mb = 200
 
+[enrichment]
+# online hash lookups, off by default: only the sample's SHA-256 is sent, never the file
+malwarebazaar = false       # uses [intel].auth_key
+virustotal = false
+virustotal_key = ""         # or YEMU_VIRUSTOTAL_KEY
+virustotal_min_detections = 5
+timeout = 20
+
 [rules]
 max_download_mb = 100       # per source
 auto_update = true          # re-sync in the background when older than the interval
@@ -330,6 +347,10 @@ def _validate(cfg, path):
             raise ConfigError(f"{path}: [{section}].{key} = {cfg[section][key]!r} is not one of {', '.join(choices)}")
     if not 1 <= cfg["analysis"]["parallel"] <= 16:
         raise ConfigError(f"{path}: [analysis].parallel must be 1 to 16, got {cfg['analysis']['parallel']}")
+    if not 1 <= cfg["enrichment"]["virustotal_min_detections"] <= 100:
+        raise ConfigError(f"{path}: [enrichment].virustotal_min_detections must be 1 to 100")
+    if not 1 <= cfg["enrichment"]["timeout"] <= 120:
+        raise ConfigError(f"{path}: [enrichment].timeout must be 1 to 120 seconds")
     problem = fakenet_problem(cfg["fakenet"])
     if problem:
         raise ConfigError(f"{path}: [fakenet] {problem}")
@@ -494,12 +515,14 @@ def save(cfg, path=None):
 
 
 def redacted(cfg):
-    """A copy of cfg that is safe to print: no Auth-Key, no proxy password."""
+    """A copy of cfg that is safe to print: no Auth-Key or API key, no proxy password."""
     from yemu.core.relay import redact_proxy
 
     out = copy.deepcopy(cfg)
     if out.get("intel", {}).get("auth_key"):
         out["intel"]["auth_key"] = "***"
+    if out.get("enrichment", {}).get("virustotal_key"):
+        out["enrichment"]["virustotal_key"] = "***"
     if out.get("fakenet", {}).get("relay_proxy"):
         out["fakenet"]["relay_proxy"] = redact_proxy(out["fakenet"]["relay_proxy"])
     return out

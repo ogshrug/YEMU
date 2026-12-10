@@ -254,6 +254,31 @@ class SettingsPage(QWidget):
         til.addLayout(tcols)
         grid.addWidget(ti_card, 3, 0, 1, 2)
 
+        # Online hash lookups
+        lk_card, lkl = card()
+        lkl.addWidget(label("Online hash lookups", "SectionTitle"))
+        lkl.addWidget(
+            label(
+                "Off by default. When on, the sample's SHA-256 (never the file) is sent to these services while it "
+                "runs. A sample they know as malware counts like a hash on an abuse.ch list.",
+                "Muted",
+                wrap=True,
+            )
+        )
+        lform = QFormLayout()
+        self.mb_lookup = QCheckBox("Look the sample up on MalwareBazaar (uses the abuse.ch Auth-Key above)")
+        self.vt_lookup = QCheckBox("Look the sample up on VirusTotal")
+        self.vt_key = QLineEdit()
+        self.vt_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.vt_key.setPlaceholderText("VirusTotal API key")
+        self.vt_min = _spin(1, 100, " engines")
+        lform.addRow("", self.mb_lookup)
+        lform.addRow("", self.vt_lookup)
+        lform.addRow("API key", self.vt_key)
+        lform.addRow("Known malware from", self.vt_min)
+        lkl.addLayout(lform)
+        grid.addWidget(lk_card, 4, 0, 1, 2)
+
         actions = QHBoxLayout()
         actions.addStretch(1)
         reset = button("Revert")
@@ -332,6 +357,11 @@ class SettingsPage(QWidget):
         self.intel_auto.setChecked(bool(i["auto_update"]))
         self.intel_interval.setValue(int(i["update_interval_hours"]))
         self._show_intel_status()
+        e = c["enrichment"]
+        self.mb_lookup.setChecked(bool(e["malwarebazaar"]))
+        self.vt_lookup.setChecked(bool(e["virustotal"]))
+        self.vt_key.setText(e["virustotal_key"])
+        self.vt_min.setValue(int(e["virustotal_min_detections"]))
         self._source_changed()
 
     def _intel_form(self):
@@ -478,6 +508,13 @@ class SettingsPage(QWidget):
             check_on_startup=self.app_check.isChecked(), include_prereleases=self.prerelease.isChecked()
         )
         c["intel"] = self._intel_form()
+        c["enrichment"] = {
+            **c["enrichment"],
+            "malwarebazaar": self.mb_lookup.isChecked(),
+            "virustotal": self.vt_lookup.isChecked(),
+            "virustotal_key": self.vt_key.text().strip(),
+            "virustotal_min_detections": self.vt_min.value(),
+        }
         path = yemu_config.save(c)
         self.ctx.reload_config()
         show_status(self, f"Settings saved to {path}. Backend: {self.ctx.backend_label()}", 6000)

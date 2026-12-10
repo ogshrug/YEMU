@@ -15,7 +15,7 @@ from typing import Any
 
 from yemu import config as yemu_config
 from yemu import paths
-from yemu.core import capa_scan, disk_diff, ebpf_trace, heuristics, isolate, static_info
+from yemu.core import capa_scan, disk_diff, ebpf_trace, enrichment, heuristics, isolate, static_info
 from yemu.core.qemu_backend import RELAY_GUEST_PORT
 from yemu.core.relay import Relay, relayable
 from yemu.core.vm_backend import GuestCommandError, create_backend, lock_vm
@@ -204,6 +204,7 @@ class _Run:
         self.static_matches = []
         self.static_info: dict = {}  # static_info.analyse of the sample
         self.capa_task: asyncio.Task | None = None  # capa runs alongside the VM; awaited when scoring
+        self.lookup_task: asyncio.Task | None = None  # [enrichment]'s online hash lookups, likewise
         self.memory_matches = []
         self.dropped_matches = []  # YARA matches in files the run dropped (disk diff)
         self.dropped = []  # [{path, sha256, size, yara}] programs and scripts the run created or changed
@@ -316,8 +317,9 @@ class Orchestrator:
         try:
             return await self._run(run)
         finally:
-            if run.capa_task and not run.capa_task.done():  # the run ended before scoring needed it
-                run.capa_task.cancel()
+            for task in (run.capa_task, run.lookup_task):
+                if task and not task.done():  # the run ended before scoring needed it
+                    task.cancel()
             if clone:
                 try:
                     await self.vm_manager.discard_clone(clone)
@@ -432,6 +434,12 @@ class Orchestrator:
     async def _create_records(self, run):
         try:
             run.sha256, run.md5, run.size = await asyncio.to_thread(_hash_file, run.sample_path)
+            ecfg = self.config["enrichment"]
+            if ecfg["malwarebazaar"] or ecfg["virustotal"]:  # alongside the VM, like capa
+                from yemu.core import threat_intel
+
+                key = threat_intel.auth_key(self.config["intel"])
+                run.lookup_task = asyncio.create_task(asyncio.to_thread(enrichment.lookup, run.sha256, ecfg, key))
             sample_id = await self.db.add_sample(
                 run.sha256,
                 run.md5,
@@ -1233,6 +1241,36 @@ class Orchestrator:
             findings["reasons"].append({"kind": "intel", "text": text})
             self._notify_ui(f"Threat intelligence: {text}", "WARN")
 
+    async def _add_lookups(self, run, findings):
+        """[enrichment]'s online lookups: a hit is scored like a hash on an abuse.ch list; the rest is reported."""
+        if run.lookup_task is None:
+            return
+        from yemu.core import threat_intel
+
+        try:
+            results, problems = await run.lookup_task
+        except Exception as e:
+            self._notify_ui(f"Online hash lookup failed: {e}", "WARN")
+            return
+        for problem in problems:
+            self._notify_ui(f"Online hash lookup: {problem}", "WARN")
+        least = self.config["enrichment"]["virustotal_min_detections"]
+        matches = enrichment.as_matches(results, run.sha256, least)
+        findings["lookups"] = results
+        for result in results:
+            if not any(m["source"] == result["source"] for m in matches):
+                text = enrichment.describe(result, least)
+                findings["reasons"].append({"kind": "lookup", "text": text})
+                self._notify_ui(f"Online hash lookup: {text}")
+        if not matches:
+            return
+        findings["intel_matches"] = findings.get("intel_matches", []) + matches
+        findings.update(threat_intel.hash_findings(findings["intel_matches"], run.signer))
+        for m in matches:
+            text = threat_intel.describe(m, run.signer)
+            findings["reasons"].append({"kind": "intel", "text": text})
+            self._notify_ui(f"Online hash lookup: {text}", "WARN")
+
     async def _add_capa(self, run, findings):
         """capa's result for the report; not scored (ordinary programs have many of the same capabilities)."""
         if run.capa_task is None:
@@ -1261,6 +1299,7 @@ class Orchestrator:
             static_info.add_findings(findings, run.static_info)
             await self._add_capa(run, findings)
             await self._threat_intel(run, findings)
+            await self._add_lookups(run, findings)
             scorer = ThreatScorer(self.config["scoring"])
             score = scorer.compute({**findings, "yara_scores": list(rule_scores(yara_matches).values())})
             verdict = scorer.get_verdict(score)

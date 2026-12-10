@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Online hash lookups (VirusTotal, MalwareBazaar)
+- New, off by default: look the sample's SHA-256 up on MalwareBazaar (with the abuse.ch Auth-Key) and VirusTotal (with its own API key). Only the hash is sent, never the file. Settings has a new **Online hash lookups** card, and the config a new `[enrichment]` section.
+- A hit scores like a hash on an abuse.ch list and is explained under "Why this verdict". VirusTotal counts once `virustotal_min_detections` engines (5 by default) flag the sample. The lookups run while the VM does, and a failed one is a warning, never a failed analysis. The API key is masked wherever the config is printed.
+
 ## 0.9.19 (2026-12-10)
 
 ### Syscall tracing with eBPF (Linux guests)
