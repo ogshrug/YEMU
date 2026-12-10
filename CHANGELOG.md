@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Code signing (ready, not on yet)
+- The release workflow can sign the Windows executables and installer through the SignPath Foundation: it signs `yemu.exe` and `yemu-gui.exe`, rebuilds the zip and installer around them, signs the installer and checks every signature. It turns on once the repository has the SignPath settings; see [docs/code-signing.md](docs/code-signing.md).
+- `yemu.exe` and `yemu-gui.exe` now carry version information (product YEMU and the release version), and the installer names its product and version. Every release build checks this.
+- `scripts/build.py --repackage` rebuilds the zip (and with `--installer`, the installer) from an existing `dist/YEMU`.
+
 ## 0.9.16 (2026-12-10)
 
 ### Build

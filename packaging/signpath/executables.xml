@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SignPath artifact configuration "executables": YEMU's own two executables, uploaded on their own by the
+     release workflow. Only files whose version information says YEMU are signed. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="yemu.exe" product-name="YEMU">
+      <authenticode-sign/>
+    </pe-file>
+    <pe-file path="yemu-gui.exe" product-name="YEMU">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

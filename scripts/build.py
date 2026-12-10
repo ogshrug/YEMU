@@ -94,10 +94,7 @@ def build_bundle(py, ver):
     run(bundle / f"yemu-gui{exe}", env=env)
 
     if IS_WIN:
-        out = DIST / f"YEMU-{ver}-{platform_tag()}.zip"
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-            for f in bundle.rglob("*"):
-                z.write(f, Path("YEMU") / f.relative_to(bundle))
+        out = zip_bundle(ver)
     else:
         out = DIST / f"YEMU-{ver}-{platform_tag()}.tar.gz"
         with tarfile.open(out, "w:gz") as t:
@@ -107,6 +104,16 @@ def build_bundle(py, ver):
                 t.add(ROOT / "packaging" / "linux" / extra, arcname=extra, filter=_with_mode(mode))
     print(f"Bundle: {out}")
     return bundle
+
+
+def zip_bundle(ver):
+    """dist/YEMU as the portable zip (again, after the release workflow has signed the executables in it)."""
+    bundle = DIST / "YEMU"
+    out = DIST / f"YEMU-{ver}-{platform_tag()}.zip"
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in bundle.rglob("*"):
+            z.write(f, Path("YEMU") / f.relative_to(bundle))
+    return out
 
 
 def platform_tag():
@@ -160,7 +167,19 @@ def main():
     parser.add_argument("--installer", action="store_true", help="also build the Windows installer (Inno Setup)")
     parser.add_argument("--skip-bundle", action="store_true", help="only build the wheel and sdist")
     parser.add_argument("--keep-venv", action="store_true", help="reuse .build-venv instead of recreating it")
+    parser.add_argument(
+        "--repackage", action="store_true",
+        help="Windows: only rebuild the zip (and with --installer, the installer) from dist/YEMU, as it is now",
+    )  # fmt: skip
     args = parser.parse_args()
+
+    if args.repackage:
+        if not IS_WIN or not (DIST / "YEMU").is_dir():
+            sys.exit("--repackage needs Windows and an existing dist/YEMU")
+        print(f"Bundle: {zip_bundle(version())}")
+        if args.installer:
+            build_installer(version())
+        return
 
     if not args.keep_venv:
         shutil.rmtree(VENV, ignore_errors=True)
