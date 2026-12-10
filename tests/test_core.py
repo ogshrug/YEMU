@@ -17,8 +17,8 @@ def test_threat_scorer():
 
     # Test case 2: High threat
     score2 = scorer.compute({"yara_count": 5, "network_alerts": 1, "persistence_detected": True})
-    # 40 (yara) + 10 (extra yara) + 30 (network) + 10 (persistence) = 90
-    assert score2 == 90
+    # 80 (fully confident yara) + 10 (many rules) + 15 (network) + 20 (persistence) = 125, capped at 100
+    assert score2 == 100
     assert scorer.get_verdict(score2) == "malicious"
 
     print("ThreatScorer tests passed!")
@@ -157,8 +157,8 @@ def test_yara_points_follow_rule_confidence():
     assert rule_scores([unrated, {"rule": "Y", "meta": {"score": "high"}}]) == {"X": 75, "Y": 75}
     scorer = ThreatScorer()
     assert scorer.get_verdict(scorer.compute({"yara_scores": [25]})) == "clean"  # one loose heuristic
-    assert scorer.compute({"yara_scores": list(rule_scores([weak, strong]).values())}) == 36
-    assert scorer.compute({"yara_scores": [25, 25, 25, 25, 25]}) == 10  # weak rules earn no many-match bonus
+    assert scorer.compute({"yara_scores": list(rule_scores([weak, strong]).values())}) == 65  # 80 * 0.9 ** 2
+    assert scorer.compute({"yara_scores": [25, 25, 25, 25, 25]}) == 5  # weak rules earn no many-match bonus
 
 
 def test_failed_exec_is_not_scored():

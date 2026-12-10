@@ -1,0 +1,29 @@
+{
+ "expect": [
+  "clean"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": false,
+  "signed": false
+ },
+ "kind": "windows",
+ "name": "win-real-notepadpp",
+ "note": "Notepad++ 8.9 installer (signed)",
+ "sample": "npp.8.9.9.1.Installer.x64.exe",
+ "yara": [],
+ "events": [
+  {"type": "process"},
+  {"action": "execute", "cmdline": "\"C:\\yemu-e5617823\\npp.8.9.9.1.Installer.x64.exe\"", "path": "npp.8.9.9.1.Installer.x64.exe", "pid": "3100", "ppid": "1448", "process_name": "npp.8.9.9.1.Installer.x64.exe", "raw": "Process Start npp.8.9.9.1.Installer.x64.exe", "type": "process"},
+  {"action": "open", "cmdline": "\"C:\\yemu-e5617823\\npp.8.9.9.1.Installer.x64.exe\"", "path": "C:\\Windows\\Prefetch\\NPP.8.9.9.1.INSTALLER.X64.EXE-C4FE7E31.pf", "pid": "3100", "ppid": "1448", "process_name": "npp.8.9.9.1.Installer.x64.exe", "raw": "CreateFile C:\\Windows\\Prefetch\\NPP.8.9.9.1.INSTALLER.X64.EXE-C4FE7E31.pf Desired Access: Generic Read, Disposition: Open, Options: Synchronous IO Non-Alert, Attributes: n/a, ShareMode: None, AllocationSize: n/a", "result": "NAME NOT FOUND", "type": "file"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"}
+ ]
+}

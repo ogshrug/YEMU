@@ -7,6 +7,7 @@ background traffic seen in the PCAP is reported as IOCs but never scored.
 
 import ipaddress
 import os
+import posixpath
 import re
 
 from yemu.core.behaviour_monitor import WRITE_FLAGS
@@ -50,7 +51,6 @@ SUSPICIOUS_EXEC = {
     "python3",
     "perl",
     "base64",
-    "chmod",
     "crontab",
     "systemctl",
     "useradd",
@@ -63,7 +63,11 @@ SUSPICIOUS_EXEC = {
 }
 SHELLS = {"sh", "bash", "dash", "zsh", "ash"}
 # deleting these is routine: scratch space, dpkg's bookkeeping, and caches that package triggers rebuild
-PRIVATE = ("/tmp/", "/proc/", "/dev/", "/run/", "/var/lib/dpkg/", "/var/cache/debconf/", "/usr/share/mime/")
+PRIVATE = (
+    "/tmp/", "/proc/", "/dev/", "/run/", "/var/lib/dpkg/", "/var/cache/", "/usr/share/mime/", "/.cache/",
+)  # fmt: skip
+# the system's own login code: sudo and PAM read sudoers and shadow to check the user's password
+AUTH_HELPERS = {"sudo", "su", "unix_chkpwd", "pkexec", "polkit-agent-helper-1", "passwd", "chage", "login", "sshd"}
 DPKG_TEMP = (".dpkg-new", ".dpkg-tmp", ".dpkg-old", ".dpkg-dist")
 
 
@@ -73,12 +77,31 @@ FAKE_IP = "203.0.113.1"
 
 def _is_public(ip, fake=frozenset((FAKE_IP,))):
     try:
-        return ip in fake or ipaddress.ip_address(ip).is_global
+        addr = ipaddress.ip_address(ip)
     except ValueError:
         return False
+    # fec0::/10 (site-local, QEMU's guest DNS) is deprecated but Python still calls it global
+    return ip in fake or (addr.is_global and not getattr(addr, "is_site_local", False))
 
 
 CREATES = re.compile(r"O_CREAT")
+HIDE_ATTR = re.compile(r"(?i)\+[hs]\b")
+# a user program started under a kernel thread's name ([kworker/0:2]): real kernel threads never exec
+KERNEL_THREAD = re.compile(r"\[(kworker|kthreadd|ksoftirqd|migration|rcu_|kswapd|watchdog)[^]]*\]")
+# a Windows path on a command line (stops at quotes and at rundll32's ",Entry")
+WIN_PATH = re.compile(r'[a-z]:\\[^"*?<>|,\r\n]*[^"*?<>|,\r\n\s]')
+# Squiblydoo (regsvr32 /i:http://... scrobj.dll) and mshta http://...: a script run straight from a URL
+REMOTE_SCRIPT = re.compile(r"(?i)\b(regsvr32|mshta)(?:\.exe)?\b.*?\bhttps?://")
+UPLOAD = re.compile(
+    r"(?:--data(?:-binary|-raw|-urlencode)?|-d|-F|--form)\s+(?:[^\s=]*=)?@(\S+)|(?:-T|--upload-file|--post-file=?)\s*(\S+)"
+)
+PACKAGE_MANAGERS = {"apt", "apt-get", "dpkg", "unattended-upgrade"}
+VOLATILE = ("/dev/shm/", "/run/shm/")
+# chains that are decisive on their own; the rest need company to make a sample malicious
+STRONG_CHAINS = {"shell_network", "exfiltration", "ssh_key", "mass_delete", "encrypt_replace", "masquerade"}
+HISTORY = ("/.bash_history", "/.zsh_history", "/.python_history", "/.lesshst", "/.viminfo", "/recently-used.xbel")
+STDIN_SHELLS = {"sh", "bash", "dash", "zsh", "sh -s", "bash -s", "/bin/sh", "/bin/bash", "sh -", "bash -"}
+MASS_DELETE = 5  # deleting this many of the user's files (not ones the sample made, not caches) is destruction
 
 # Windows guests (Procmon events); paths are compared lower-case
 WIN_PERSISTENCE_KEYS = (
@@ -122,7 +145,9 @@ def analyse(events, kind="", fake_ips=()):
     events: parsed behaviour events (dicts from BehaviourMonitor), in time order. kind: the sample type
     ("deb" for a package, whose install scripts and launchers are shell by design; "windows" for Procmon
     events). fake_ips: addresses the fake internet answered with, which count as reaching out.
-    Returns {"network_alerts", "persistence_detected", "syscall_alerts", "reasons": [...]}.
+    Returns {"network_alerts", "persistence_detected", "syscall_alerts", "behaviour_chains", "reasons": [...]}.
+    Chains are combinations benign software rarely shows (downloaded and ran a file, a shell talking to the
+    internet, ...); each counts once.
     """
     reasons = []
     seen = set()
@@ -130,6 +155,19 @@ def analyse(events, kind="", fake_ips=()):
     persistence = False
     public_dests = set()
     created: set[str] = set()  # files the sample's processes made during the run; deleting those is housekeeping
+    downloaded: set[str] = set()  # files written by a process that had itself reached the internet
+    online: set[str] = set()  # pids of the sample's processes that connected to a public address
+    created_by: dict[str, set[str]] = {}  # pid -> files it made
+    chains: dict[str, str] = {}
+    took_secrets = False
+    tools: set[str] = set()
+    replaced = 0  # files deleted after a renamed copy (X -> X.locked) appeared: encrypted in place
+    stdin_shell = False  # a shell reading its commands from a pipe (`... | sh`)
+    hid_file = False  # Windows: attrib +h / +s
+    hidden: set[str] = set()  # Windows: files made hidden or system
+    packaging: set[str] = set()  # pids of apt and dpkg and everything they start
+    persist_paths: set[str] = set()  # Windows: autostart files and keys the sample wrote
+    sample = None  # the first program run is the sample itself
 
     def add(kind, text):
         nonlocal suspicious
@@ -137,49 +175,164 @@ def analyse(events, kind="", fake_ips=()):
             return
         seen.add((kind, text))
         reasons.append({"kind": kind, "text": text})
-        if kind in ("suspicious", "persistence"):
+        if kind == "suspicious":  # persistence has its own weight
             suspicious += 1
+
+    def chain(key, text):
+        if key not in chains:
+            chains[key] = text
+            reasons.append({"kind": "chain", "text": text})
 
     windows = kind == "windows"
     fake = frozenset({FAKE_IP, *fake_ips})
+
+    def made(path, pid):
+        created.add(path)
+        created_by.setdefault(pid, set()).add(path)
+        if pid in online:
+            downloaded.add(path)
+
+    def went_online(pid):
+        online.add(pid)
+        downloaded.update(created_by.get(pid, ()))  # wget -O opens its output file before it connects
+
     for ev in events:
         etype, path = ev.get("type"), ev.get("path") or ""
+        if path and not windows and not path.startswith("/"):
+            path = posixpath.normpath(path)  # ./.bot and .bot are one file (relative to an unknown cwd)
         if windows:
-            persistence = _windows_event(ev, etype, path.lower(), add, created) or persistence
+            low = path.lower()
+            if etype == "process" and ev.get("action") == "execute" and sample is None:
+                sample = low  # YEMU's own launch of the sample (cmd.exe /c, powershell.exe -File, ...): not scored
+                continue
+            cmdline = ev.get("cmdline", "")
+            executes = etype == "process" and ev.get("action") == "execute" and not ev.get("result")
+            hides = etype == "file" and ev.get("action") == "hide" and not ev.get("result")
+            if executes and low.endswith("\\attrib.exe") and HIDE_ATTR.search(cmdline):
+                hidden.update(WIN_PATH.findall(cmdline.lower()))
+                hides = True
+            elif hides:
+                hidden.add(low)
+            if hides:
+                hid_file = True
+                if hidden & persist_paths:
+                    chain("hidden_persist", f"Set up autostart, then hid it ({path})")
+            if executes and _fetches(low, cmdline):
+                # bitsadmin /transfer, certutil -urlcache, curl -o: the file named is a download, though the
+                # transfer itself (BITS runs in a service) may not be in the sample's process tree
+                downloaded.update(WIN_PATH.findall(cmdline.lower())[-1:])
+            if executes and (m := REMOTE_SCRIPT.search(cmdline)):
+                chain("remote_script", f"Ran a script straight from the internet with {m.group(1)}: {cmdline[:120]}")
+            before = len(created)
+            if _windows_event(ev, etype, low, add, created, tools):
+                persistence = True
+                persist_paths.add(low)
+                if downloaded:
+                    chain("download_persist", f"Downloaded a file, then set up autostart ({path})")
+                if hid_file:
+                    chain("hidden_persist", f"Hid a file, then set up autostart ({path})")
+            if etype == "file" and not ev.get("result") and _has(low, WIN_SENSITIVE):
+                took_secrets = True
+            if len(created) > before:
+                created_by.setdefault(ev.get("pid"), set()).add(low)
+                if ev.get("pid") in online:
+                    downloaded.add(low)
+            if executes:
+                # the program itself, or a file it was given (rundll32 x.dll,Entry; regsvr32 x.dll; wscript x.vbs)
+                ran = {low, *WIN_PATH.findall(cmdline.lower())}
+                if ran & downloaded:
+                    chain("download_exec", f"Downloaded {min(ran & downloaded)} and ran it")
+                if ran & hidden:
+                    chain("hidden_exec", f"Hid {min(ran & hidden)} and ran it")
             if etype == "network" and ev.get("action") == "connect" and _is_public(ip := ev.get("dst_ip", ""), fake):
                 public_dests.add(dest := f"{ip}:{ev.get('dst_port', '?')}")
                 add("network", f"Connected to {dest} ({ev.get('process_name', '?')})")
+                went_online(ev.get("pid"))
+                if took_secrets:
+                    chain("exfiltration", f"Read browser or credential data, then connected to {dest}")
             continue
         raw = ev.get("raw", "")
+        if etype == "process" and ev.get("ppid") in packaging:
+            packaging.add(ev.get("pid"))  # forks and execs under apt and dpkg
         if etype == "file" and ev.get("source") == "fsdiff":
             continue  # the filesystem diff includes the guest OS's own changes, so it is shown but never scored
         if (
             etype == "file"
             and ev.get("result")
             and not (ev["result"] in ("EACCES", "EPERM") and any(p in path for p in SENSITIVE_READ))
+            and not (ev.get("action") == "delete" and sample and path == sample)
         ):
-            continue  # a failed call touched nothing; only a denied try at a sensitive file still counts
+            # a failed call touched nothing; a denied try at a sensitive file still counts, and so does a try at
+            # deleting itself (YEMU's work folder is root's, so an unprivileged sample can't)
+            continue
         if etype == "file":
             writes = ev.get("action") in ("write", "delete", "rename", "link", "chmod", "mkdir") or bool(
                 WRITE_FLAGS.search(raw)
             )
             if ev.get("action") in ("rename", "link", "mkdir") or CREATES.search(raw):
-                created.add(path)
+                made(path, ev.get("pid"))
+            if ev.get("action") == "chmod" and path in downloaded and _executable(ev.get("mode") or _raw_mode(raw)):
+                chain("download_exec", f"Downloaded {path} and made it executable")
+            if ev.get("action") == "delete" and sample and path == sample:
+                chain("self_delete", f"Deleted itself ({path})")
+            if ev.get("action") == "delete" and any(c.startswith(path + ".") for c in created):
+                replaced += 1
+                if replaced >= 2:
+                    chain("encrypt_replace", f"Replaced {path} and other files with renamed copies (encrypted?)")
+            if path.endswith(HISTORY) and ev.get("action") in ("delete", "link"):
+                chain("history_wipe", f"Wiped a history file ({path})")
+                continue
             if any(p in path for p in PERSISTENCE) and writes:
                 persistence = True
                 add("persistence", f"Modified persistence location {path}")
+                if downloaded:
+                    chain("download_persist", f"Downloaded a file, then set up autostart ({path})")
+                if path.endswith("/.ssh/authorized_keys"):
+                    chain("ssh_key", f"Added an SSH key that lets someone log in ({path})")
             elif any(p in path for p in SENSITIVE_READ):
+                if ev.get("process_name") in AUTH_HELPERS:
+                    continue
                 add("suspicious", f"Accessed sensitive file {path}")
+                took_secrets = True
             elif ev.get("action") == "delete" and path:
                 # a relative name came with a directory fd strace can't resolve, so where it was is unknown
-                if path[0] != "/" or path.startswith(PRIVATE) or path.endswith(DPKG_TEMP) or path in created:
+                if path[0] != "/" or path.startswith(PRIVATE) or path.endswith(DPKG_TEMP) or _made(path, created):
                     continue
                 add("suspicious", f"Deleted {path}")
         elif etype == "process" and ev.get("action") == "execute" and not ev.get("result"):  # failed exec ran nothing
+            if not path.startswith("/"):  # execve keeps ./x as given; the file events have it resolved
+                path = next((c for c in created if c.endswith("/" + path)), path)
             name = os.path.basename(path)
-            if name in SUSPICIOUS_EXEC:
-                add("suspicious", f"Ran {name}: {ev.get('cmdline', '')[:160]}")
-            elif name in SHELLS and ev.get("ppid") not in ("unknown", None) and kind != "deb":
+            if sample is None and name != "env":  # YEMU starts the sample through env (for HOME)
+                sample = path
+            if path in downloaded:
+                chain("download_exec", f"Downloaded {path} and ran it")
+            if path in created and _hidden(path):
+                chain("hidden_exec", f"Dropped and ran a hidden or in-memory file: {path}")
+            # each tool counts once: an updater calling curl twice is no more suspicious than once
+            cmdline = ev.get("cmdline", "")
+            if name in ("curl", "wget") and (sent := _uploads(cmdline)) and sent in created and _hidden(sent):
+                chain("upload_hidden", f"Collected data into a hidden file and uploaded it ({sent})")
+            interactive = name in SHELLS and cmdline.strip() in STDIN_SHELLS and path != sample
+            if interactive and ev.get("ppid") in online:
+                chain("shell_network", f"Handed a network connection an interactive shell ({cmdline[:60]})")
+            stdin_shell = stdin_shell or interactive
+            if KERNEL_THREAD.match(cmdline or _argv0(raw)):
+                chain("masquerade", f"Ran {path} disguised as a kernel thread ({cmdline[:40]})")
+            if _installs_autostart(name, cmdline):
+                persistence = True
+                add("persistence", f"Set up autostart: {cmdline[:160]}")
+                if downloaded:
+                    chain("download_persist", f"Downloaded a file, then set up autostart ({cmdline[:80]})")
+            if name in PACKAGE_MANAGERS or ev.get("ppid") in packaging:
+                # apt and dpkg run the distribution's hooks and maintainer scripts (systemctl, sh -c ...): their
+                # tools are the package's, not the sample's. Their files, network and autostart still count
+                packaging.add(ev.get("pid"))
+            elif name in SUSPICIOUS_EXEC and name not in tools:
+                tools.add(name)
+                add("suspicious", f"Ran {name}: {cmdline[:160]}")
+            elif name in SHELLS and ev.get("ppid") not in ("unknown", None) and kind != "deb" and "shell" not in tools:
+                tools.add("shell")
                 add("suspicious", f"Spawned a shell: {ev.get('cmdline', '')[:160]}")
         elif etype == "network" and ev.get("action") == "connect":
             ip = ev.get("dst_ip", "")
@@ -187,16 +340,29 @@ def analyse(events, kind="", fake_ips=()):
                 dest = f"{ip}:{ev.get('dst_port', '?')}"
                 public_dests.add(dest)
                 add("network", f"Connected to {dest} ({ev.get('process_name', '?')})")
+                went_online(ev.get("pid"))
+                if ev.get("process_name") in SHELLS:
+                    chain("shell_network", f"A shell ({ev['process_name']}) connected to {dest}: a reverse shell")
+                if took_secrets:
+                    chain("exfiltration", f"Read sensitive files, then connected to {dest}")
 
+    if stdin_shell and tools & {"curl", "wget", "base64"}:
+        how = " and ".join(sorted(tools & {"curl", "wget", "base64"}))
+        chain("pipe_to_shell", f"Fed code from {how} straight into a shell")
+    deleted = [r for r in reasons if r["kind"] == "suspicious" and r["text"].startswith("Deleted ")]
+    if len(deleted) >= MASS_DELETE:
+        chain("mass_delete", f"Deleted {len(deleted)} of the user's files and folders")
     return {
         "network_alerts": len(public_dests),
         "persistence_detected": persistence,
         "syscall_alerts": suspicious,
+        "behaviour_chains": sum(k not in STRONG_CHAINS for k in chains),
+        "strong_chains": sum(k in STRONG_CHAINS for k in chains),
         "reasons": reasons,
     }
 
 
-def _windows_event(ev, etype, low, add, created):
+def _windows_event(ev, etype, low, add, created, tools):
     """Scores one Procmon event; True when it set up persistence."""
     if ev.get("result") and not (etype == "file" and ev["result"] == "ACCESS DENIED" and _has(low, WIN_SENSITIVE)):
         return False
@@ -220,9 +386,78 @@ def _windows_event(ev, etype, low, add, created):
             add("suspicious", f"Deleted {path}")
     elif etype == "process" and ev.get("action") == "execute":
         name = low.rsplit("\\", 1)[-1]
-        if name in LOLBINS:
-            add("suspicious", f"Ran {name}: {ev.get('cmdline', '')[:160]}")
+        cmdline = ev.get("cmdline", "")
+        if _installs_autostart(name, cmdline):
+            add("persistence", f"Set up autostart: {cmdline[:160]}")
+            return True
+        if name in LOLBINS and name not in tools:
+            tools.add(name)
+            add("suspicious", f"Ran {name}: {cmdline[:160]}")
     return False
+
+
+def _hidden(path):
+    return os.path.basename(path).startswith(".") or path.startswith(VOLATILE)
+
+
+def _uploads(cmdline):
+    """The local file curl or wget sends (-d @f, --data-binary @f, -F x=@f, -T f, --post-file=f), normalised."""
+    m = UPLOAD.search(cmdline)
+    sent = m and (m.group(1) or m.group(2))
+    return posixpath.normpath(sent) if sent else ""
+
+
+def _fetches(low, cmdline):
+    """A Windows download tool given a URL and a file to save it to."""
+    name, words = low.rsplit("\\", 1)[-1], cmdline.lower()
+    if "http://" not in words and "https://" not in words:
+        return False
+    if name == "bitsadmin.exe":
+        return "/transfer" in words or "/addfile" in words
+    if name == "certutil.exe":
+        return "-urlcache" in words or "/urlcache" in words
+    return name == "curl.exe" and (" -o" in words or "--output" in words)
+
+
+def _made(path, created):
+    """True when the sample made this file or one of the folders it sits in (tidying its own install)."""
+    while path not in ("", "/"):
+        if path in created:
+            return True
+        path = path.rsplit("/", 1)[0]
+    return False
+
+
+def _installs_autostart(name, cmdline):
+    """Programs that set up autostart through a service rather than by writing the file themselves: the cron
+    daemon, systemd and the Windows Task Scheduler and service manager write it, outside the traced tree."""
+    words = cmdline.lower().split()
+    if name == "crontab":
+        return not ({"-l", "-r"} & set(words))  # installs a table (from a file or stdin), not lists or removes one
+    if name == "systemctl":
+        return "enable" in words
+    if name in ("schtasks.exe", "schtasks"):
+        return "/create" in words
+    if name in ("sc.exe", "sc"):
+        return "create" in words or "config" in words
+    return name == "at"
+
+
+def _raw_mode(raw):
+    m = re.search(r",\s*(0[0-7]+)\)", raw)
+    return m.group(1) if m else ""
+
+
+def _argv0(raw):
+    m = re.search(r'execve\("[^"]*", \["((?:[^"\\]|\\.)*)"', raw)
+    return m.group(1) if m else ""
+
+
+def _executable(mode):
+    try:
+        return int(mode, 8) & 0o111 != 0
+    except ValueError:
+        return False
 
 
 def _has(low, needles):

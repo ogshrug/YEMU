@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Scoring
+- Calibrated against a corpus of 57 real traces recorded on the Linux and Windows VMs (`tests/corpus`): real installers and tools (Zoom, Firefox, Git, 7-Zip, Notepad++, PuTTY, WinMerge, Rufus, Sysinternals, rustup, Docker, nvm, uv, Deno, Oh My Zsh, Debian packages), benign scripts, and imitations of common malware techniques. All 57 get their expected verdict, and a test keeps it that way. Before, 13 benign programs were suspicious or worse and 7 malware imitations weren't malicious.
+- Behaviour chains: combinations benign software rarely shows score +45 each (downloaded and ran a file, ran a hidden file, deleted itself, downloaded then set up autostart, hid an autostart file, piped a download into a shell, wiped shell history, uploaded a hidden file it made, ran a script from a URL). Decisive ones score +60 (reverse shell, credentials read then sent, SSH key planted, mass deletion, files replaced by encrypted copies, running under a kernel thread's name). Windows has the same chains: BITS and certutil downloads, `rundll32` and `regsvr32` on downloaded or hidden files, Squiblydoo, hidden Startup scripts, browser data read then sent.
+- New weights: public connection 30 to 15, persistence 10 to 20, intel network hit 40 to 60. YARA scores by the square of the surest rule's confidence, up to +80: a confident malware-family rule (rated 90) gives +65, and YEMU's loose built-in heuristics count for less (Anti_Debug: +7). Weights left at the old defaults move to the new ones; weights you changed are kept (`[scoring].weights_version`).
+- A sample whose hash is on an abuse.ch list but which is validly signed (Authenticode, checked in the clean Windows guest before it runs) is reported but scores +15, not +70. ThreatFox lists the real, signed PuTTY because ClickFix campaigns ship it.
+- `yemu calibrate export <id> --expect ...` adds an analysis to a corpus; `yemu calibrate run [dir] [--search]` scores it and searches for better weights.
+
+### Fixes
+- The YARA CLI prints numeric meta as `score =25`, which was read as unrated (75), so YEMU's loose built-in rules counted fully: this is why the Zoom installer was suspicious. Built-in rules' matches in memory are no longer scored either; they fire on many installers' unpacked code.
+- No longer counted against a sample: `sudo` and `unix_chkpwd` reading `/etc/shadow` to check a password, the apt cache, `apt` and `dpkg` hooks starting services, QEMU's site-local IPv6 DNS (`fec0::3`), deleting files in folders the sample made, `chmod`, YEMU's own launcher, and persistence counted a second time as a suspicious action.
+- On a Windows host, Linux guest paths were normalised with Windows rules, so a relative path (`./.bot`) didn't match its file.
+- Procmon attribute changes (`SetBasicInformationFile`) are parsed, so a file hidden from .NET or PowerShell is seen, not only one hidden with `attrib +h`.
+
 ## 0.9.8 (2026-12-10)
 
 ### Changes

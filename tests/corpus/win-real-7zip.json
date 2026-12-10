@@ -1,0 +1,31 @@
+{
+ "expect": [
+  "clean"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": false,
+  "signed": false
+ },
+ "kind": "windows",
+ "name": "win-real-7zip",
+ "note": "7-Zip 26.06 installer (7-zip.org)",
+ "sample": "7z2606-x64.exe",
+ "yara": [],
+ "events": [
+  {"type": "process"},
+  {"action": "execute", "cmdline": "\"C:\\yemu-f1367b6d\\7z2606-x64.exe\"", "path": "7z2606-x64.exe", "pid": "6024", "ppid": "1476", "process_name": "7z2606-x64.exe", "raw": "Process Start 7z2606-x64.exe", "type": "process"},
+  {"action": "open", "cmdline": "\"C:\\yemu-f1367b6d\\7z2606-x64.exe\"", "path": "C:\\Windows\\Prefetch\\7Z2606-X64.EXE-51338EC4.pf", "pid": "6024", "ppid": "1476", "process_name": "7z2606-x64.exe", "raw": "CreateFile C:\\Windows\\Prefetch\\7Z2606-X64.EXE-51338EC4.pf Desired Access: Generic Read, Disposition: Open, Options: Synchronous IO Non-Alert, Attributes: n/a, ShareMode: None, AllocationSize: n/a", "result": "NAME NOT FOUND", "type": "file"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/connecttest.txt", "source": "fakenet", "type": "network"}
+ ]
+}

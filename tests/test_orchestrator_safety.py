@@ -172,7 +172,7 @@ def test_heuristics():
     f = heuristics.analyse(events)
     assert f["network_alerts"] == 1  # only the public address counts
     assert f["persistence_detected"] is True
-    assert f["syscall_alerts"] == 3  # shadow, bashrc, wget; a plain library open is not suspicious
+    assert f["syscall_alerts"] == 2  # shadow, wget (bashrc is persistence, scored on its own); a library open is not
     assert heuristics.analyse([e for e in events[:1]])["syscall_alerts"] == 0
 
 

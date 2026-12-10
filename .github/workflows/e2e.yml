@@ -60,7 +60,7 @@ jobs:
       - name: Detonate
         run: |
           $RUN ".venv/bin/yemu analyze tests/e2e/dropper.sh --backend ${{ matrix.backend }} --vm e2e --json" \
-            > result.json
+            > result.json || [ $? -eq 3 ]  # 3: the malicious verdict this sample should get
           .venv/bin/python tests/e2e/check.py < result.json
       - name: Delete the VM
         if: always()

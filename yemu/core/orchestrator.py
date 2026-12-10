@@ -189,6 +189,7 @@ class _Run:
         self.fakenet = False  # the fake internet is answering in the guest
         self.fakenet_log = f"{self.workdir}/fakenet.log"
         self.windows = None  # a WindowsGuest when the VM runs Windows
+        self.signer = ""  # who validly signed the sample (Authenticode, checked in the clean guest before it ran)
         self.attempts: list[dict] = []  # Windows: connection attempts seen by the firewall audit
         self.relay = None  # Windows on QEMU with [fakenet].relay_proxy: the host side of the real-internet relay
         self.relay_task = None
@@ -911,9 +912,13 @@ class Orchestrator:
             return
         findings["intel_matches"] = matches
         findings["intel_network"] = sum(m["kind"] not in ("sha256", "md5") for m in matches)
-        findings["intel_sample"] = any(m["kind"] in ("sha256", "md5") for m in matches)
+        listed = any(m["kind"] in ("sha256", "md5") for m in matches)
+        # a validly signed file is listed when a campaign ships a real tool with its payload (ClickFix ships the
+        # real PuTTY): still reported, scored as threat_intel_signed instead of as known malware
+        findings["intel_sample"] = listed and not run.signer
+        findings["intel_signed"] = listed and bool(run.signer)
         for m in matches:
-            text = threat_intel.describe(m)
+            text = threat_intel.describe(m, run.signer)
             findings["reasons"].append({"kind": "intel", "text": text})
             self._notify_ui(f"Threat intelligence: {text}", "WARN")
 

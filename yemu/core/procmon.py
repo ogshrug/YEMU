@@ -16,6 +16,7 @@ CHILD = re.compile(r"PID: (\d+), Command line: (.*)$")
 START = re.compile(r"Parent PID: (\d+), Command line: (.*?)(?:, Current directory: |$)")
 RENAMED = re.compile(r"FileName: (.*?)(?:, |$)")
 REG_DATA = re.compile(r"Data: (.*)$")
+HIDDEN_ATTR = re.compile(r"FileAttributes: ([A-Z]*[HS][A-Z]*)\b")
 
 
 def _epoch(time_of_day, day):
@@ -104,6 +105,8 @@ def parse_procmon_csv(lines, sample_path, day=None):
                 add(base, "file", "open", path)
         elif op == "WriteFile":
             add(base, "file", "write", path)
+        elif op == "SetBasicInformationFile" and (m := HIDDEN_ATTR.search(detail)):
+            add(base, "file", "hide", path, attributes=m.group(1))  # made hidden or system (Explorer won't show it)
         elif op.startswith("SetDispositionInformation") and ("Delete: True" in detail or "DELETE" in detail):
             add(base, "file", "delete", path)
         elif op.startswith("SetRenameInformation"):
