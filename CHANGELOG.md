@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Build
+- Dependabot now updates `pyproject.toml` only. From `packaging/` it can't see the project's dependencies and regenerated the release lock file without them (#34, closed). The lock file is refreshed with the `uv` commands in `packaging/build-requirements.in`, and a test fails if it misses any dependency.
+
 ## 0.9.15 (2026-12-10)
 
 ### Security and reliability fixes (from an audit of the whole app)
