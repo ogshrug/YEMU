@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.22 (2026-12-11)
 
 ### Privacy page in the installer
 - The Windows installer shows what YEMU downloads (it collects nothing about you) and has a checkbox each for the update check, rule downloads and abuse.ch lists, all on by default. The choices are written to `install-defaults.toml` next to the program as starting values for every user; each user's `config.toml` and Settings still override them, and `yemu config --init` keeps them. Silent installs: `/MERGETASKS="!updatecheck,!rulesupdate,!intelupdate"`.
