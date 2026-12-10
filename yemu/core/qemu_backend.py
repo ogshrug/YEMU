@@ -41,6 +41,7 @@ from yemu.core.vm_backend import (
 HOST = "127.0.0.1"
 # guest port the host-side internet relay connects into (yemu/core/relay.py); forwarded from 127.0.0.1 only
 RELAY_GUEST_PORT = 65000
+CLONE_SUFFIX = ".clone"  # <vm>.clone<n>: the throwaway copies parallel analyses run on
 # QMP and the guest agent take no password, so where the host can, they listen on unix sockets in a private
 # folder rather than on loopback TCP, which any local process (or a NAT guest, via 10.0.2.2) can reach
 WINDOWS_WHPX_CPU = "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+xsave,+avx,+aes,+pclmulqdq,-svm"
@@ -120,6 +121,7 @@ class QemuBackend(VMBackend):
         self.qemu_system = find_binary("qemu-system-x86_64", self.bin_dir)
         self.qemu_img = find_binary("qemu-img", self.bin_dir)
         self._accel = None
+        self._export_lock = asyncio.Lock()  # one snapshot export at a time in this process
 
     # --- helpers ---
     def available(self):
@@ -339,7 +341,11 @@ class QemuBackend(VMBackend):
         root = self._root()
         if not root.is_dir():
             return []
-        return sorted(d.name for d in root.iterdir() if (d / "vm.json").is_file())
+        return sorted(
+            d.name
+            for d in root.iterdir()
+            if (d / "vm.json").is_file() and not (self._load(d.name) or {}).get("clone_of")
+        )
 
     def list_snapshots(self, vm_name):
         vm = self._load(vm_name)
@@ -441,9 +447,89 @@ class QemuBackend(VMBackend):
         self._clear_run(vm_name, state)
         return True
 
+    # --- clones: more than one analysis of a VM at a time ---
+    supports_clones = True
+
+    def _clone_name(self, vm_name, slot):
+        return f"{vm_name}{CLONE_SUFFIX}{int(slot)}"
+
+    async def _snapshot_stamp(self, disk, snapshot_name):
+        """Identifies one snapshot: a snapshot taken again under the same name gets a new stamp."""
+        info = json.loads(await self._run_tool(self.qemu_img, "info", "-U", "--output=json", disk))
+        for s in info.get("snapshots", []):
+            if s.get("name") == snapshot_name:
+                return f"{s.get('date-sec', 0)}-{s.get('date-nsec', 0)}-{s.get('id', '')}"
+        raise RuntimeError(f"snapshot '{snapshot_name}' not found")
+
+    async def _base_image(self, vm, snapshot_name):
+        """The snapshot exported to its own read-only qcow2, which clones' disks build on (made once per
+        snapshot; a new snapshot gets a new file, so clones still running on the old one keep working)."""
+        stamp = await self._snapshot_stamp(vm["disk_path"], snapshot_name)
+        base = Path(vm["disk_path"]).with_name(f"base-{snapshot_name}-{stamp}.qcow2")
+        async with self._export_lock:
+            if base.is_file():
+                return base
+            self._notify_ui(f"Exporting snapshot '{snapshot_name}' for parallel runs (once per snapshot)...")
+            part = base.with_name(f"{base.name}.{os.getpid()}.part")  # another process may export too
+            part.unlink(missing_ok=True)
+            # -U: the VM itself may be running an analysis; a snapshot's clusters don't change while it exists
+            await self._run_tool(
+                self.qemu_img, "convert", "-U", "-O", "qcow2", "-l", f"snapshot.name={snapshot_name}",
+                vm["disk_path"], str(part), timeout=3600,
+            )  # fmt: skip
+            os.replace(part, base)
+        for old in base.parent.glob(f"base-{snapshot_name}-*.qcow2"):
+            if old != base:
+                try:  # still open by a running clone on Windows: it goes next time
+                    old.unlink()
+                except OSError:
+                    pass
+        return base
+
+    async def _new_overlay(self, clone, base):
+        disk = Path(clone["disk_path"])
+        disk.unlink(missing_ok=True)
+        await self._run_tool(self.qemu_img, "create", "-q", "-f", "qcow2", "-b", str(base), "-F", "qcow2", str(disk))
+
+    async def prepare_clone(self, vm_name, slot, snapshot_name="clean-baseline"):
+        vm = self._require(vm_name)
+        if vm.get("clone_of"):
+            raise ValueError(f"{vm_name} is itself a clone")
+        name = self._clone_name(vm_name, slot)
+        existing = self._load(name)
+        if existing is not None and existing.get("clone_of") != vm_name:
+            raise RuntimeError(f"A VM named {name} already exists; rename it to run {vm_name} in parallel.")
+        await self.stop_vm(name)  # left over from a run that was killed
+        base = await self._base_image(vm, snapshot_name)
+        media = ("iso_path", "cloud_init_path", "windows_auto_path", "virtio_win_path")
+        clone = {k: v for k, v in vm.items() if k not in media}
+        clone.update(
+            name=name,
+            clone_of=vm_name,
+            disk_path=str(self._vm_dir(name) / "disk.qcow2"),
+            # analysis clones never get the NAT network, whatever the VM was last switched to
+            network_mode="none" if vm.get("network_mode") == "none" else "restricted",
+        )
+        self._save(name, clone)
+        await self._new_overlay(clone, base)
+        return name
+
+    async def discard_clone(self, clone_name):
+        vm = self._load(clone_name)
+        if vm is None or not vm.get("clone_of"):
+            return
+        await self.stop_vm(clone_name)
+        shutil.rmtree(self._vm_dir(clone_name), ignore_errors=True)
+
     async def revert_to_snapshot(self, vm_name, snapshot_name="clean-baseline"):
         vm = self._require(vm_name)
         await self.stop_vm(vm_name)
+        if vm.get("clone_of"):  # a fresh disk on the snapshot's export
+            try:
+                await self._new_overlay(vm, await self._base_image(self._require(vm["clone_of"]), snapshot_name))
+                return True
+            except RuntimeError as e:
+                raise RuntimeError(f"Failed to revert to snapshot: {e}") from e
         try:
             await self._run_tool(self.qemu_img, "snapshot", "-a", snapshot_name, vm["disk_path"])
             return True
@@ -587,6 +673,9 @@ class QemuBackend(VMBackend):
         """False (and nothing removed) if there is no such VM."""
         if self._load(vm_name) is None:
             return False
+        for name in os.listdir(self._root()):  # clones left behind by runs that were killed
+            if name.startswith(vm_name + CLONE_SUFFIX) and (self._load(name) or {}).get("clone_of") == vm_name:
+                await self.discard_clone(name)
         await self.stop_vm(vm_name)
         shutil.rmtree(self._vm_dir(vm_name), ignore_errors=True)
         return True

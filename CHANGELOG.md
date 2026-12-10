@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Parallel analyses
+- A VM that's busy with an analysis can run more at once on the QEMU backend: each extra run gets a throwaway clone (a qcow2 overlay on a read-only export of the snapshot, restricted network, its own ports), deleted afterwards. `[analysis].parallel` (default 1, up to 16) sets how many; runs from other `yemu` processes and the desktop app share the slots.
+- `yemu analyze a b c --jobs N` analyses several samples, N at a time, and prints each verdict. The exit code is the worst one (1 couldn't start, 4 failed, 3 malicious).
+- Analyses are recorded under the VM's own name, not the clone's. Clones are hidden from `yemu vm list`, and deleting a VM removes clones a killed run left behind.
+- Verified on WHPX: two analyses of `ubuntu-clean` overlapped (one on the VM, one on `ubuntu-clean.clone1`) and both finished in 48 seconds, including the one-time snapshot export.
+
 ## 0.9.11 (2026-12-10)
 
 ### Static analysis
