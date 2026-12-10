@@ -361,6 +361,48 @@ def cmd_update(args, cfg):
     return rc
 
 
+def cmd_intel_status(args, cfg):
+    from yemu.core import threat_intel
+
+    icfg = cfg["intel"]
+    print(f"Threat intelligence (abuse.ch): {'on' if icfg['enabled'] else 'off ([intel].enabled)'}")
+    for f in threat_intel.feed_status(icfg):
+        note = f" - {f['blocked']}" if f["blocked"] else ""
+        print(f"  {f['name']:<14} {f['count']:>7} indicators, updated {threat_intel.age_text(f['updated'])}{note}")
+    if not threat_intel.auth_key(icfg):
+        print("Get a free Auth-Key at https://auth.abuse.ch and set [intel].auth_key (or YEMU_ABUSECH_KEY).")
+    return 0
+
+
+def cmd_intel_update(args, cfg):
+    from yemu.core import threat_intel
+
+    result = threat_intel.update(cfg["intel"], progress=lambda msg: print(msg, file=sys.stderr))
+    for name, count in result["updated"]:
+        print(f"  {name}: {count} indicators")
+    for name, why in result["failed"]:
+        print(f"  {name}: not updated, {why}", file=sys.stderr)
+    return 0 if result["updated"] or not result["failed"] else 1
+
+
+def cmd_intel_lookup(args, cfg):
+    from yemu.core import threat_intel
+
+    index = threat_intel.IntelIndex(cfg["intel"])
+    if not len(index):
+        print("No lists downloaded yet: run `yemu intel update`.", file=sys.stderr)
+        return 1
+    found = False
+    for value in args.indicators:
+        for m in index.lookup(value):
+            found = True
+            what = " / ".join(x for x in (m["malware"], m["threat"]) if x) or "listed"
+            print(f"{value}: {what} ({m['source']}{', last seen ' + m['seen'] if m.get('seen') else ''})")
+        if not index.lookup(value):
+            print(f"{value}: not on any list")
+    return 0 if found else 2
+
+
 def cmd_paths(args, cfg):
     for name, value in paths.summary().items():
         print(f"{name:<14} {value}")
@@ -548,7 +590,7 @@ def build_parser():
     p.add_argument("name")
     p.add_argument("--backend", choices=BACKENDS)
     p.set_defaults(func=cmd_vm_stop)
-    p = vm_sub.add_parser("delete", help="delete a VM and its disk (qemu backend)")
+    p = vm_sub.add_parser("delete", help="delete a VM and the disks YEMU made for it")
     p.add_argument("name")
     p.add_argument("--yes", action="store_true")
     p.add_argument("--backend", choices=BACKENDS)
@@ -561,6 +603,14 @@ def build_parser():
     p.add_argument("--branch", help="with --repo: branch to sync")
     p.add_argument("--ref", help="with --package/--repo: pin a release tag / commit")
     p.set_defaults(func=cmd_sync_rules, parser=p)
+
+    intel = sub.add_parser("intel", help="known-bad IPs, domains, URLs and hashes from abuse.ch (matched locally)")
+    intel_sub = intel.add_subparsers(dest="intel_command", required=True)
+    intel_sub.add_parser("status", help="show the downloaded lists").set_defaults(func=cmd_intel_status)
+    intel_sub.add_parser("update", help="download the lists now").set_defaults(func=cmd_intel_update)
+    p = intel_sub.add_parser("lookup", help="check IPs, domains, URLs or hashes against the downloaded lists")
+    p.add_argument("indicators", nargs="+")
+    p.set_defaults(func=cmd_intel_lookup)
 
     p = sub.add_parser("update", help="check for / install YEMU and YARA rule updates")
     p.add_argument(
