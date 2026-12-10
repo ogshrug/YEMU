@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.24 (2026-12-11)
 
 ### The emu logo
 - YEMU has a logo: an emu whose head is the Y. The sidebar shows it next to the wordmark, in ink on light themes and sand on dark ones.
