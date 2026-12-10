@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.5 (2026-12-10)
 
 ### Security
 - Parsers of untrusted data run in a separate, locked-down process: the YARA static scan of the sample (libyara's PE, ELF and .NET modules parse the sample itself), the strace archive, the Procmon log and the packet capture. The worker opens its files, then limits itself before reading any untrusted data: memory, CPU time and file size, and no child processes; on Linux also no new privileges, no new files or sockets, and never root; on Windows a job object and Low integrity, so it can't write to the user's files. Results come back as JSON. New `[analysis]` settings: `isolate_parsers` (default `true`), `parser_timeout` and `parser_memory_mb`. A parse adds about 0.3 s.
