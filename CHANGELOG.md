@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.12 (2026-12-10)
 
 ### Export
 - `yemu export <id> --format html|stix|misp|json|pdf`, and an Export menu on the report page.
