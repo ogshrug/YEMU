@@ -1,10 +1,10 @@
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
-from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QMessageBox, QPlainTextEdit, QProgressBar, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QPlainTextEdit, QProgressBar, QVBoxLayout
 
 from yemu import __version__
 from yemu.core import updates
-from yemu.gui.widgets import button, label, page_header
+from yemu.gui.widgets import MessageBox, button, label, page_header
 
 
 class UpdateDialog(QDialog):
@@ -109,7 +109,7 @@ class UpdateDialog(QDialog):
             self.primary.setText("Downloaded")
             return
         if self.ctx.analysis_running:
-            QMessageBox.information(
+            MessageBox.information(
                 self, "YEMU", f"The installer is ready at {path}. Run it when the current analysis has finished."
             )
             self.accept()
@@ -120,4 +120,4 @@ class UpdateDialog(QDialog):
     def _failed(self, error):
         self.bar.hide()
         self.primary.setEnabled(True)
-        QMessageBox.warning(self, "YEMU", f"Update failed: {error}")
+        MessageBox.warning(self, "YEMU", f"Update failed: {error}")

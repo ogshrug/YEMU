@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLineEdit,
     QMenu,
-    QMessageBox,
     QPlainTextEdit,
     QTableView,
     QTabWidget,
@@ -28,6 +27,7 @@ from PySide6.QtWidgets import (
 from yemu.core.report_model import build_report, static_rows
 from yemu.gui import theme
 from yemu.gui.widgets import (
+    MessageBox,
     ScoreGauge,
     StatCard,
     VerdictBadge,
@@ -364,7 +364,7 @@ class ReportPage(QWidget):
             fetch(),
             lambda result: self._show(result) if self._requested == analysis_id else None,
             lambda e: (
-                QMessageBox.warning(self, "YEMU", f"Could not load analysis #{analysis_id}: {e}")
+                MessageBox.warning(self, "YEMU", f"Could not load analysis #{analysis_id}: {e}")
                 if self._requested == analysis_id
                 else None
             ),
@@ -400,7 +400,7 @@ class ReportPage(QWidget):
     def _show(self, result):
         details, events, report, raw_text = result
         if not details:
-            QMessageBox.warning(self, "YEMU", "That analysis no longer exists.")
+            MessageBox.warning(self, "YEMU", "That analysis no longer exists.")
             self.back.emit()
             return
         self.raw = (details, events)
@@ -646,7 +646,7 @@ class ReportPage(QWidget):
 
         def failed(e):
             self.export_json.setEnabled(True)
-            QMessageBox.warning(self, "YEMU", f"Export failed: {e}")
+            MessageBox.warning(self, "YEMU", f"Export failed: {e}")
 
         self.ctx.bridge.call_sync(export.write, self.report, fmt, path, on_result=done, on_error=failed)
 
@@ -669,6 +669,6 @@ class ReportPage(QWidget):
 
         def failed(e):
             self.export_pdf.setEnabled(True)
-            QMessageBox.warning(self, "YEMU", f"PDF export failed: {e}")
+            MessageBox.warning(self, "YEMU", f"PDF export failed: {e}")
 
         self.ctx.bridge.call_sync(PDFGenerator(path).generate, details, events, on_result=done, on_error=failed)

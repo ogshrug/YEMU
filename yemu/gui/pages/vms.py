@@ -21,7 +21,7 @@ from yemu.core.provisioning import provision_vm
 from yemu.core.vm_backend import VM_NAME_RULE, valid_vm_name
 from yemu.core.vm_catalog import CATALOG
 from yemu.gui import theme
-from yemu.gui.widgets import EmptyState, LogView, button, card, label, page_header
+from yemu.gui.widgets import EmptyState, LogView, MessageBox, button, card, label, page_header
 
 # palette token per VM state
 STATE_COLORS = {"running": "ok", "stopped": "muted", "unknown": "muted"}
@@ -115,7 +115,7 @@ class CreateVMDialog(QDialog):
     def _create(self):
         name = self.name.text().strip()
         if not valid_vm_name(name):
-            QMessageBox.warning(self, "YEMU", VM_NAME_RULE)
+            MessageBox.warning(self, "YEMU", VM_NAME_RULE)
             return
         self.running = True
         for w in (self.name, self.distro, self.desktop, self.debloat, self.ram, self.cpus, self.disk, self.create_btn):
@@ -340,7 +340,7 @@ class VMsPage(QWidget):
         self.ctx.bridge.call(
             actions[action](),
             lambda _: self.refresh(),
-            lambda e: QMessageBox.warning(self, "YEMU", f"{action.capitalize()} failed: {e}"),
+            lambda e: MessageBox.warning(self, "YEMU", f"{action.capitalize()} failed: {e}"),
         )
 
     def _delete(self):
@@ -348,18 +348,18 @@ class VMsPage(QWidget):
         if not name:
             return
         if (
-            QMessageBox.question(self, "Delete VM", f"Delete '{name}' and its disk? This cannot be undone.")
+            MessageBox.question(self, "Delete VM", f"Delete '{name}' and its disk? This cannot be undone.")
             != QMessageBox.StandardButton.Yes
         ):
             return
 
         def done(deleted):
             if not deleted:
-                QMessageBox.warning(self, "YEMU", f"'{name}' no longer exists.")
+                MessageBox.warning(self, "YEMU", f"'{name}' no longer exists.")
             self.refresh()
 
         def failed(e):
-            QMessageBox.warning(self, "YEMU", f"Delete failed: {e}")
+            MessageBox.warning(self, "YEMU", f"Delete failed: {e}")
             self.refresh()
 
         self.ctx.bridge.call(self.ctx.backend.delete_vm(name), done, failed)

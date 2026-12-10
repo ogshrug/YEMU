@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import secrets
@@ -13,6 +14,18 @@ from yemu.core.qemu_tools import NO_WINDOW
 from yemu.core.vm_catalog import ANALYST, CATALOG, provision_script
 
 
+class DownloadError(Exception):
+    """A download that does not match its pinned SHA-256."""
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 class VMProvisioner:
     DISTROS = {
         "ubuntu": "https://releases.ubuntu.com/24.04/ubuntu-24.04.1-live-server-amd64.iso",
@@ -25,12 +38,30 @@ class VMProvisioner:
 
     CLOUD_IMAGES = {key: d.image_url for key, d in CATALOG.items()}
 
-    VIRTIO_WIN_URL = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso"
+    VIRTIO_WIN_URL = (
+        "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/"
+        "virtio-win-0.1.302-1/virtio-win-0.1.302.iso"
+    )
+    # Sysinternals only publishes the latest Process Monitor, under one URL
     PROCMON_URL = "https://download.sysinternals.com/files/ProcessMonitor.zip"
-    # the guest's yara must load rules compiled by the host's yara-python, so the versions match
     PYTHON_EMBED_URL = "https://www.python.org/ftp/python/3.13.9/python-3.13.9-embed-amd64.zip"
-    VC_REDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+    # Microsoft's permanent link for one build (aka.ms/vs/17/release/vc_redist.x64.exe moves with each release)
+    VC_REDIST_URL = (
+        "https://download.visualstudio.microsoft.com/download/pr/3d45ef10-4d79-4d96-ba6f-3b0615ee9602/"
+        "CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe"
+    )
+    # the guest's yara must load rules compiled by the host's yara-python, so the versions match
     YARA_WIN_URL = "https://github.com/VirusTotal/yara/releases/download/v4.5.4/yara-v4.5.4-2355-win64.zip"
+    # SHA-256 of every tool that runs in a Windows guest, checked before it is used (scripts/check_guest_pins.py
+    # checks them weekly). Microsoft replaces ProcessMonitor.zip in place, so a new Process Monitor is refused
+    # until YEMU pins it.
+    PINNED = {
+        VIRTIO_WIN_URL: "303f7ae40dad495d6ae474fdc571df58958a4dbc5c37a522d80f9a203867949d",
+        PROCMON_URL: "aa4f217c0a6f9e9021050b51eb289eb11280ec5a5a1ee9816b40935489f38def",
+        PYTHON_EMBED_URL: "91d828c2da3a029b41699e918674a0cb379c02cf20dab9c501306885f837402a",
+        VC_REDIST_URL: "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
+        YARA_WIN_URL: "1981616eddb144d37a5e2b1f27ad80ca436af4bb0c04ed58e959f5fcd045cc00",
+    }
 
     def __init__(self, download_dir=None):
         download_dir = str(download_dir or paths.images_dir())
@@ -43,10 +74,13 @@ class VMProvisioner:
         if not filename:
             filename = os.path.basename(url)
         target_path = os.path.join(self.download_dir, filename)
+        pinned = self.PINNED.get(url)
 
         if os.path.exists(target_path):
-            self.logger.info(f"File {filename} already exists.")
-            return target_path
+            if not pinned or _sha256(target_path) == pinned:
+                self.logger.info(f"File {filename} already exists.")
+                return target_path
+            self.logger.info(f"The cached {filename} is not the pinned version; downloading it again.")
 
         # Download to .part and rename, so an interrupted download is never mistaken for a complete one
         part_path = target_path + ".part"
@@ -56,12 +90,19 @@ class VMProvisioner:
                 response.raise_for_status()
                 total = int(response.headers.get("content-length", 0))
                 done = 0
+                digest = hashlib.sha256()
                 with open(part_path, 'wb') as f:
                     for chunk in response.iter_content(chunk_size=1024 * 1024):
                         f.write(chunk)
+                        digest.update(chunk)
                         done += len(chunk)
                         if progress_callback:
                             progress_callback(done, total)
+            if pinned and digest.hexdigest() != pinned:
+                raise DownloadError(
+                    f"{filename} from {url} is not the file YEMU expects (SHA-256 {digest.hexdigest()}, expected "
+                    f"{pinned}). It may have been updated upstream: a newer YEMU will pin the new version."
+                )
             os.replace(part_path, target_path)
             self.logger.info(f"Downloaded {target_path}")
         except Exception as e:

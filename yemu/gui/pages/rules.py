@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from yemu import paths
 from yemu.gui import theme
-from yemu.gui.widgets import button, card, label, page_header
+from yemu.gui.widgets import MessageBox, button, card, label, page_header
 
 try:
     import yara
@@ -228,7 +228,7 @@ class RulesPage(QWidget):
         if not self.dirty:
             return True
         return (
-            QMessageBox.question(self, "Unsaved changes", "Discard unsaved changes to this rule?")
+            MessageBox.question(self, "Unsaved changes", "Discard unsaved changes to this rule?")
             == QMessageBox.StandardButton.Yes
         )
 
@@ -284,7 +284,7 @@ class RulesPage(QWidget):
             name += ".yar"
         path = self._custom_dir() / name
         if path.exists():
-            QMessageBox.warning(self, "YEMU", f"{name} already exists.")
+            MessageBox.warning(self, "YEMU", f"{name} already exists.")
             return
         stem = re.sub(r"\W", "_", path.stem)
         path.write_text(
@@ -336,7 +336,7 @@ class RulesPage(QWidget):
         err = self._compile_error()
         if (
             err
-            and QMessageBox.question(
+            and MessageBox.question(
                 self,
                 "Rule does not compile",
                 f"{err}\n\nSave anyway? Rules that fail to compile are skipped during analysis.",
@@ -388,7 +388,7 @@ class RulesPage(QWidget):
         def failed(e):
             self.sync_btn.setEnabled(True)
             self.sync_bar.hide()
-            QMessageBox.warning(self, "YEMU", f"Rule sync failed: {e}")
+            MessageBox.warning(self, "YEMU", f"Rule sync failed: {e}")
 
         if self.ctx.rules_syncing:
             self.status.setText("A rule update is already running.")

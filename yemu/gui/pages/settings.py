@@ -26,7 +26,7 @@ from yemu import __version__, paths
 from yemu import config as yemu_config
 from yemu.core.vm_backend import BACKENDS
 from yemu.core.yara_sync import RuleSyncError, describe_source, syncs_from_config
-from yemu.gui.widgets import button, card, label, page_header, show_status
+from yemu.gui.widgets import MessageBox, button, card, label, page_header, show_status
 
 RULE_SOURCES = [
     ("YARA Forge core (recommended)", "forge:core"),
@@ -429,7 +429,7 @@ class SettingsPage(QWidget):
         try:
             syncs_from_config({**self.ctx.config["rules"], "sources": [*self.sources, entry]})
         except RuleSyncError as e:
-            QMessageBox.warning(self, "YEMU", f"Cannot add this rule source. {e}")
+            MessageBox.warning(self, "YEMU", f"Cannot add this rule source. {e}")
             return
         self.sources.append(entry)
         self._show_sources()
@@ -443,9 +443,9 @@ class SettingsPage(QWidget):
     def _check_now(self):
         def done(release, error):
             if error:
-                QMessageBox.warning(self, "YEMU", f"Could not check for updates: {error}")
+                MessageBox.warning(self, "YEMU", f"Could not check for updates: {error}")
             elif not release:
-                QMessageBox.information(self, "YEMU", f"YEMU {__version__} is the latest version.")
+                MessageBox.information(self, "YEMU", f"YEMU {__version__} is the latest version.")
 
         self.ctx.check_app_update(silent=False, on_done=done)
         if self.ctx.config["rules"]["auto_update"]:
@@ -462,7 +462,7 @@ class SettingsPage(QWidget):
     def _warn_internet(self, checked):
         if (
             checked
-            and QMessageBox.warning(
+            and MessageBox.warning(
                 self,
                 "Allow internet access?",
                 "Samples will be able to reach real infrastructure. Only do this on a dedicated, monitored network.",
@@ -474,7 +474,7 @@ class SettingsPage(QWidget):
 
     def save(self):
         if self.ctx.analysis_running:
-            QMessageBox.information(self, "YEMU", "Wait for the running analysis to finish before changing settings.")
+            MessageBox.information(self, "YEMU", "Wait for the running analysis to finish before changing settings.")
             return
         c = copy.deepcopy(self.ctx.config)
         c["vm"].update(

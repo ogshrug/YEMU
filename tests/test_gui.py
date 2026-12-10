@@ -8,6 +8,7 @@ QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 
 from yemu import config as yemu_config  # noqa: E402
 from yemu import paths  # noqa: E402
+from yemu.gui import widgets  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -101,7 +102,7 @@ def test_mock_analysis_end_to_end_through_gui(gui, tmp_path, monkeypatch):
 
     # a slow load that is no longer the one requested is dropped
     warnings = []
-    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a: warnings.append(a[2]))
+    monkeypatch.setattr(widgets.MessageBox, "warning", lambda *a: warnings.append(a[2]))
     report.load(analysis_id)
     report.load(analysis_id + 1000)
     assert pump(app, lambda: warnings == ["That analysis no longer exists."])
@@ -215,7 +216,7 @@ def test_update_badge_and_dialog(gui):
 def test_settings_adds_a_github_rule_source(gui, monkeypatch):
     app, ctx, win = gui
     warnings = []
-    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a: warnings.append(a[2]))
+    monkeypatch.setattr(widgets.MessageBox, "warning", lambda *a: warnings.append(a[2]))
     settings = win.pages["settings"]
     settings.rule_source.setCurrentIndex(settings.rule_source.findData("forge:core"))
     settings._add_source()  # duplicate of the default source
@@ -239,7 +240,7 @@ def test_excepthook_logs_and_shows_the_error(qapp, monkeypatch, caplog):
     from yemu.gui import app as gui_app
 
     shown = []
-    monkeypatch.setattr(QtWidgets.QMessageBox, "critical", lambda *a: shown.append(a))
+    monkeypatch.setattr(widgets.MessageBox, "critical", lambda *a: shown.append(a))
     monkeypatch.delenv("YEMU_SMOKE_TEST", raising=False)
     try:
         raise ValueError("boom")
@@ -326,7 +327,7 @@ def test_fake_internet_page_round_trips_every_setting(gui, monkeypatch):
     app, ctx, win = gui
     page = win.pages["fakenet"]
     warnings = []
-    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
+    monkeypatch.setattr(widgets.MessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
     page.enabled.setChecked(False)
     page.answer_ip.setText("198.18.0.10")
     page.unknown.setCurrentIndex(page.unknown.findData("nxdomain"))
@@ -430,3 +431,27 @@ def test_settings_saves_the_online_lookups(gui):
     saved = yemu_config.load()["enrichment"]
     assert (saved["virustotal"], saved["virustotal_key"], saved["virustotal_min_detections"]) == (True, "key", 8)
     assert saved["malwarebazaar"] is False
+
+
+def test_message_boxes_show_text_as_plain_text(qapp, monkeypatch):
+    import pathlib
+    import re
+
+    shown = []
+
+    def exec_(box):
+        shown.append((box.textFormat(), box.text(), box.icon()))
+        box.button(QtWidgets.QMessageBox.StandardButton.Yes).click()
+        return 0
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "exec", exec_)
+    text = 'Delete failed: <img src="http://evil.invalid/x"><b>guest</b>'
+    answer = widgets.MessageBox.question(None, "YEMU", text)
+    assert answer == QtWidgets.QMessageBox.StandardButton.Yes
+    assert shown == [(widgets.Qt.TextFormat.PlainText, text, QtWidgets.QMessageBox.Icon.Question)]
+
+    # every dialog in the app goes through MessageBox
+    static = re.compile(r"\bQMessageBox\.(information|warning|critical|question|about)\(")
+    gui = pathlib.Path(widgets.__file__).parent
+    offenders = [str(f) for f in gui.rglob("*.py") if f.name != "widgets.py" and static.search(f.read_text("utf-8"))]
+    assert offenders == []
