@@ -3,6 +3,7 @@ import hashlib
 import json
 import logging
 import os
+import random
 import re
 import secrets
 import shlex
@@ -161,6 +162,7 @@ class _Run:
         self.sample_path = sample_path
         self.guest_os = guest_os  # the VM the run uses: guest_os itself, or a clone of it (parallel runs)
         self.base_vm = guest_os
+        self.execution_wait = 60  # set from the config, or per sample, by run_analysis
         self.snapshot = snapshot
         self.run_gui = run_gui
         self.run_pcap = run_pcap
@@ -226,10 +228,18 @@ class Orchestrator:
 
     # ------------------------------------------------------------------ entry point
     async def run_analysis(
-        self, sample_path, guest_os="ubuntu-clean", snapshot_name="clean-baseline", run_gui=False, run_pcap=False
+        self,
+        sample_path,
+        guest_os="ubuntu-clean",
+        snapshot_name="clean-baseline",
+        run_gui=False,
+        run_pcap=False,
+        execution_wait=None,
     ):
+        """execution_wait: the most seconds this sample runs; default [analysis].execution_wait."""
         acfg = self.config["analysis"]
         run = _Run(sample_path, guest_os, snapshot_name, run_gui, run_pcap)
+        run.execution_wait = int(execution_wait or acfg["execution_wait"])
         self._notify_ui(f"Starting analysis on {guest_os} (Snapshot: {snapshot_name})...")
 
         try:
@@ -403,10 +413,11 @@ class Orchestrator:
             await self.db.add_event(run.analysis_id, "process", 0.1, "INFO", {"msg": "Execution started"})
             await run.windows.execute()
             watcher = asyncio.create_task(self._watch_connections(run)) if run.fakenet else None
+            user = asyncio.create_task(self._simulate_user(run))
             try:
                 await run.windows.wait_for_exit()
             finally:
-                for task in (watcher, run.relay_task):
+                for task in (watcher, run.relay_task, user):
                     if task:
                         task.cancel()
             try:
@@ -449,7 +460,12 @@ class Orchestrator:
                 self._notify_ui("Procmon saw nothing from the sample; it may not have started.", "WARN")
             return
         await self._execute(run)
-        await self._wait_for_exit(run)
+        user = asyncio.create_task(self._simulate_user(run))
+        await asyncio.sleep(0)  # let it start, even if the sample exits at once
+        try:
+            await self._wait_for_exit(run)
+        finally:
+            user.cancel()
         # after the wait, so unpacked or injected code is in memory; long-lived processes are what's left
         await self._memory_scan(run)
         await self._collect(run)
@@ -791,11 +807,33 @@ class Orchestrator:
         except Exception as e:
             self._notify_ui(f"Memory scan failed: {e}", "WARN")
 
+    async def _simulate_user(self, run):
+        """Moves the mouse around while the sample runs, as a person would: some samples sleep until the pointer
+        moves, to tell a sandbox from a desktop."""
+        if not self.config["analysis"].get("simulate_user", True):
+            return
+        rng = random.Random()
+        x, y = 16384, 16384
+        try:
+            while True:
+                tx, ty = rng.randrange(2000, 30000), rng.randrange(2000, 30000)
+                steps = rng.randrange(6, 14)
+                for i in range(1, steps + 1):  # a short glide, not a jump
+                    if not await self.vm_manager.move_pointer(
+                        run.guest_os, x + (tx - x) * i // steps, y + (ty - y) * i // steps
+                    ):
+                        return  # the backend can't: stop trying
+                    await asyncio.sleep(rng.uniform(0.02, 0.06))
+                x, y = tx, ty
+                await asyncio.sleep(rng.uniform(1.0, 4.0))
+        except asyncio.CancelledError:
+            pass
+
     async def _wait_for_exit(self, run):
         """Let the sample run until everything it started has exited, up to execution_wait from launch."""
         loop = asyncio.get_running_loop()
         traced = q(f"-o {run.workdir}/[s]trace")  # the [s] keeps the pattern from matching pgrep's own shell
-        while loop.time() < run.launched + self.config["analysis"]["execution_wait"]:
+        while loop.time() < run.launched + run.execution_wait:
             if not (await self._cmd(run, f"pgrep -f -- {traced} >/dev/null && echo running")).strip():
                 break
             await asyncio.sleep(2)

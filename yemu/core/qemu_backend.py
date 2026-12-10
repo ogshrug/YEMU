@@ -13,8 +13,10 @@ Snapshots are qcow2 internal disk snapshots taken with the VM powered off.
 """
 
 import asyncio
+import hashlib
 import json
 import os
+import random
 import shutil
 import signal
 import socket
@@ -42,6 +44,31 @@ HOST = "127.0.0.1"
 # guest port the host-side internet relay connects into (yemu/core/relay.py); forwarded from 127.0.0.1 only
 RELAY_GUEST_PORT = 65000
 CLONE_SUFFIX = ".clone"  # <vm>.clone<n>: the throwaway copies parallel analyses run on
+# what a disguised guest reports instead of QEMU's names (SMBIOS, ACPI and disk): an ordinary office PC
+DISGUISE = {
+    "oem_id": "DELL  ",
+    "oem_table_id": "CBX3    ",
+    "bios": "type=0,vendor=Dell Inc.,version=1.18.0,date=05/09/2023",
+    "system": "type=1,manufacturer=Dell Inc.,product=OptiPlex 7090,version=1,family=OptiPlex",
+    "board": "type=2,manufacturer=Dell Inc.,product=0K6CP5,version=A01",
+    "chassis": "type=3,manufacturer=Dell Inc.",
+    "disk_model": "SAMSUNG MZVLB512HBJQ-000L7",
+}
+# Intel NIC prefixes: a new VM's MAC address isn't QEMU's 52:54:00
+INTEL_OUIS = ("3c:fd:fe", "a0:36:9f", "b4:96:91", "00:1b:21")
+
+
+def disguise_serial(name, length=7):
+    """A stable, service-tag-like serial for one VM."""
+    digest = hashlib.sha256(name.encode()).digest()
+    alphabet = "0123456789BCDFGHJKLMNPQRSTVWXYZ"
+    return "".join(alphabet[b % len(alphabet)] for b in digest[:length])
+
+
+def new_mac():
+    return random.choice(INTEL_OUIS) + "".join(f":{random.randrange(256):02x}" for _ in range(3))
+
+
 # QMP and the guest agent take no password, so where the host can, they listen on unix sockets in a private
 # folder rather than on loopback TCP, which any local process (or a NAT guest, via 10.0.2.2) can reach
 WINDOWS_WHPX_CPU = "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+xsave,+avx,+aes,+pclmulqdq,-svm"
@@ -118,6 +145,7 @@ class QemuBackend(VMBackend):
         self.bin_dir = qcfg.get("bin_dir", "")
         self.accel_pref = qcfg.get("accel", "auto")
         self.extra_args = list(qcfg.get("extra_args", []))
+        self.disguise = bool(qcfg.get("disguise", True))
         self.qemu_system = find_binary("qemu-system-x86_64", self.bin_dir)
         self.qemu_img = find_binary("qemu-img", self.bin_dir)
         self._accel = None
@@ -254,15 +282,22 @@ class QemuBackend(VMBackend):
         # Linux guests were brought up on WHPX with the userspace irqchip; Windows spins at boot without the
         # in-kernel one
         accel_arg = "whpx,kernel-irqchip=off" if accel == "whpx" and not windows else accel
+        machine = "q35"
+        if self.disguise:  # ACPI tables say BOCHS/BXPC otherwise
+            machine += f",x-oem-id={DISGUISE['oem_id']},x-oem-table-id={DISGUISE['oem_table_id']}"
         cmd = [
             self.qemu_system,
             "-name",
             vm["name"],
             "-machine",
-            "q35",
+            machine,
             "-accel",
             accel_arg,
         ]
+        if self.disguise:  # firmware, system, board and chassis strings: QEMU's give a VM away
+            serial = disguise_serial(vm.get("clone_of") or vm["name"])
+            for key in ("bios", "system", "board", "chassis"):
+                cmd += ["-smbios", DISGUISE[key] + (f",serial={serial}" if key in ("system", "chassis") else "")]
         # WHPX crashes ("Unexpected VP exit code 4") with -cpu max; its default model works for Linux, but
         # Windows 11 24H2 triple-faults on it: Setup needs x86-64-v2 (SSE4.2, POPCNT), the installed system
         # also XSAVE/AVX/AES. Vendor-neutral, so the same VM boots on Intel and AMD hosts
@@ -282,7 +317,12 @@ class QemuBackend(VMBackend):
                 "-drive",
                 f"file={vm['disk_path']},if=none,id=d0,format=qcow2",
                 "-device",
-                "ide-hd,drive=d0,bus=ide.0,bootindex=0",
+                "ide-hd,drive=d0,bus=ide.0,bootindex=0"
+                + (
+                    f",model={DISGUISE['disk_model']},serial=S4EN{disguise_serial(vm['name'], 8)}"
+                    if self.disguise
+                    else ""
+                ),
             ]
             cmd += ["-rtc", "base=localtime"]
             for i, cd in enumerate(m for m in media if m):
@@ -304,7 +344,9 @@ class QemuBackend(VMBackend):
                 if state.get("relay_port") and mode == "restricted"
                 else ""
             )
-            cmd += ["-netdev", f"user,id=n0{restrict}{relay}", "-device", f"{nic},netdev=n0"]
+            # only VMs made since 0.9.14 have one: a guest's network config may be tied to the old address
+            mac = f",mac={vm['mac']}" if vm.get("mac") else ""
+            cmd += ["-netdev", f"user,id=n0{restrict}{relay}", "-device", f"{nic},netdev=n0{mac}"]
             if state.get("capture"):
                 cmd += ["-object", f"filter-dump,id=cap0,netdev=n0,file={state['capture'].replace(',', ',,')}"]
         else:
@@ -574,6 +616,17 @@ class QemuBackend(VMBackend):
         self.logger.warning(f"Guest agent timeout for VM {vm_name}.")
         return False
 
+    async def move_pointer(self, vm_name, x, y):
+        state = self._run_state(vm_name)
+        if not state:
+            return False
+        events = [{"type": "abs", "data": {"axis": axis, "value": int(v)}} for axis, v in (("x", x), ("y", y))]
+        try:
+            await QMP(*_endpoint(state, "qmp"), timeout=2).command("input-send-event", {"events": events})
+            return True
+        except (OSError, asyncio.TimeoutError, AgentError, KeyError, json.JSONDecodeError):
+            return False
+
     async def open_gui(self, vm_name):
         state = self._run_state(vm_name)
         if not state:
@@ -655,6 +708,7 @@ class QemuBackend(VMBackend):
             await self.stop_vm(spec.name)
         data = asdict(spec)
         data["network_mode"] = _network_mode(spec.network)
+        data["mac"] = (self._load(spec.name) or {}).get("mac") or new_mac()  # redefining keeps the address
         self._save(spec.name, data)
         return True
 

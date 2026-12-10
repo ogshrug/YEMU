@@ -26,7 +26,8 @@ Planned work after 0.6.0, in priority order. Tick items off as they land and mov
   - [x] string extraction (URLs, IPs, registry keys)
   - [ ] capa capability detection, mapped to MITRE ATT&CK techniques
   - capa capability detection, mapped to MITRE ATT&CK techniques
-- [ ] **Anti-evasion.** Make run length configurable per sample, simulate user activity, and reduce obvious VM and strace artefacts.
+- [x] **Anti-evasion.** Make run length configurable per sample, simulate user activity, and reduce obvious VM and strace artefacts. (0.9.14: SMBIOS/ACPI/disk names, Intel MAC for new VMs, mouse movement, `--wait`)
+- [ ] **Trace without ptrace.** An eBPF monitor for Linux guests, so `TracerPid` doesn't give strace away.
 - [x] **Scoring calibration.** Build a labelled benign and malicious corpus. Tune the weights in `[scoring]` and `core/heuristics.py` against it, then keep the corpus as a regression test so score changes are measured. (0.9.9: 57 real traces in `tests/corpus`, `yemu calibrate`)
 
 ## 4. Bigger features

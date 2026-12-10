@@ -522,6 +522,10 @@ class MockVMManager(VMBackend):
     def list_vms(self):
         return ["mock-ubuntu", "mock-windows"]
 
+    async def move_pointer(self, vm_name, x, y):
+        self.pointer = (x, y)
+        return True
+
     supports_clones = True
 
     async def prepare_clone(self, vm_name, slot, snapshot_name="clean-baseline"):

@@ -100,7 +100,8 @@ def test_qemu_windows_hardware():
     vm = {"name": "w", "ram_mb": 4096, "cpus": 2, "disk_path": "d.qcow2", "os_type": "windows", "network_mode": "user",
           "iso_path": "win.iso", "windows_auto_path": "auto.iso", "virtio_win_path": "virtio.iso"}  # fmt: skip
     cmd = b.build_command(vm, {"qmp_port": 1, "qga_port": 2, "vnc_display": 100})
-    assert "ide-hd,drive=d0,bus=ide.0,bootindex=0" in cmd
+    disk = next(c for c in cmd if c.startswith("ide-hd,drive=d0,bus=ide.0,bootindex=0"))
+    assert ",model=SAMSUNG" in disk and ",serial=S4EN" in disk  # not "QEMU HARDDISK"
     assert "ide-cd,drive=cd0,bus=ide.1,bootindex=1" in cmd and "ide-cd,drive=cd2,bus=ide.3" in cmd
     assert "e1000e,netdev=n0" in cmd and "base=localtime" in cmd and "max" not in cmd
     assert cmd[cmd.index("-accel") + 1] == "whpx"  # the userspace irqchip hangs Windows at boot
