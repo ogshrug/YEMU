@@ -132,13 +132,16 @@ def _import_everything():
 
     import capa
     import envi
+    import rich  # capa's progress display, imported when the analysis starts
     import viv_utils
     import vivisect
     import vstruct
 
-    for pkg in (capa, envi, vivisect, viv_utils, vstruct):
+    for pkg in (capa, envi, vivisect, viv_utils, vstruct, rich):
         for mod in pkgutil.walk_packages(pkg.__path__, pkg.__name__ + "."):
-            if any(skip in mod.name for skip in (".ida", ".ghidra", ".binja", ".tests", "vivisect.qt", "vqt")):
+            # __main__ modules run their program (capa's CLI) when imported
+            skips = (".ida", ".ghidra", ".binja", ".tests", "vivisect.qt", "vqt", "__main__")
+            if any(skip in mod.name for skip in skips):
                 continue
             try:
                 importlib.import_module(mod.name)
@@ -149,8 +152,11 @@ def _import_everything():
 def prepare(args):
     """Load everything (modules, rules, the sample); returns run(), which parses the sample."""
     import capa.rules
+    import viv_utils
 
     _import_everything()
+    # read from the installed package's metadata, which can't be opened after the lockdown
+    viv_version = viv_utils.getVivisectLibraryVersion()
     cache = Path(args["cache"])
     cache.mkdir(parents=True, exist_ok=True)
     rules = capa.rules.get_rules([Path(args["rules"])], cache_dir=cache)
@@ -158,7 +164,7 @@ def prepare(args):
         data = f.read((MAX_SAMPLE_MB << 20) + 1)
     if len(data) > MAX_SAMPLE_MB << 20:
         return lambda: {"skipped": f"larger than {MAX_SAMPLE_MB} MB"}
-    return lambda: analyse(rules, data)
+    return lambda: analyse(rules, data, viv_version)
 
 
 class _Sample:
@@ -175,7 +181,7 @@ class _Sample:
         return self.name
 
 
-def analyse(rules, data):
+def analyse(rules, data, viv_version="N/A"):
     import capa.capabilities.common
     import viv_utils
     import viv_utils.flirt
@@ -195,7 +201,7 @@ def analyse(rules, data):
         vw.loadFromFd(io.BytesIO(data), fmtname=fmt)
     except Exception as e:  # vivisect raises plain Exception for files it can't parse
         return {"skipped": f"vivisect could not load the file: {str(e)[:200]}"}
-    viv_utils.setVwVivisectLibraryVersion(vw)
+    vw.setMeta("version", viv_version)  # what viv_utils.setVwVivisectLibraryVersion records
     viv_utils.flirt.register_flirt_signature_analyzers(vw, [])
     try:
         vw.delFuncAnalysisModule("vivisect.analysis.generic.symswitchcase")  # capa does the same: slow worst case
