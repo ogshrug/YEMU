@@ -5,6 +5,11 @@
 ### Security
 - Parsers of untrusted data run in a separate, locked-down process: the YARA static scan of the sample (libyara's PE, ELF and .NET modules parse the sample itself), the strace archive, the Procmon log and the packet capture. The worker opens its files, then limits itself before reading any untrusted data: memory, CPU time and file size, and no child processes; on Linux also no new privileges, no new files or sockets, and never root; on Windows a job object and Low integrity, so it can't write to the user's files. Results come back as JSON. New `[analysis]` settings: `isolate_parsers` (default `true`), `parser_timeout` and `parser_memory_mb`. A parse adds about 0.3 s.
 
+### Supply chain
+- Release builds install every dependency and build tool from a hash-pinned lock (`packaging/build-requirements*.txt`, `pip --require-hashes`), build the wheel without fetching a fresh setuptools, and attach a CycloneDX SBOM for each platform (`YEMU-<version>-<platform>.cdx.json`).
+- Dependabot proposes weekly updates for Python dependencies and GitHub Actions; CodeQL scans the Python code and the workflows on every pull request and weekly.
+- A test checks that the Markdown tables in the docs are intact.
+
 ## 0.9.4 (2026-12-10)
 
 ### Changes

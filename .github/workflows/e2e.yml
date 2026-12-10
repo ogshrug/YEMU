@@ -49,7 +49,7 @@ jobs:
           python3 -m venv .venv --system-site-packages
           .venv/bin/pip install -q -e .
       - name: Cached base image
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /var/tmp/yemu-runner/images
           key: images-${{ hashFiles('yemu/core/vm_catalog.py') }}
@@ -67,7 +67,7 @@ jobs:
         run: $RUN ".venv/bin/yemu vm delete e2e --yes --backend ${{ matrix.backend }}" || true
       - name: Logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: logs-${{ matrix.backend }}
           path: |

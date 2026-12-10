@@ -12,9 +12,9 @@ Planned work after 0.6.0, in priority order. Tick items off as they land and mov
 
 - [ ] **Code-sign the Windows builds** (installer and executables) so SmartScreen and Defender don't warn on first run.
 - [x] **Isolate host-side parsers.** The YARA static scan of the sample, the strace archive, the Procmon log and the PCAP are parsed in a locked-down worker process (`yemu/core/isolate.py`): memory, CPU and file-size limits, no child processes, no new files or sockets on Linux, Low integrity on Windows, JSON results. See [docs/threat-model.md](docs/threat-model.md).
-- [ ] **Supply-chain checks:** Dependabot, CodeQL code scanning, a pinned build lockfile, and an SBOM (CycloneDX) attached to each release.
+- [x] **Supply-chain checks:** Dependabot (pip and GitHub Actions, weekly), CodeQL code scanning (Python and Actions, on every PR and weekly), a hash-pinned build lockfile (`packaging/build-requirements*.txt`, installed with `--require-hashes`), and a CycloneDX SBOM per platform attached to each release.
 - [ ] **Branch protection on `main`:** require a PR and green CI (lint, type checks and tests on both platforms).
-- [ ] **Repository hygiene:** stop tracking `.idea/`, and find the editor tool that reformats Markdown files (tables flattened, backslashes stripped).
+- [x] **Repository hygiene:** `.idea/` is untracked and ignored. The tool that flattened Markdown tables wasn't found (no reformat-on-save in the IDE settings) and hasn't struck since; `tests/test_docs.py` now fails if a table in the docs is broken.
 
 ## 3. Better detection
 

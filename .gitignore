@@ -22,6 +22,7 @@ malware_sandbox.db
 .pytest_cache/
 yemu.db
 .build-venv/
+.sbom-venv/
 build/
 dist/
 .idea/
