@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QTableView,
@@ -152,6 +153,20 @@ def _clock(ts):
     return f"{int(h):02d}:{int(m):02d}:{s:06.3f}"
 
 
+EXPORTS = [
+    ("JSON (everything)", "json"),
+    ("HTML report (one file)", "html"),
+    ("STIX 2.1 bundle", "stix"),
+    ("MISP event", "misp"),
+]
+EXPORT_FILES = {
+    "json": ("Export JSON", "JSON (*.json)"),
+    "html": ("Export HTML report", "HTML (*.html)"),
+    "stix": ("Export STIX 2.1 bundle", "STIX JSON (*.json)"),
+    "misp": ("Export MISP event", "MISP JSON (*.json)"),
+}
+
+
 def _raw_json(report):
     # "behaviour" is only a filtered copy of "events"; leaving it out halves the text
     return json.dumps({k: v for k, v in report.items() if k not in ("raw_details", "behaviour")}, indent=2, default=str)
@@ -178,8 +193,12 @@ class ReportPage(QWidget):
         back.clicked.connect(self.back.emit)
         top.addWidget(back)
         top.addStretch(1)
-        self.export_json = button("Export JSON", "download")
-        self.export_json.clicked.connect(self._export_json)
+        self.export_json = button("Export", "download")  # JSON, HTML, STIX 2.1, MISP
+        menu = QMenu(self.export_json)
+        for text, fmt in EXPORTS:
+            menu.addAction(text).setData(fmt)
+        menu.triggered.connect(self._export_action)
+        self.export_json.setMenu(menu)
         self.export_pdf = button("Export PDF", "download", "Primary")
         self.export_pdf.clicked.connect(self._export_pdf)
         top.addWidget(self.export_json)
@@ -561,16 +580,32 @@ class ReportPage(QWidget):
         self.b_proxy.set_filter(self.b_search.text(), "" if t.startswith("All") else t)
 
     # --- export ---
-    def _export_json(self):
+    def _export_action(self, action):
+        self._export(action.data())
+
+    def _export(self, fmt):
         if not self.report:
             return
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export JSON", f"yemu_report_{self.report['id']}.json", "JSON (*.json)"
-        )
-        if path:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump({k: v for k, v in self.report.items() if k != "raw_details"}, f, indent=2, default=str)
+        from yemu.core import export
+
+        title, pattern = EXPORT_FILES[fmt]
+        suggested = f"yemu_report_{self.report['id']}{export.FORMATS[fmt]}"
+        path, _ = QFileDialog.getSaveFileName(self, title, suggested, pattern)
+        if not path:
+            return
+        if not path.lower().endswith(export.FORMATS[fmt].rsplit(".", 1)[-1]):
+            path += export.FORMATS[fmt]
+        self.export_json.setEnabled(False)
+
+        def done(_):
+            self.export_json.setEnabled(True)
             show_status(self, f"Saved {path}", 5000)
+
+        def failed(e):
+            self.export_json.setEnabled(True)
+            QMessageBox.warning(self, "YEMU", f"Export failed: {e}")
+
+        self.ctx.bridge.call_sync(export.write, self.report, fmt, path, on_result=done, on_error=failed)
 
     def _export_pdf(self):
         if not self.report:
