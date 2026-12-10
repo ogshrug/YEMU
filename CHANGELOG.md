@@ -10,6 +10,10 @@
 
 ## 0.9.18 (2026-12-10)
 
+### Online hash lookups (VirusTotal, MalwareBazaar)
+- New, off by default: look the sample's SHA-256 up on MalwareBazaar (with the abuse.ch Auth-Key) and VirusTotal (with its own API key). Only the hash is sent, never the file. Settings has a new **Online hash lookups** card, and the config a new `[enrichment]` section.
+- A hit scores like a hash on an abuse.ch list and is explained under "Why this verdict". VirusTotal counts once `virustotal_min_detections` engines (5 by default) flag the sample. The lookups run while the VM does, and a failed one is a warning, never a failed analysis. The API key is masked wherever the config is printed.
+
 ### Capabilities (capa) and MITRE ATT&CK
 - For PE and ELF samples YEMU runs Mandiant's capa: what the code can do, mapped to MITRE ATT&CK techniques and MBC behaviours. New **Capabilities** tab, a section in the HTML and PDF reports, STIX `attack-pattern` objects and MISP ATT&CK galaxy tags.
 - capa and vivisect run in the locked-down parser worker. The worker reads the sample before it locks down and vivisect loads it from memory, so on Linux it still opens no new file. It runs while the VM does and isn't scored.

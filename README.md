@@ -219,6 +219,7 @@ yemu config           # shows the effective settings
 | `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits; per sample with `yemu analyze --wait` or the Analyze page's **Run for**), `simulate_user` (default `true`: move the guest's mouse while the sample runs), `timeout`, `parallel` (default 1: analyses of one VM at a time; see [Parallel analyses](#parallel-analyses)), `max_sample_mb`, `max_events`, `max_pcap_mb`, `disk_diff` (default `true`: compare the guest's files before and after the run; see [Disk changes](#disk-changes)), `isolate_parsers` (default `true`: the sample, guest logs and captures are parsed in a separate locked-down process; see the [threat model](docs/threat-model.md)), `parser_timeout` and `parser_memory_mb` (its limits), `run_as_root` (default `false`: samples run as the unprivileged `analyst`), `windows_defender` and `windows_defender_scan` (Windows guests: Defender's real-time protection, and whether it may scan the sample; both `false`, also on the Settings page and as `yemu analyze --defender on --defender-scan on`) |
 | `[scoring]` | score weights and verdict thresholds |
 | `[rules]` | `sources` (one `[[rules.sources]]` table per rule set, see [YARA rules](#yara-rules)), `auto_update`, `update_interval_days`, `max_download_mb` (per source) |
+| `[enrichment]` | `malwarebazaar`, `virustotal` (both off by default), `virustotal_key` (`YEMU_VIRUSTOTAL_KEY` overrides it), `virustotal_min_detections`, `timeout`. See [Online hash lookups](#online-hash-lookups-virustotal-malwarebazaar) |
 | `[intel]` | `enabled`, `feeds` (`feodo`, `threatfox`, `urlhaus`), `auth_key` (abuse.ch Auth-Key for ThreatFox and URLhaus; `YEMU_ABUSECH_KEY` overrides it), `auto_update`, `update_interval_hours`, `max_download_mb`. See [Threat intelligence](#threat-intelligence-abusech) |
 | `[updates]` | `check_on_startup`, `include_prereleases`, `check_interval_hours` |
 | `[ui]` | `theme` (`system`/`light`/`dark`) |
@@ -272,7 +273,7 @@ To automate this on a server, schedule `yemu update rules` with cron or Task Sch
 
 ### Threat intelligence (abuse.ch)
 
-YEMU downloads lists of known-bad indicators from [abuse.ch](https://abuse.ch) and checks every analysis against them **on your computer**: nothing from an analysis is sent anywhere. It matches the addresses the sample connected to, everything the fake internet saw (DNS names, HTTP URLs, TLS server names, the addresses it was asked for), and the sample's own SHA-256. A match is listed under **Why this verdict**, for example "The sample connected to 50.16.16.211:443, a known QakBot indicator (botnet C2) (Feodo Tracker, last seen 2026-03-12)", and adds to the score.
+YEMU downloads lists of known-bad indicators from [abuse.ch](https://abuse.ch) and checks every analysis against them **on your computer**: nothing from an analysis is sent anywhere (unless you turn on the [online hash lookups](#online-hash-lookups-virustotal-malwarebazaar)). It matches the addresses the sample connected to, everything the fake internet saw (DNS names, HTTP URLs, TLS server names, the addresses it was asked for), and the sample's own SHA-256. A match is listed under **Why this verdict**, for example "The sample connected to 50.16.16.211:443, a known QakBot indicator (botnet C2) (Feodo Tracker, last seen 2026-03-12)", and adds to the score.
 
 | List | What it holds | Key |
 |---|---|---|
@@ -287,6 +288,15 @@ yemu intel update                       # download the lists now
 yemu intel status                       # what's downloaded, and when
 yemu intel lookup 50.16.16.211 evil.example <sha256>   # check indicators by hand
 ```
+
+#### Online hash lookups (VirusTotal, MalwareBazaar)
+
+**Off by default.** Turned on under **Settings → Online hash lookups** (or `[enrichment]`), YEMU sends the sample's SHA-256, and only that, to MalwareBazaar and/or VirusTotal while the sample runs. The file itself is never uploaded.
+
+- MalwareBazaar uses the abuse.ch Auth-Key above. It only holds malware, so a hit counts as known malware.
+- VirusTotal needs its own API key (`[enrichment].virustotal_key` or `YEMU_VIRUSTOTAL_KEY`). The sample counts as known malware once at least `virustotal_min_detections` engines flag it (5 by default); fewer are reported but not scored.
+
+A hit scores like the sample's hash on an abuse.ch list (+70, or +15 for a validly signed sample) and is listed under **Why this verdict**, for example "The sample is known malware: trojan.mirai/gafgyt (51/70 engines) (VirusTotal, last seen 2026-12-10)". A miss ("VirusTotal has never seen the sample") is reported too. A lookup that fails (no network, refused key, used-up quota) is a warning in the log and never fails the analysis.
 
 ### YEMU itself
 

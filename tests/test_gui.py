@@ -417,3 +417,16 @@ def test_report_lists_a_rule_once_with_every_process_it_matched_in(gui):
     r._fill_findings({"yara_matches": matches, "findings": []})
     rows = [r.findings.topLevelItem(i).text(1) for i in range(r.findings.topLevelItemCount())]
     assert rows == ["Dropper (static)", "Dropper (memory, PID 6804, 6652)", "Anti_Debug (memory, PID 6804)"]
+
+
+def test_settings_saves_the_online_lookups(gui):
+    app, ctx, win = gui
+    settings = win.pages["settings"]
+    assert not settings.mb_lookup.isChecked() and not settings.vt_lookup.isChecked()  # off by default
+    settings.vt_lookup.setChecked(True)
+    settings.vt_key.setText("  key  ")
+    settings.vt_min.setValue(8)
+    settings.save()
+    saved = yemu_config.load()["enrichment"]
+    assert (saved["virustotal"], saved["virustotal_key"], saved["virustotal_min_detections"]) == (True, "key", 8)
+    assert saved["malwarebazaar"] is False
