@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.9 (2026-12-10)
 
 ### Scoring
 - Calibrated against a corpus of 57 real traces recorded on the Linux and Windows VMs (`tests/corpus`): real installers and tools (Zoom, Firefox, Git, 7-Zip, Notepad++, PuTTY, WinMerge, Rufus, Sysinternals, rustup, Docker, nvm, uv, Deno, Oh My Zsh, Debian packages), benign scripts, and imitations of common malware techniques. All 57 get their expected verdict, and a test keeps it that way. Before, 13 benign programs were suspicious or worse and 7 malware imitations weren't malicious.
