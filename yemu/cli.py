@@ -392,15 +392,14 @@ def cmd_intel_lookup(args, cfg):
     if not len(index):
         print("No lists downloaded yet: run `yemu intel update`.", file=sys.stderr)
         return 1
-    found = False
-    for value in args.indicators:
-        for m in index.lookup(value):
-            found = True
+    results = index.lookup_many(args.indicators)
+    for value, matches in results.items():
+        for m in matches:
             what = " / ".join(x for x in (m["malware"], m["threat"]) if x) or "listed"
             print(f"{value}: {what} ({m['source']}{', last seen ' + m['seen'] if m.get('seen') else ''})")
-        if not index.lookup(value):
+        if not matches:
             print(f"{value}: not on any list")
-    return 0 if found else 2
+    return 0 if any(results.values()) else 2
 
 
 def cmd_paths(args, cfg):

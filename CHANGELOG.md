@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- Threat intelligence uses far less memory and no longer stalls the app: status checks (Settings page, startup) read a small metadata file instead of the lists (about 40 MB with an Auth-Key), and matching reads one list at a time and keeps only the hits (about 150 MB held before, none now). Lists downloaded by 0.9.6 are fetched again once. `yemu intel lookup` reads the lists once for all values. Verified with a live key: ThreatFox (158,000 indicators) and URLhaus (117,000 URLs) download and match.
+
 ## 0.9.6 (2026-12-10)
 
 ### New
