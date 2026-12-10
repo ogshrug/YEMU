@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.18 (2026-12-10)
 
 ### Capabilities (capa) and MITRE ATT&CK
 - For PE and ELF samples YEMU runs Mandiant's capa: what the code can do, mapped to MITRE ATT&CK techniques and MBC behaviours. New **Capabilities** tab, a section in the HTML and PDF reports, STIX `attack-pattern` objects and MISP ATT&CK galaxy tags.
