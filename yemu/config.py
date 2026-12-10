@@ -426,8 +426,30 @@ def _merge(base, override):
     return base
 
 
+# what the installer's privacy page may change (packaging/windows/yemu.iss writes install-defaults.toml)
+INSTALL_CHOICES = {("updates", "check_on_startup"), ("rules", "auto_update"), ("intel", "auto_update")}
+
+
+def _install_defaults(cfg):
+    """Applies the installer's choices to cfg. A broken file is skipped, never fatal: the user didn't write it."""
+    path = paths.install_defaults_file()
+    if path is None or not path.exists() or tomllib is None:
+        return
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, ValueError) as e:
+        logger.warning(f"Ignoring {path}: {e}")
+        return
+    for section, key in INSTALL_CHOICES:
+        value = data.get(section, {}).get(key) if isinstance(data.get(section), dict) else None
+        if isinstance(value, bool):
+            cfg[section][key] = value
+
+
 def load(path=None):
     cfg = copy.deepcopy(DEFAULTS)
+    _install_defaults(cfg)
     path = path or paths.config_file()
     if not path.exists():
         return cfg
@@ -471,8 +493,22 @@ def write_template(path=None, overwrite=False):
     path = path or paths.config_file()
     if path.exists() and not overwrite:
         return path, False
-    path.write_text(TEMPLATE, encoding="utf-8")
+    text = TEMPLATE
+    chosen = copy.deepcopy(DEFAULTS)
+    _install_defaults(chosen)  # keep what the installer's privacy page turned off
+    for (section, key), line in TEMPLATE_CHOICE_LINES.items():
+        if not chosen[section][key]:
+            text = text.replace(line, line.replace("= true", "= false"), 1)
+    path.write_text(text, encoding="utf-8")
     return path, True
+
+
+# the template's line for each INSTALL_CHOICES key (each unique in TEMPLATE)
+TEMPLATE_CHOICE_LINES = {
+    ("updates", "check_on_startup"): "check_on_startup = true ",
+    ("rules", "auto_update"): "auto_update = true          # re-sync",
+    ("intel", "auto_update"): "auto_update = true\nupdate_interval_hours = 24",
+}
 
 
 def _toml_value(value):

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Privacy page in the installer
+- The Windows installer shows what YEMU downloads (it collects nothing about you) and has a checkbox each for the update check, rule downloads and abuse.ch lists, all on by default. The choices are written to `install-defaults.toml` next to the program as starting values for every user; each user's `config.toml` and Settings still override them, and `yemu config --init` keeps them. Silent installs: `/MERGETASKS="!updatecheck,!rulesupdate,!intelupdate"`.
+- New README section **Privacy**: every connection YEMU makes, its default, and how to turn it off.
+- The Linux bundle's `install.sh --uninstall` (add `--system` for the all-users install) removes the program, commands and menu entry, and keeps your data.
+
 ## 0.9.21 (2026-12-10)
 
 ### Hardening

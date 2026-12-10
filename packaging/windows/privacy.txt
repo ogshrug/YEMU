@@ -1,0 +1,23 @@
+PRIVACY
+
+YEMU collects nothing about you. There is no account, no telemetry and no analytics, and it never uploads your
+samples, reports or analysis results.
+
+It does download things, and you can turn each download off on the next page or later in Settings:
+
+  - New versions: at startup YEMU asks GitHub (api.github.com) whether a newer release exists. An update is
+    only installed when you confirm it.
+  - Rules: YARA rules (YARA Forge, from GitHub) and the capa rules (Mandiant, from GitHub), refreshed weekly.
+  - Threat intelligence: lists of known-bad addresses and hashes from abuse.ch, refreshed daily. They are
+    matched on this computer; nothing from an analysis is sent to abuse.ch.
+
+Off unless you turn them on in Settings:
+
+  - Online hash lookups: sends a sample's SHA-256 (never the file) to MalwareBazaar and/or VirusTotal.
+  - Real-internet relay: forwards a sample's connections through a proxy you choose, only the ones you approve.
+
+Creating an analysis VM downloads its operating-system image and analysis tools from their publishers
+(Ubuntu, Fedora, Microsoft, Sysinternals, python.org, GitHub).
+
+These services have their own privacy policies. YEMU's privacy policy:
+https://github.com/ogshrug/YEMU#privacy

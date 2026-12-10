@@ -137,9 +137,9 @@ Download from the [Releases](https://github.com/ogshrug/YEMU/releases) page:
 
 | Package | Contents |
 |---|---|
-| `YEMU-<version>-windows-x64-setup.exe` | Windows installer: Start-menu and desktop shortcuts, and an optional `yemu` entry on PATH. It installs per user by default, so it doesn't need admin. |
+| `YEMU-<version>-windows-x64-setup.exe` | Windows installer: Start-menu and desktop shortcuts, and an optional `yemu` entry on PATH. It installs per user by default, so it doesn't need admin. It shows what YEMU downloads ([Privacy](#privacy)) and lets you turn each download off. |
 | `YEMU-<version>-windows-x64.zip` | Portable Windows build. Unzip it, then run `yemu-gui.exe` or `yemu.exe`. |
-| `YEMU-<version>-linux-x86_64.tar.gz` | Linux bundle. Unpack it, then run `./install.sh` (for your user) or `sudo ./install.sh --system`. It supports both the `qemu` and `libvirt` backends; for libvirt it uses the system's libvirt, so install that first (`scripts/setup_linux.sh`). |
+| `YEMU-<version>-linux-x86_64.tar.gz` | Linux bundle. Unpack it, then run `./install.sh` (for your user) or `sudo ./install.sh --system`; `--uninstall` removes it again (your data and settings stay). It supports both the `qemu` and `libvirt` backends; for libvirt it uses the system's libvirt, so install that first (`scripts/setup_linux.sh`). |
 | `yemu-<version>-py3-none-any.whl` | For `pip install` into your own environment. Add `[gui]` for the desktop app. |
 
 Each release lists `SHA256SUMS.txt`. The Windows files aren't code-signed yet, so SmartScreen may warn on first run; see [Code signing](docs/code-signing.md). Then install QEMU, or use the setup scripts below for that part, and run `yemu vm create ubuntu-clean`.
@@ -475,6 +475,21 @@ Some malware checks whether it's in a sandbox and does nothing if it is. YEMU ma
 What a determined sample can still see: Linux guests use virtio disks and network cards (vendor Red Hat), the CPU reports a hypervisor, and the tracer (bpftrace, or strace) is in the process list.
 
 Each analysis ends with a **status**: `completed`, `failed` (the VM couldn't be prepared safely), `timeout`, or `manual` (interactive session). If YEMU was killed mid-run, the status is `interrupted`.
+
+## Privacy
+
+YEMU collects nothing about you: no account, no telemetry, no analytics, and it never uploads samples, reports or analysis results. It only connects to other systems for these features, and each can be turned off:
+
+| Connection | What for | Default | Turn off |
+|---|---|---|---|
+| GitHub (api.github.com) | checking for a newer YEMU release | on | Settings → Updates, `[updates].check_on_startup = false`, or `YEMU_NO_UPDATE_CHECK=1` |
+| GitHub (YARA Forge, capa rules, rule repositories) | downloading YARA and capa rules | on | `[rules].auto_update = false` |
+| abuse.ch | downloading lists of known-bad addresses and hashes, matched on your machine | on | `[intel].auto_update = false` (or `[intel].enabled = false`) |
+| MalwareBazaar, VirusTotal | looking up the sample's SHA-256 (never the file) | **off** | leave `[enrichment].malwarebazaar` and `virustotal` false |
+| A proxy you choose | the real-internet relay, only for connections you approve | **off** | leave `[fakenet].relay_proxy` empty |
+| VM image and tool publishers (Ubuntu, Fedora, Microsoft, Sysinternals, python.org, GitHub) | only when you create an analysis VM | when asked | don't create VMs, or use your own images |
+
+The Windows installer shows this before it installs and has a checkbox for each of the first three. Your choices go to `install-defaults.toml` next to the program, as starting values for every user of that install; each user's own `config.toml` (and **Settings**) overrides them. For a silent install, `/MERGETASKS="!updatecheck,!rulesupdate,!intelupdate"` turns all three off.
 
 ## Safety
 

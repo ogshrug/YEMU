@@ -39,7 +39,8 @@ version), which the Foundation requires on signed files.
 5. In the GitHub repository settings, add:
    - secret `SIGNPATH_API_TOKEN`: the CI user's API token;
    - variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` and `SIGNPATH_POLICY_SLUG`.
-6. Once approved, publish the code signing policy below on the project's home page (the README) and release
+6. The installer already meets the Foundation's privacy condition: it shows what YEMU downloads (`packaging/windows/privacy.txt`) and has a checkbox to turn off each default download (see the README's Privacy section).
+7. Once approved, publish the code signing policy below on the project's home page (the README) and release
    pages, as the Foundation requires.
 
 ## Code signing policy (to publish once approved)

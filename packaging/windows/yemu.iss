@@ -26,6 +26,8 @@ DefaultDirName={autopf}\YEMU
 DefaultGroupName=YEMU
 DisableProgramGroupPage=yes
 LicenseFile=..\..\LICENSE
+; what YEMU downloads, before the tasks page that turns each download off
+InfoBeforeFile=privacy.txt
 OutputDir={#OutputDir}
 OutputBaseFilename=YEMU-{#AppVersion}-windows-x64-setup
 SetupIconFile=..\..\yemu\gui\assets\yemu.ico
@@ -43,6 +45,11 @@ ChangesEnvironment=yes
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"
 Name: "addtopath"; Description: "Add the yemu command-line tool to PATH"; GroupDescription: "Command line:"
+; downloads (see the privacy page); written to {app}\install-defaults.toml, and each can be changed in Settings.
+; Silent installs: /MERGETASKS="!updatecheck,!rulesupdate,!intelupdate" turns them off.
+Name: "updatecheck"; Description: "Check GitHub for new YEMU versions at startup"; GroupDescription: "Downloads (YEMU collects nothing about you; see the privacy page):"
+Name: "rulesupdate"; Description: "Download and update the YARA and capa rules from GitHub"; GroupDescription: "Downloads (YEMU collects nothing about you; see the privacy page):"
+Name: "intelupdate"; Description: "Download abuse.ch threat-intelligence lists (matched on this computer)"; GroupDescription: "Downloads (YEMU collects nothing about you; see the privacy page):"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -55,6 +62,9 @@ Name: "{autodesktop}\YEMU"; Filename: "{app}\yemu-gui.exe"; Tasks: desktopicon
 [Registry]
 Root: HKA; Subkey: "{code:EnvKey}"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; \
   Tasks: addtopath; Check: NeedsAddPath(ExpandConstant('{app}'))
+
+[UninstallDelete]
+Type: files; Name: "{app}\install-defaults.toml"
 
 [Run]
 Filename: "{app}\yemu-gui.exe"; Description: "Launch YEMU"; Flags: nowait postinstall skipifsilent
@@ -80,6 +90,25 @@ begin
     exit;
   end;
   Result := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Paths) + ';') = 0;
+end;
+
+function TomlBool(Task: String): String;
+begin
+  if WizardIsTaskSelected(Task) then Result := 'true' else Result := 'false';
+end;
+
+// the privacy page's choices, as starting values for every user (yemu/config.py reads INSTALL_CHOICES from it)
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Text: String;
+begin
+  if CurStep <> ssPostInstall then exit;
+  Text := '# Written by the YEMU installer from its privacy page. Each user''s own config.toml overrides these.' + #13#10 +
+    '[updates]' + #13#10 + 'check_on_startup = ' + TomlBool('updatecheck') + #13#10 + #13#10 +
+    '[rules]' + #13#10 + 'auto_update = ' + TomlBool('rulesupdate') + #13#10 + #13#10 +
+    '[intel]' + #13#10 + 'auto_update = ' + TomlBool('intelupdate') + #13#10;
+  if not SaveStringToFile(ExpandConstant('{app}\install-defaults.toml'), Text, False) then
+    Log('Could not write install-defaults.toml');
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

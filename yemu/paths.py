@@ -8,6 +8,7 @@ Set YEMU_HOME to put everything under one directory instead (portable installs, 
 """
 
 import os
+import sys
 from pathlib import Path
 
 try:
@@ -63,6 +64,14 @@ def cache_dir():
 
 def config_file():
     return config_dir() / "config.toml"
+
+
+def install_defaults_file():
+    """Choices made in the Windows installer (its privacy page), next to the installed executables: starting values
+    for every user, below each user's own config.toml. None when not running from an installed bundle."""
+    if not getattr(sys, "frozen", False):
+        return None
+    return Path(sys.executable).resolve().parent / "install-defaults.toml"
 
 
 def db_path():
