@@ -6,11 +6,9 @@ by the guest agent as SYSTEM.
 """
 
 import asyncio
-import io
 import os
 import re
 import secrets
-import zipfile
 from datetime import datetime
 
 from yemu import paths
@@ -342,8 +340,6 @@ class WindowsGuest:
         await orch.db.add_events(run.analysis_id, [("yara", 0, "WARN", m) for m in run.memory_matches])
 
     async def collect(self):
-        from yemu.core.procmon import parse_procmon_csv
-
         run, orch = self.run, self.orch
         pml, csv_path, archive, procmon = run.trace + ".pml", run.trace + ".csv", run.trace + ".zip", q(PROCMON)
         await self.ps(
@@ -357,9 +353,6 @@ class WindowsGuest:
         if not await orch.vm_manager.pull_file(run.guest_os, archive, local, max_bytes=MAX_TRACE_MB << 20):
             raise RuntimeError("could not copy the Procmon log out of the guest")
 
-        def parse():
-            with zipfile.ZipFile(local) as zf, zf.open(zf.namelist()[0]) as f:
-                text = io.TextIOWrapper(f, encoding="utf-8-sig", errors="replace")
-                return parse_procmon_csv(text, run.guest_sample, datetime.now())
-
-        run.events = await asyncio.to_thread(parse)
+        run.events = await orch._parse(
+            "procmon", {"zip": local, "sample": run.guest_sample, "day": datetime.now().isoformat()}
+        )

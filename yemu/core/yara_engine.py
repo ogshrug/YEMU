@@ -22,6 +22,7 @@ class YaraEngine:
         self.rules_dir = Path(rules_dir) if rules_dir else paths.synced_rules_dir()
         self.builtin_rules = Path(builtin_rules) if builtin_rules else None
         self.rules = None
+        self.compiled_file: Path | None = None
         self.logger = logging.getLogger(__name__)
         self.load_rules()
 
@@ -43,6 +44,7 @@ class YaraEngine:
         if cache and cache.is_file():
             try:
                 self.rules = yara.load(str(cache))
+                self.compiled_file = cache
                 return
             except Exception as e:
                 self.logger.warning(f"Ignoring unreadable compiled-rules cache ({e})")
@@ -53,6 +55,19 @@ class YaraEngine:
             partial = cache.with_suffix(f".{os.getpid()}.part")
             self.rules.save(str(partial))
             os.replace(partial, cache)  # another YEMU process never reads a half-written file
+            self.compiled_file = cache
+
+    def compiled_rules_file(self):
+        """A file holding the loaded rules in compiled form, for a parser process to load; None without rules."""
+        if not self.rules:
+            return None
+        if self.compiled_file and self.compiled_file.is_file():
+            return str(self.compiled_file)
+        path = paths.cache_dir() / "rules-fallback.yarc"  # built-in rules only: there is no cache entry
+        partial = path.with_suffix(f".{os.getpid()}.part")
+        self.rules.save(str(partial))
+        os.replace(partial, path)
+        return str(path)
 
     def _cache_path(self, rule_files):
         """Where the compiled form of exactly these files (by path, size and mtime) is kept."""
@@ -118,7 +133,8 @@ class YaraEngine:
                     idx += 1
         return rule_files
 
-    def _format_match(self, match):
+    @staticmethod
+    def _format_match(match):
         """Helper to format a yara.Match object into a serializable dict."""
         formatted_strings = []
         # In newer yara-python, match.strings is a list of StringMatch objects

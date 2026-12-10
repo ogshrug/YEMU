@@ -12,6 +12,7 @@ smoke-tested before anything is archived.
   python scripts/build.py [--installer] [--skip-bundle] [--keep-venv]
 """
 import argparse
+import json
 import os
 import platform
 import shutil
@@ -75,7 +76,16 @@ def build_bundle(py, ver):
     run(bundle / f"yemu{exe}", "doctor", env=env)
     sample = ROOT / "build" / "smoke-sample.sh"
     sample.write_text("encrypt decrypt .locked\ncurl http://example.invalid\n", encoding="utf-8")
-    run(bundle / f"yemu{exe}", "analyze", sample, "--backend", "mock", "--pcap", env=env)
+    print("+ yemu analyze (mock), parsers in the bundle's locked-down worker", flush=True)
+    out = subprocess.run(
+        [str(bundle / f"yemu{exe}"), "analyze", str(sample), "--backend", "mock", "--pcap", "--json"],
+        check=True, env=env, capture_output=True, text=True,
+    ).stdout
+    rules = [m["rule"] for m in json.loads(json.loads(out)["yara_matches"] or "[]")]
+    if not rules:  # the static scan runs in the worker: no match means it failed in the frozen build
+        sys.exit(f"smoke test: no YARA match from the isolated static scan
+{out}")
+    print(f"  static scan matched {rules}")
     run(bundle / f"yemu-gui{exe}", env=env)
 
     arch = "x64" if platform.machine().lower() in ("amd64", "x86_64") else platform.machine().lower()

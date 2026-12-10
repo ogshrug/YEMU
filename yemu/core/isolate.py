@@ -1,0 +1,307 @@
+"""
+Parsers of untrusted data (the sample itself, guest logs, packet captures) run in a separate, locked-down process.
+
+The worker opens its input and output files first, then locks itself down before it reads a byte of untrusted
+data: memory and CPU limits, no child processes, and no new files or sockets on Linux (Low integrity on Windows,
+so it can't write to the user's files). Results come back as JSON, never pickle, so a worker that a parser bug
+has taken over can lie about its results but can't run code in YEMU. The caller kills it on timeout.
+
+Run inline (in-process) with the same task code when [analysis].isolate_parsers is off.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+WORKER_FLAG = "--yemu-isolated-worker"
+MAX_RESULT_MB = 256
+NO_WINDOW: dict = {"creationflags": 0x08000000} if os.name == "nt" else {}
+_HELD: list = []
+
+
+class ParserError(RuntimeError):
+    pass
+
+
+# --- tasks: prepare(args) opens and imports everything, and returns run() which parses ---------------------------
+
+
+def _yara_scan(args):
+    import yara
+
+    from yemu.core.yara_engine import YaraEngine
+
+    rules = yara.load(args["rules"])
+    with open(args["target"], "rb") as f:
+        data = f.read()
+    return lambda: [YaraEngine._format_match(m) for m in rules.match(data=data)]
+
+
+def _pcap(args):
+    from yemu.core.network_capture import HAVE_SCAPY, PcapReader, iocs_from_packets
+
+    if not HAVE_SCAPY:
+        raise ParserError("scapy is not installed")
+    reader = PcapReader(args["path"])
+
+    def run():
+        with reader:
+            return iocs_from_packets(reader)
+
+    return run
+
+
+def _strace(args):
+    # imported here: after the lockdown no file can be opened, module files included
+    import gzip  # noqa: F401
+    import tarfile  # noqa: F401
+    import zlib  # noqa: F401
+
+    from yemu.core.behaviour_monitor import BehaviourMonitor  # noqa: F401
+    from yemu.core.orchestrator import _parse_strace_logs, _read_strace_archive
+
+    f = open(args["archive"], "rb")  # noqa: SIM115  (closed by run)
+
+    def run():
+        with f:
+            logs = _read_strace_archive(f)
+        return {"logs": len(logs), "events": _parse_strace_logs(logs)}
+
+    return run
+
+
+def _procmon(args):
+    import io
+    import zipfile
+    from datetime import datetime
+
+    from yemu.core.procmon import parse_procmon_csv
+
+    zf = zipfile.ZipFile(args["zip"])
+    text = io.TextIOWrapper(zf.open(zf.namelist()[0]), encoding="utf-8-sig", errors="replace")
+    day = datetime.fromisoformat(args["day"])
+
+    def run():
+        with zf, text:
+            return parse_procmon_csv(text, args["sample"], day)
+
+    return run
+
+
+TASKS = {"yara_scan": _yara_scan, "pcap": _pcap, "strace": _strace, "procmon": _procmon}
+
+
+def run_inline(task, args):
+    return TASKS[task](args)()
+
+
+# --- the caller's side ---------------------------------------------------------------------------------------------
+
+
+def _worker_command():
+    if getattr(sys, "frozen", False):
+        # the console executable, also from the desktop app: windowed builds have no usable stdio
+        return [str(Path(sys.executable).with_name("yemu.exe" if os.name == "nt" else "yemu")), WORKER_FLAG]
+    return [sys.executable, "-m", "yemu.core.isolate"]
+
+
+def run(task, args, *, timeout=300, memory_mb=2048):
+    """Run a parser task in a locked-down worker; returns (result, lockdown applied). Raises ParserError."""
+    if task not in TASKS:
+        raise ValueError(task)
+    with tempfile.TemporaryDirectory(prefix="yemu-parse-") as d:
+        request, result = Path(d) / "request.json", Path(d) / "result.json"
+        request.write_text(
+            json.dumps({"task": task, "args": args, "memory_mb": memory_mb, "cpu_seconds": timeout}), encoding="utf-8"
+        )
+        result.touch()
+        try:
+            proc = subprocess.run(
+                [*_worker_command(), str(request), str(result)],
+                cwd=d,  # `python -m` puts the working folder on sys.path: an empty one
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout,
+                **NO_WINDOW,
+            )
+        except subprocess.TimeoutExpired:
+            raise ParserError(f"{task}: the parser took longer than {timeout} s and was stopped") from None
+        if result.stat().st_size > MAX_RESULT_MB << 20:
+            raise ParserError(f"{task}: the parser's result is larger than {MAX_RESULT_MB} MB")
+        try:
+            reply = json.loads(result.read_text(encoding="utf-8"))
+        except ValueError:
+            raise ParserError(f"{task}: the parser stopped (exit code {proc.returncode}) without a result") from None
+    if not isinstance(reply, dict) or not reply.get("ok"):
+        error = reply.get("error") if isinstance(reply, dict) else None
+        raise ParserError(f"{task}: {error or 'the parser failed'}")
+    return reply.get("result"), reply.get("lockdown", [])
+
+
+# --- the worker's side ---------------------------------------------------------------------------------------------
+
+
+def _limit_resources(memory_mb, cpu_seconds):
+    applied = []
+    if sys.platform == "win32":
+        applied += _windows_job(memory_mb, cpu_seconds)
+    else:
+        import resource
+
+        for limit, value, name in (
+            (resource.RLIMIT_DATA, memory_mb << 20, "memory"),
+            (resource.RLIMIT_CPU, cpu_seconds, "cpu"),
+            (resource.RLIMIT_FSIZE, MAX_RESULT_MB << 20, "file-size"),
+            (resource.RLIMIT_CORE, 0, None),
+        ):
+            try:
+                resource.setrlimit(limit, (value, value))
+                if name:
+                    applied.append(name)
+            except (ValueError, OSError):
+                pass
+    return applied
+
+
+def _lockdown():
+    """After every file is open and every module imported: no new privileges, processes, files or sockets."""
+    applied = []
+    if sys.platform == "win32":
+        if _windows_low_integrity():
+            applied.append("low-integrity")
+        return applied
+    import ctypes
+    import resource
+
+    try:
+        if ctypes.CDLL(None, use_errno=True).prctl(38, 1, 0, 0, 0) == 0:  # PR_SET_NO_NEW_PRIVS
+            applied.append("no-new-privileges")
+    except (OSError, AttributeError):
+        pass
+    if os.geteuid() == 0:  # never parse as root
+        try:
+            os.setgroups([])
+            os.setgid(65534)
+            os.setuid(65534)
+            applied.append("nobody")
+        except OSError:
+            pass
+    try:
+        resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
+        applied.append("no-children")
+    except (ValueError, OSError):
+        pass
+    try:
+        # the lowest free descriptor becomes the limit: every slot below it is taken, so opening a file or socket
+        # fails, while the descriptors already open (above it too) keep working
+        free = os.open(os.devnull, os.O_RDONLY)
+        os.close(free)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (free, free))
+        applied.append("no-new-files")
+    except (ValueError, OSError):
+        pass
+    return applied
+
+
+def _windows_job(memory_mb, cpu_seconds):
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    class BASIC(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class EXTENDED(ctypes.Structure):
+        _fields_ = [
+            ("Basic", BASIC),
+            ("IoInfo", ctypes.c_uint64 * 6),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    job = k32.CreateJobObjectW(None, None)
+    if not job:
+        return []
+    info = EXTENDED()
+    # PROCESS_TIME | ACTIVE_PROCESS | PROCESS_MEMORY | DIE_ON_UNHANDLED_EXCEPTION
+    info.Basic.LimitFlags = 0x2 | 0x8 | 0x100 | 0x400
+    info.Basic.PerProcessUserTimeLimit = cpu_seconds * 10_000_000
+    info.Basic.ActiveProcessLimit = 1
+    info.ProcessMemoryLimit = memory_mb << 20
+    if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):  # ExtendedLimitInformation
+        return []
+    if not k32.AssignProcessToJobObject(job, k32.GetCurrentProcess()):
+        return []
+    _HELD.append(job)  # keep the job open for the worker's lifetime
+    return ["memory", "cpu", "no-children"]
+
+
+def _windows_low_integrity():
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    class SID_AND_ATTRIBUTES(ctypes.Structure):
+        _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
+
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    adv.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    adv.ConvertStringSidToSidW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)]
+    adv.GetLengthSid.argtypes = [ctypes.c_void_p]
+    adv.SetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    token, sid = wintypes.HANDLE(), ctypes.c_void_p()
+    if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0x80 | 0x8, ctypes.byref(token)):  # ADJUST_DEFAULT|QUERY
+        return False
+    if not adv.ConvertStringSidToSidW("S-1-16-4096", ctypes.byref(sid)):  # Low mandatory level
+        return False
+    label = SID_AND_ATTRIBUTES(sid, 0x20)  # SE_GROUP_INTEGRITY
+    size = ctypes.sizeof(label) + adv.GetLengthSid(sid)
+    return bool(adv.SetTokenInformation(token, 25, ctypes.byref(label), size))  # TokenIntegrityLevel
+
+
+def worker_main(argv):
+    request_path, result_path = argv
+    with open(request_path, encoding="utf-8") as f:
+        request = json.load(f)
+    out = open(result_path, "w", encoding="utf-8")  # noqa: SIM115  (opened before the lockdown, kept to the end)
+    try:
+        lockdown = _limit_resources(int(request["memory_mb"]), int(request["cpu_seconds"]))
+        parse = TASKS[request["task"]](request["args"])
+        lockdown += _lockdown()
+        json.dump({"ok": True, "result": parse(), "lockdown": lockdown}, out)
+    except BaseException as e:  # noqa: BLE001  (MemoryError included: report it rather than die silently)
+        out.seek(0)
+        out.truncate()
+        json.dump({"ok": False, "error": f"{type(e).__name__}: {e}"[:2000]}, out)
+    finally:
+        out.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(worker_main(sys.argv[1:]))

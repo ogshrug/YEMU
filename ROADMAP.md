@@ -11,7 +11,7 @@ Planned work after 0.6.0, in priority order. Tick items off as they land and mov
 ## 2. Trust and hardening
 
 - [ ] **Code-sign the Windows builds** (installer and executables) so SmartScreen and Defender don't warn on first run.
-- [ ] **Isolate host-side parsers.** Run PCAP parsing (scapy) and YARA output parsing in a separate low-privilege subprocess with time and memory limits. These are the largest remaining host attack surface in [docs/threat-model.md](docs/threat-model.md).
+- [x] **Isolate host-side parsers.** The YARA static scan of the sample, the strace archive, the Procmon log and the PCAP are parsed in a locked-down worker process (`yemu/core/isolate.py`): memory, CPU and file-size limits, no child processes, no new files or sockets on Linux, Low integrity on Windows, JSON results. See [docs/threat-model.md](docs/threat-model.md).
 - [ ] **Supply-chain checks:** Dependabot, CodeQL code scanning, a pinned build lockfile, and an SBOM (CycloneDX) attached to each release.
 - [ ] **Branch protection on `main`:** require a PR and green CI (lint, type checks and tests on both platforms).
 - [ ] **Repository hygiene:** stop tracking `.idea/`, and find the editor tool that reformats Markdown files (tables flattened, backslashes stripped).
