@@ -96,6 +96,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "behaviour_chain_strong": 60,  # each: reverse shell, secrets read then sent, SSH key planted, mass deletion
         "threat_intel_network": 40,  # the sample contacted an IP, domain or URL on an abuse.ch list
         "threat_intel_sample": 70,  # the sample's own hash is on an abuse.ch list
+        "threat_intel_signed": 15,  # ... but the sample is validly signed (a real tool a campaign shipped)
         "suspicious_threshold": 30,
         "malicious_threshold": 70,
     },
@@ -198,6 +199,7 @@ behaviour_chain = 30        # each combination benign software rarely shows (see
 behaviour_chain_strong = 60 # each decisive one: reverse shell, secrets read then sent, SSH key planted, mass deletion
 threat_intel_network = 40   # contacted an IP, domain or URL on an abuse.ch list
 threat_intel_sample = 70    # the sample's own hash is on an abuse.ch list
+threat_intel_signed = 15    # listed, but validly signed (Windows): a real tool a campaign shipped
 suspicious_threshold = 30
 malicious_threshold = 70
 

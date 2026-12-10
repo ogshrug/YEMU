@@ -47,6 +47,7 @@ class ThreatScorer:
         "behaviour_chain_strong": 60,
         "threat_intel_network": 40,
         "threat_intel_sample": 70,
+        "threat_intel_signed": 15,
         "suspicious_threshold": 30,
         "malicious_threshold": 70,
     }
@@ -85,6 +86,8 @@ class ThreatScorer:
             score += w["threat_intel_network"]
         if findings.get("intel_sample"):
             score += w["threat_intel_sample"]
+        elif findings.get("intel_signed"):
+            score += w["threat_intel_signed"]
 
         return min(100, score)
 

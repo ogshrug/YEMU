@@ -73,7 +73,11 @@ def case_from_analysis(details, events, expect, name, note=""):
         "sample": filename,
         "kind": "windows" if windows else "deb" if filename.endswith(".deb") else "",
         "yara": _yara(yara),
-        "intel": {"network": int(findings.get("intel_network", 0)), "sample": bool(findings.get("intel_sample"))},
+        "intel": {
+            "network": int(findings.get("intel_network", 0)),
+            "sample": bool(findings.get("intel_sample")),
+            "signed": bool(findings.get("intel_signed")),
+        },
         "events": behaviour,
     }
 
@@ -110,6 +114,7 @@ def _findings(case):
     found["yara_scores"] = list(rule_scores(matches).values())
     found["intel_network"] = case["intel"]["network"]
     found["intel_sample"] = case["intel"]["sample"]
+    found["intel_signed"] = case["intel"].get("signed", False)
     return found
 
 

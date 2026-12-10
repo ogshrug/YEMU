@@ -168,6 +168,8 @@ def test_scoring_and_config():
     scorer = ThreatScorer(yemu_config.load()["scoring"])
     assert scorer.get_verdict(scorer.compute({"intel_sample": True})) == "malicious"
     assert scorer.get_verdict(scorer.compute({"intel_network": 1})) == "suspicious"
+    # a real, validly signed tool that a campaign shipped (ClickFix and PuTTY) is reported, not called malware
+    assert scorer.get_verdict(scorer.compute({"intel_signed": True})) == "clean"
     cfg = yemu_config.load()
     assert cfg["intel"]["feeds"] == ["feodo", "threatfox", "urlhaus"] and cfg["intel"]["enabled"]
     path = yemu_config.save({**cfg, "intel": {**cfg["intel"], "feeds": ["feodo", "nope"]}})
@@ -221,3 +223,12 @@ def test_status_reads_only_the_small_metadata(feeds, monkeypatch):
     found = threat_intel.IntelIndex(_icfg()).lookup_many(["50.16.16.211", "evil-c2.example", "nothing.example"])
     assert [len(v) for v in found.values()] == [1, 1, 0]
     assert sorted(n for n in read if not n.endswith(".meta.json")) == ["feodo.json", "threatfox.json", "urlhaus.json"]
+
+
+def test_signer_name():
+    from yemu.core.windows_guest import signer_name
+
+    assert signer_name("CN=Simon Tatham, O=Simon Tatham, S=Cambridgeshire, C=GB\r\n") == "Simon Tatham"
+    assert signer_name('CN="Contoso, Ltd", O=Contoso') == "Contoso, Ltd"
+    assert signer_name("O=Org, CN=Last") == "Last"
+    assert signer_name("") == ""

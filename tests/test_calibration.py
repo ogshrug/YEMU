@@ -120,7 +120,7 @@ def test_export_round_trip_and_cli(tmp_path, capsys):
     assert case["yara"] == [("Generic_Dropper", 25, "static"), ("Suspicious_API", 50, "memory")]
     path = calibration.save_case(case, tmp_path)
     (loaded,) = calibration.load_corpus(tmp_path)
-    assert loaded["events"] == case["events"] and loaded["intel"] == {"network": 1, "sample": False}
+    assert loaded["events"] == case["events"] and loaded["intel"] == {"network": 1, "sample": False, "signed": False}
     assert path.read_text(encoding="utf-8").count("\n") > len(case["events"])  # one event per line
 
     (result,) = calibration.evaluate([loaded])

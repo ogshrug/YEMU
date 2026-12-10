@@ -160,6 +160,16 @@ def launch(sample):
     return (host[0], host[1].format(f'"{sample}"')) if host else (sample, "")
 
 
+def signer_name(subject):
+    """'CN=Simon Tatham, O=Simon Tatham, C=GB' -> 'Simon Tatham' (empty when unsigned or not valid)."""
+    subject = subject.strip()
+    m = re.search(r'(?:^|,)\s*CN=("(?:[^"]|"")*"|[^,]*)', subject, re.IGNORECASE)
+    name = m.group(1).strip() if m else subject
+    if name.startswith('"') and name.endswith('"') and len(name) > 1:
+        name = name[1:-1].replace('""', '"')
+    return name[:120]
+
+
 class WindowsGuest:
     def __init__(self, orch, run):
         self.orch, self.run = orch, run
@@ -188,6 +198,14 @@ class WindowsGuest:
         digest = await self.ps(f"(Get-FileHash -Algorithm SHA256 -LiteralPath {q(run.guest_sample)}).Hash")
         if digest.strip().lower() != run.sha256:
             raise AnalysisAborted("The sample copied into the VM does not match the original (SHA-256 differs).")
+        run.signer = signer_name(
+            await self.ps(
+                f"$s = Get-AuthenticodeSignature -LiteralPath {q(run.guest_sample)}; "
+                "if ($s.Status -eq 'Valid') { $s.SignerCertificate.Subject }"
+            )
+        )
+        if run.signer:
+            self.orch._notify_ui(f"The sample is validly signed by {run.signer}")
 
     async def manual(self):
         """The VM stays up for hands-on analysis: give the analyst account a fresh password."""
