@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.14 (2026-12-10)
 
 ### Anti-evasion
 - QEMU guests see an ordinary PC instead of QEMU: SMBIOS firmware, system, board and chassis strings with a per-VM serial, ACPI OEM ids that aren't `BOCHS`, and (Windows) a disk that isn't `QEMU HARDDISK`. New VMs get an Intel network card address; existing VMs keep theirs, because a Linux guest's network configuration is tied to it. `[qemu].disguise = false` turns it off.
