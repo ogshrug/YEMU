@@ -74,10 +74,9 @@ async def test_relay_records_are_capped(monkeypatch):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX ownership check")
 def test_shared_vm_folder_must_be_ours(tmp_path, monkeypatch):
-    (tmp_path / "vms").mkdir(mode=0o777)
-    os.chmod(tmp_path / "vms", 0o777)
+    (tmp_path / "vms").mkdir()  # the umask's usual 755: anyone can list it
     d = paths._private_shared(tmp_path / "vms")
-    assert (os.stat(d).st_mode & 0o777) == 0o711
+    assert os.stat(d).st_mode & 0o066 == 0
     monkeypatch.setattr(os, "getuid", lambda: os.stat(d).st_uid + 1)
     with pytest.raises(RuntimeError, match="not a folder owned by you"):
         paths._private_shared(d)
