@@ -71,6 +71,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "analysis": {
         "execution_wait": 60,  # longest the sample runs; logs are collected as soon as everything it started exits
         "timeout": 900,  # hard limit for a whole analysis; the VM is powered off after it
+        "parallel": 1,  # analyses of one VM at a time; past the first, each runs on a throwaway clone (QEMU)
         "max_sample_mb": 0,  # refuse larger samples; 0: no limit (the VM's free space is still checked)
         "max_events": 20000,  # behaviour events stored per analysis (the rest are counted, not stored)
         "max_pcap_mb": 200,  # captures larger than this are not copied back to the host
@@ -181,6 +182,8 @@ max_log_mb = 5
 [analysis]
 execution_wait = 60         # most seconds the sample runs; collection starts early once it exits
 timeout = 900               # seconds; the VM is powered off when it expires
+parallel = 1                # analyses of one VM at a time; past the first, each runs on a throwaway
+                            # clone of its snapshot (QEMU backend; each clone needs the VM's RAM)
 max_sample_mb = 0           # refuse larger samples; 0 = no limit (YEMU still checks the VM has room)
 max_events = 20000
 max_pcap_mb = 200
@@ -309,6 +312,8 @@ def _validate(cfg, path):
     for (section, key), choices in CHOICES.items():
         if cfg[section][key] not in choices:
             raise ConfigError(f"{path}: [{section}].{key} = {cfg[section][key]!r} is not one of {', '.join(choices)}")
+    if not 1 <= cfg["analysis"]["parallel"] <= 16:
+        raise ConfigError(f"{path}: [analysis].parallel must be 1 to 16, got {cfg['analysis']['parallel']}")
     problem = fakenet_problem(cfg["fakenet"])
     if problem:
         raise ConfigError(f"{path}: [fakenet] {problem}")
