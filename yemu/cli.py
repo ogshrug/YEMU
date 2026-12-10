@@ -246,6 +246,27 @@ def cmd_vm_start(args, cfg):
     return 0 if ok else 1
 
 
+def cmd_vm_credentials(args, cfg):
+    import getpass
+
+    backend = _backend(args, cfg)
+    if not hasattr(backend, "set_credentials"):
+        print(
+            f"The {backend.name} backend doesn't log in to guests; credentials are for --backend hyperv.",
+            file=sys.stderr,
+        )
+        return 2
+    # never on the command line: from YEMU_GUEST_PASSWORD (scripts) or a prompt
+    password = os.environ.get("YEMU_GUEST_PASSWORD") or getpass.getpass(f"Password for {args.user} in {args.name}: ")
+    if not password:
+        print("No password given.", file=sys.stderr)
+        return 2
+    backend.set_credentials(args.name, args.user, password)
+    ok, message = asyncio.run(backend.verify_environment(args.name))
+    print(f"Saved the guest account for {args.name}. {message}")
+    return 0 if ok else 1
+
+
 def cmd_vm_stop(args, cfg):
     ok = asyncio.run(_backend(args, cfg).stop_vm(args.name))
     print(f"{args.name}: {'stopped' if ok else 'failed to stop'}")
@@ -665,6 +686,11 @@ def build_parser():
     p.add_argument("--console", action="store_true", help="show the VM's screen in a window")
     p.add_argument("--backend", choices=BACKENDS)
     p.set_defaults(func=cmd_vm_start)
+    p = vm_sub.add_parser("credentials", help="Hyper-V: the guest administrator account YEMU logs in with")
+    p.add_argument("name")
+    p.add_argument("--user", default="analyst")
+    p.add_argument("--backend", choices=BACKENDS, default="hyperv")
+    p.set_defaults(func=cmd_vm_credentials)
     p = vm_sub.add_parser("stop", help="power a VM off")
     p.add_argument("name")
     p.add_argument("--backend", choices=BACKENDS)

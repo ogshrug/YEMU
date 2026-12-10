@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Hyper-V backend (experimental)
+- `[vm].backend = "hyperv"` (or `--backend hyperv`), opt-in and never picked by `auto`: Windows guests built in Hyper-V Manager, driven with PowerShell Direct (`Invoke-Command -VMName`, `Copy-Item -ToSession/-FromSession`), standard checkpoints that keep memory.
+- Every start checks that each network adapter is on a Private switch or disconnected, and refuses otherwise. A check that can't run (no permission, no such VM) refuses too: every script stops at its first error.
+- `yemu vm credentials <vm>` saves the guest account; the password is prompted for or read from `YEMU_GUEST_PASSWORD`, and reaches PowerShell on stdin, never on a command line.
+- Not yet run against a real Hyper-V host (this development machine's account can't manage Hyper-V): the PowerShell is unit-tested and every generated script passes PowerShell's parser.
+
 ## 0.9.12 (2026-12-10)
 
 ### Export

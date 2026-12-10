@@ -6,6 +6,8 @@ import pytest
 from yemu import config as yemu_config
 from yemu import paths
 from yemu.cli import main as cli_main
+from yemu.core.hyperv_backend import HyperVBackend
+from yemu.core.qemu_backend import QemuBackend
 from yemu.core.threat_scorer import ThreatScorer
 from yemu.core.vm_backend import VMBackend, create_backend
 from yemu.core.vm_manager import MockVMManager, VMManager
@@ -42,7 +44,7 @@ def test_scorer_uses_configured_thresholds():
     assert scorer.get_verdict(scorer.compute({"yara_count": 1})) == "malicious"
 
 
-@pytest.mark.parametrize("cls", [VMManager, MockVMManager])
+@pytest.mark.parametrize("cls", [VMManager, MockVMManager, QemuBackend, HyperVBackend])
 def test_backends_implement_full_interface(cls):
     assert issubclass(cls, VMBackend)
     assert not inspect.isabstract(cls)
@@ -56,8 +58,9 @@ def test_backends_implement_full_interface(cls):
 
 def test_create_backend():
     assert create_backend("mock").name == "mock"
+    assert create_backend("hyperv").name == "hyperv"  # opt-in by name only
     with pytest.raises(ValueError):
-        create_backend("hyperv")
+        create_backend("vmware")
 
 
 def test_cli_analyze_mock_end_to_end(tmp_path, capsys):

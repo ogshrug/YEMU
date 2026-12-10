@@ -62,7 +62,7 @@ def test_template_uses_rule_sources():
         ("[analysis]\ntimeout = true\n", "[analysis].timeout must be a whole number, got True"),
         ("[network]\nallow_internet = 1\n", "[network].allow_internet must be true or false, got 1"),
         ('[qemu]\nextra_args = "-m 4096"\n', "[qemu].extra_args must be a list"),
-        ('[vm]\nbackend = "qemuu"\n', "[vm].backend = 'qemuu' is not one of auto, libvirt, qemu, mock"),
+        ('[vm]\nbackend = "qemuu"\n', "[vm].backend = 'qemuu' is not one of auto, libvirt, qemu, hyperv, mock"),
         ('[qemu]\naccel = "hyperv"\n', "[qemu].accel = 'hyperv' is not one of"),
         ("[ui]\ntheme = 5\n", "[ui].theme must be a string, got 5"),
         ('[ui]\ntheme = "blue"\n', "[ui].theme = 'blue' is not one of system, light, dark"),

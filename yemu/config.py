@@ -31,7 +31,7 @@ class ConfigError(ValueError):
 
 DEFAULTS: dict[str, dict[str, Any]] = {
     "vm": {
-        "backend": "auto",  # auto | libvirt | qemu | mock
+        "backend": "auto",  # auto | libvirt | qemu | hyperv | mock
         "default_vm": "ubuntu-clean",
         "default_snapshot": "clean-baseline",
         "agent_timeout": 300,  # seconds to wait for qemu-guest-agent
@@ -135,7 +135,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
 TEMPLATE = r"""# YEMU configuration. Every key is optional; defaults are shown.
 
 [vm]
-backend = "auto"            # auto | libvirt | qemu | mock
+backend = "auto"            # auto | libvirt | qemu | hyperv (opt-in, Windows guests) | mock
 default_vm = "ubuntu-clean"
 default_snapshot = "clean-baseline"
 agent_timeout = 300

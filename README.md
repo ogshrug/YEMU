@@ -97,12 +97,13 @@ New or modified programs and scripts are **dropped files**: ELF, PE (`MZ`) or `#
 | Windows 10/11 | Yes | Yes: `qemu` backend with WHPX acceleration | Yes |
 | Windows through WSL2 | Yes | Yes (needs nested virtualization for KVM speed) | Yes, through WSLg |
 
-YEMU has three VM backends. `[vm].backend = "auto"` (the default) picks the first one that works:
+YEMU has four VM backends. `[vm].backend = "auto"` (the default) picks the first of libvirt, qemu and mock that works; Hyper-V is only used when you choose it:
 
 | Backend | Hosts | How it works |
 |---|---|---|
 | `libvirt` | Linux | libvirt/QEMU-KVM domains, the guest agent through libvirt, isolated libvirt networks, and live memory snapshots. Needs libvirt installed (`scripts/setup_linux.sh` sets it up); the Linux bundle and source installs both support it |
 | `qemu` | Windows, Linux | Runs `qemu-system-x86_64` directly and talks to the guest agent over a local socket. Uses WHPX, KVM or TCG acceleration. Uses QEMU user-mode networking (`restrict=on` for analysis). Snapshots are qcow2 disk snapshots |
+| `hyperv` | Windows (Pro/Enterprise) | **Experimental, opt-in.** Windows guests you build in Hyper-V Manager, driven with PowerShell Direct; checkpoints keep memory, so a revert resumes in seconds. YEMU refuses to start the VM unless every network adapter is on a Private switch or disconnected. See [Hyper-V (experimental)](#hyper-v-experimental) |
 | `mock` | any | Canned responses, so you can explore the UI and CLI without a hypervisor |
 
 Guests can be Linux (traced with strace) or Windows 11 (traced with Process Monitor). See "Preparing an analysis VM".
@@ -310,6 +311,18 @@ The desktop app's **Prepare New VM** button runs the same flow:
 3. Boots the VM on a **NAT** network so the guest can install its tools (`yemu-provision` on libvirt, user-mode NAT on qemu).
 4. Moves the VM onto the **isolated** analysis network: `malware-analysis` with no `<forward>` on libvirt, or `restrict=on` on qemu. Then it checks that the VM can no longer reach the internet.
 5. Waits for the desktop to start, takes the `clean-baseline` snapshot and prints the `analyst` password. Interactive sessions set a fresh one each time.
+
+### Hyper-V (experimental)
+
+The `hyperv` backend hasn't run against a real Hyper-V host yet: its PowerShell is unit-tested and syntax-checked, but treat it as a preview. It needs Windows 10/11 Pro or Enterprise with Hyper-V turned on, and your account in the **Hyper-V Administrators** group (sign out and in after adding it).
+
+1. In Hyper-V Manager, create a Windows 11 VM and install Windows. Set up `C:\yemu-tools` as YEMU does for its QEMU Windows guests (`Procmon64.exe`, `yara64.exe`, and an embeddable Python in `C:\yemu-tools\python`): copying the folder from a VM `yemu vm create` built is simplest.
+2. Connect the VM's network adapter to a **Private** switch (YEMU makes one called `yemu-isolated` the first time it needs it) or disconnect it. YEMU checks this before every start.
+3. Save the guest administrator account YEMU logs in with (PowerShell Direct): `yemu vm credentials <vm> --user <name>`. It asks for the password, or reads `YEMU_GUEST_PASSWORD`. It's stored in YEMU's VM folder, like the QEMU guests' generated passwords.
+4. Shut the VM down cleanly and take a checkpoint named `clean-baseline` (`Checkpoint-VM`, or with the VM running for a memory checkpoint).
+5. Analyse with `yemu analyze sample.exe --backend hyperv --vm <vm>`, or set `[vm].backend = "hyperv"`.
+
+Not on Hyper-V yet: the real-internet relay, host packet capture, clones for parallel runs, and Linux guests (PowerShell Direct only reaches Windows).
 
 ### Windows 11 guests
 

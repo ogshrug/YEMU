@@ -179,7 +179,7 @@ class VMBackend(ABC):
         """Re-attach a stopped VM's interfaces from one network to another."""
 
 
-BACKENDS = ("auto", "libvirt", "qemu", "mock")
+BACKENDS = ("auto", "libvirt", "qemu", "hyperv", "mock")
 
 
 def create_backend(name="auto", ui_callback=None, config=None):
@@ -201,6 +201,10 @@ def create_backend(name="auto", ui_callback=None, config=None):
         return VMManager(ui_callback=ui_callback)
     if name == "qemu":
         return QemuBackend(ui_callback=ui_callback, config=config)
+    if name == "hyperv":  # opt-in only: never picked by "auto"
+        from yemu.core.hyperv_backend import HyperVBackend
+
+        return HyperVBackend(ui_callback=ui_callback, config=config)
     if name != "auto":
         raise ValueError(f"Unknown VM backend '{name}'. Choose from: {', '.join(BACKENDS)}")
 
