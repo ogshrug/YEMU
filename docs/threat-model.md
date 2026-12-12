@@ -64,7 +64,7 @@ Out of scope: a malicious local user with access to the host account, and supply
 | Tampered updates | App updates are downloaded only when the user confirms, and are verified against the release's `SHA256SUMS.txt`, whose Ed25519 signature must match the release key built into YEMU. Rule updates go through the same pinned, size-capped and zip-slip-safe sync as manual syncs. |
 | Guest credentials | Each VM gets a random console password, and SSH password login is off. YEMU only talks to the guest through the agent. |
 | Tampered guest tools | virtio-win, Process Monitor, Sysmon, YARA, the Visual C++ runtime and embeddable Python are pinned to one version and SHA-256, checked after every download and on every cached copy, before they go into a guest. |
-| Forged report content | Reports escape guest strings (the PDF uses ReportLab's `escape`). The GUI renders guest data as plain text, never HTML, and so do its message boxes (Qt would otherwise render text that looks like HTML). Scoring only counts behaviour attributed to the sample's own process tree. |
+| Forged report content | Reports escape guest strings (the PDF uses ReportLab's `escape`). The GUI renders guest data as plain text, never HTML, and so do its message boxes (Qt would otherwise render text that looks like HTML). The Analyze page's live view gets guest events while the run goes on. It shows them as plain-text rows with no links or tooltips, with control and text-direction characters replaced and each value cut to 300 characters. It draws them in batches from a queue, with at most 5,000 rows per table, so a flood of events can't freeze the app. Scoring only counts behaviour attributed to the sample's own process tree. |
 
 ## Residual risks (what the analyst must manage)
 

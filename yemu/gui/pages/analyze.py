@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from yemu.core import archives, url_fetch
 from yemu.core.orchestrator import ASK_CHOICES, ASK_TIMEOUT, Orchestrator
+from yemu.gui.live_panel import LivePanel
 from yemu.gui.widgets import (
     DropZone,
     LogView,
@@ -335,12 +336,18 @@ class AnalyzePage(QWidget):
         self.result_card.hide()
         right.addWidget(self.result_card)
 
+        live_card, livel = card()
+        self.live = LivePanel(ctx)
+        self.live.setMinimumHeight(220)
+        livel.addWidget(self.live, 1)
+        right.addWidget(live_card, 3)
+
         log_card, logl = card()
         logl.addWidget(label("Live log", "SectionTitle"))
         self.log = LogView()
-        self.log.setMinimumHeight(160)
+        self.log.setMinimumHeight(110)
         logl.addWidget(self.log, 1)
-        right.addWidget(log_card, 1)
+        right.addWidget(log_card, 2)
         rw = QWidget()
         rw.setLayout(right)
         grid.addWidget(rw, 0, 1)
@@ -575,10 +582,16 @@ class AnalyzePage(QWidget):
         self.current_stage = None
         self.result_card.hide()
         self.log.clear()
+        self.live.start()
         self.status.setText("Running")
         self._update_start()
         orch = self.orch = Orchestrator(
-            self.ctx.db, vm_manager=self.ctx.backend, ui_callback=self.ctx.log, config=self.ctx.config, ask=self._ask
+            self.ctx.db,
+            vm_manager=self.ctx.backend,
+            ui_callback=self.ctx.log,
+            config=self.ctx.config,
+            ask=self._ask,
+            subscribers=[self.live.subscriber()],
         )
         options = {
             "guest_os": self.vm_combo.currentText(),
@@ -705,6 +718,7 @@ class AnalyzePage(QWidget):
 
     def _finished(self, analysis_id):
         self.ctx.analysis_running = False
+        self.live.stop()
         self._show_session(False)
         if self.current_stage and self.tracker.state(self.current_stage) == "active":
             self.tracker.set_state(self.current_stage, "warn" if self.stage_had_warning else "done")
@@ -719,6 +733,7 @@ class AnalyzePage(QWidget):
 
     def _crashed(self, error):
         self.ctx.analysis_running = False
+        self.live.stop()
         self._show_session(False)
         self.status.setText("Crashed")
         self.log.append_line(f"Analysis crashed: {error}", "CRITICAL")
