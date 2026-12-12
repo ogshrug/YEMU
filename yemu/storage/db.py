@@ -6,7 +6,7 @@ import aiosqlite
 
 from yemu import paths
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # (version, statements). Never edit a released migration; append a new one.
 MIGRATIONS = [
@@ -60,6 +60,20 @@ MIGRATIONS = [
             "UPDATE analyses SET status = CASE WHEN finished_at IS NULL THEN 'interrupted' ELSE 'completed' END",
             "CREATE INDEX IF NOT EXISTS idx_events_analysis ON events(analysis_id)",
             "CREATE INDEX IF NOT EXISTS idx_analyses_started ON analyses(started_at)",
+        ],
+    ),
+    (
+        3,
+        [
+            # similar samples: the file's TLSH, and what each analysis matched, contacted and dropped
+            "ALTER TABLE samples ADD COLUMN tlsh TEXT",
+            """CREATE TABLE IF NOT EXISTS features (
+              analysis_id INTEGER REFERENCES analyses(id),
+              kind TEXT,
+              value TEXT,
+              UNIQUE (analysis_id, kind, value)
+            )""",
+            "CREATE INDEX IF NOT EXISTS idx_features_value ON features(kind, value)",
         ],
     ),
 ]
@@ -236,7 +250,7 @@ class Database:
         try:
             async with self.conn.execute(
                 """
-                SELECT a.*, s.filename, s.sha256, s.md5, s.size_bytes, s.file_type
+                SELECT a.*, s.filename, s.sha256, s.md5, s.size_bytes, s.file_type, s.tlsh
                 FROM analyses a
                 JOIN samples s ON a.sample_id = s.id
                 WHERE a.id = ?
@@ -264,6 +278,93 @@ class Database:
         except Exception as e:
             self.logger.error(f"Failed to get analysis events: {e}")
             return []
+
+    # ------------------------------------------------------------------ similar samples
+    async def _rows(self, sql, params=()):
+        if not self.conn:
+            return []
+        try:
+            async with self.conn.execute(sql, params) as cursor:
+                return [tuple(r) for r in await cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Similarity query failed: {e}")
+            return []
+
+    async def set_tlsh(self, sha256, tlsh):
+        if self.conn and tlsh:
+            await self.conn.execute("UPDATE samples SET tlsh = ? WHERE sha256 = ?", (tlsh, sha256))
+            await self.conn.commit()
+
+    async def set_features(self, analysis_id, features):
+        if not self.conn:
+            return
+        await self.conn.execute("DELETE FROM features WHERE analysis_id = ?", (analysis_id,))
+        await self.conn.executemany(
+            "INSERT OR IGNORE INTO features (analysis_id, kind, value) VALUES (?, ?, ?)",
+            [(analysis_id, k, v) for k, v in features],
+        )
+        await self.conn.commit()
+
+    async def get_features(self, analysis_id):
+        return await self._rows("SELECT kind, value FROM features WHERE analysis_id = ?", (analysis_id,))
+
+    async def unindexed_analyses(self):
+        rows = await self._rows(
+            "SELECT a.id FROM analyses a WHERE a.finished_at IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM features f WHERE f.analysis_id = a.id)"
+        )
+        return [r[0] for r in rows]
+
+    async def indexed_count(self):
+        rows = await self._rows("SELECT COUNT(DISTINCT analysis_id) FROM features")
+        return rows[0][0] if rows else 0
+
+    async def _with_features(self, features, select, tail="", params=()):
+        """Runs select over the features table joined with the given (kind, value) pairs, in chunks."""
+        pairs, out = sorted(features), []
+        for i in range(0, len(pairs), 400):  # SQLite caps the number of bound parameters
+            chunk = pairs[i : i + 400]
+            values = ",".join("(?, ?)" for _ in chunk)
+            flat = [x for pair in chunk for x in pair]
+            out += await self._rows(
+                f"WITH wanted(kind, value) AS (VALUES {values}) {select} "
+                f"FROM features f JOIN wanted w ON f.kind = w.kind AND f.value = w.value {tail}",
+                (*flat, *params),
+            )
+        return out
+
+    async def feature_counts(self, features):
+        """[(kind, value, how many analyses have it)]"""
+        if not features:
+            return []
+        return await self._with_features(
+            features, "SELECT f.kind, f.value, COUNT(DISTINCT f.analysis_id)", "GROUP BY f.kind, f.value"
+        )
+
+    async def analyses_sharing(self, features, exclude_id):
+        """[(analysis_id, kind, value)] of other analyses with any of the features."""
+        if not features:
+            return []
+        return await self._with_features(
+            features, "SELECT f.analysis_id, f.kind, f.value", "WHERE f.analysis_id != ?", (exclude_id,)
+        )
+
+    async def analyses_with_tlsh(self, exclude_id):
+        """[(analysis_id, tlsh)] of other analyses of samples with a TLSH (the latest analysis of each sample)."""
+        return await self._rows(
+            "SELECT MAX(a.id), s.tlsh FROM analyses a JOIN samples s ON a.sample_id = s.id "
+            "WHERE s.tlsh IS NOT NULL AND a.id != ? AND a.finished_at IS NOT NULL "
+            "AND s.id != (SELECT sample_id FROM analyses WHERE id = ?) GROUP BY s.id",
+            (exclude_id, exclude_id),
+        )
+
+    async def analyses_of_sample(self, sha256, exclude_id):
+        """[(analysis_id, started_at)] of other finished analyses of the same file."""
+        return await self._rows(
+            "SELECT a.id, a.started_at FROM analyses a JOIN samples s ON a.sample_id = s.id "
+            "WHERE s.sha256 = ? AND a.id != ? AND a.finished_at IS NOT NULL",
+            (sha256, exclude_id),
+        )
 
     async def close(self):
         if self.conn:

@@ -24,8 +24,10 @@ from yemu.core import (
     heuristics,
     isolate,
     screenshots,
+    similarity,
     static_info,
     tls_ca,
+    tlsh_hash,
 )
 from yemu.core.qemu_backend import RELAY_GUEST_PORT
 from yemu.core.relay import Relay, relayable
@@ -413,6 +415,11 @@ class Orchestrator:
                 self._notify_ui(f"Static analysis: {text}", "WARN")
         except Exception as e:
             self._notify_ui(f"Static file analysis failed: {e}", "WARN")
+        try:  # the similarity hash: plain byte counting, no parsing
+            if fuzzy := await asyncio.to_thread(tlsh_hash.hash_file, run.sample_path):
+                run.static_info["tlsh"] = fuzzy
+        except (OSError, ValueError) as e:
+            self._notify_ui(f"Could not compute the TLSH: {e}", "WARN")
         if self.config["analysis"].get("capa", True) and str(run.static_info.get("type", "")).startswith(("PE", "ELF")):
             run.capa_task = asyncio.create_task(self._capa(run))
 
@@ -469,6 +476,7 @@ class Orchestrator:
             if not sample_id:
                 self._notify_ui("Failed to create sample record in database.", "CRITICAL")
                 return False
+            await self.db.set_tlsh(run.sha256, run.static_info.get("tlsh"))
             run.analysis_id = await self.db.create_analysis(
                 sample_id, datetime.now(), guest_os=run.base_vm, snapshot=run.snapshot
             )
@@ -874,6 +882,18 @@ class Orchestrator:
                 "are refused by most programs and logged by name.",
                 "WARN",
             )
+
+    async def _similar(self, run):
+        """Index the run for similar-sample search and name the closest earlier analysis."""
+        try:
+            await similarity.index(self.db, run.analysis_id)
+            found = await similarity.similar(self.db, run.analysis_id, limit=1)
+        except Exception as e:  # noqa: BLE001  (a convenience: never fails the analysis)
+            self.logger.warning("Similar-sample search failed: %s", e)
+            return
+        if found:
+            top = found[0]
+            self._notify_ui(f"Similar to analysis #{top['id']} ({top['filename']}): {'; '.join(top['reasons'][:2])}.")
 
     def _defender_wanted(self):
         a = self.config["analysis"]
@@ -1447,3 +1467,4 @@ class Orchestrator:
             self._notify_ui("Report saved successfully.", "INFO")
         except Exception as e:
             self._notify_ui(f"Failed to save report: {e}", "WARN")
+        await self._similar(run)
