@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Suricata: when it's installed, YEMU runs it over each run's capture with the ET Open rules (`yemu update suricata` fetches them through `suricata-update`), and the report's Alerts tab and the HTML and PDF reports list what fired. Alerts aren't scored yet. HTTPS is encrypted in the capture, so the fake internet's decrypted requests are checked in a second pass and listed apart. It runs with the parser worker's limits; `yemu doctor` shows it. The Linux CI job installs Suricata and checks that a known alert fires and a benign capture raises none.
+
 ## 0.9.46 (2026-12-13)
 
 - Fixed: on Windows hosts, the guest memory dump wasn't deleted after Volatility read it. QEMU creates the dump read-only, and the cleanup skipped what it couldn't delete, so each run with memory forensics (on by default since 0.9.33) left the guest's RAM, 3 to 6 GB, in `<data>/captures/<id>-memory`. Dumps are deleted now. To free the space from earlier runs, delete those folders (clear the read-only attribute first, e.g. `attrib -r` on the `memory.elf` inside).

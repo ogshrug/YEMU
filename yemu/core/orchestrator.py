@@ -30,6 +30,7 @@ from yemu.core import (
     screenshots,
     similarity,
     static_info,
+    suricata,
     tls_ca,
     tlsh_hash,
 )
@@ -1590,6 +1591,10 @@ class Orchestrator:
             await self._add_capa(run, findings)
             await self._add_memory(run, findings)
             await self._threat_intel(run, findings)
+            pcap = paths.captures_dir() / f"{run.analysis_id}.pcap"
+            scan = suricata.scan(self.config["suricata"], pcap, run.fakenet_rows, self._parse, self._notify_ui)
+            if found := await scan:
+                findings["suricata"] = found
             await self._add_lookups(run, findings)
             scorer = ThreatScorer(self.config["scoring"])
             score = scorer.compute({**findings, "yara_scores": list(rule_scores(yara_matches).values())})

@@ -489,6 +489,16 @@ def cmd_update(args, cfg):
 
     what = args.what
     rc = 0
+    if what == "suricata":
+        from yemu.core import suricata
+
+        try:
+            m = suricata.update_rules(cfg["suricata"])
+        except suricata.SuricataError as e:
+            print(f"Suricata rule update failed: {e}", file=sys.stderr)
+            return 1
+        print(f"Suricata rules: {m['rules']:,} from {m['source']} (SHA-256 {m['sha256'][:16]}...) in {m['path']}")
+        return 0
     if what in ("check", "rules"):
         synced = synced_sets()
         print("YARA rules:")
@@ -679,6 +689,24 @@ def cmd_doctor(args, cfg):
             "Volatility 3 (memory forensics)",
             bool(command),
             " ".join(command[:1]) if command else "not found: pip install volatility3, or set [memory].volatility",
+        )
+
+    from yemu.core import suricata
+
+    found, rules = suricata.binary(cfg["suricata"]), suricata.rules_status(cfg["suricata"])
+    if not cfg["suricata"]["enabled"]:
+        _check("Suricata (network signatures)", True, "turned off ([suricata].enabled)")
+    else:
+        _check(
+            "Suricata (network signatures)",
+            bool(found and rules),
+            (
+                f"{found}; {rules['rules']:,} rules ({rules['source']})"
+                if rules
+                else f"{found}; no rules: yemu update suricata"
+            )
+            if found
+            else "not installed (optional): see README, Suricata",
         )
 
     print("\nDesktop app:")
@@ -893,9 +921,10 @@ def build_parser():
     p.add_argument(
         "what",
         nargs="?",
-        choices=("check", "rules", "app"),
+        choices=("check", "rules", "app", "suricata"),
         default="check",
-        help="check (default): report both; rules: sync if due; app: download the new release",
+        help="check (default): report both; rules: sync if due; app: download the new release; "
+        "suricata: fetch ET Open for Suricata",
     )
     p.add_argument("--force", action="store_true", help="with `rules`: sync even if not due")
     p.set_defaults(func=cmd_update)

@@ -283,6 +283,9 @@ def build_report(details, events):
         ),
         # memory forensics (Volatility): see memory_forensics.summarise
         "memory": (scoring.get("findings") or {}).get("memory") or {},
+        # Suricata: {alerts, decrypted_alerts (the fake internet's decrypted HTTPS), rules, errors}; empty when it
+        # didn't run
+        "suricata": (scoring.get("findings") or {}).get("suricata") or {},
         "score": details.get("threat_score") or 0,
         "yara_matches": yara_matches if isinstance(yara_matches, list) else [],
         "events": parsed,

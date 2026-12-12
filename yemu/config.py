@@ -159,6 +159,14 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "keep_dump": False,  # keep the dump (as big as the guest's RAM) in <data>/captures/<id>-memory
         "symbols_index": "",  # banner -> ISF index for Linux kernels; empty: Abyss-W4tcher/volatility3-symbols
     },
+    "suricata": {
+        # network signatures over the run's PCAP (yemu/core/suricata.py); Suricata is installed separately
+        "enabled": True,  # runs when Suricata and its rules are found
+        "path": "",  # the suricata program; empty: the PATH, then C:\\Program Files\\Suricata
+        "rules": "",  # the folder with suricata.rules; empty: <data>/suricata/rules (yemu update suricata)
+        "timeout": 300,  # seconds per pass
+        "memory_mb": 3072,
+    },
     "rules": {
         # every source is synced into its own set and loaded; entries are
         # {source = "yara-forge", package = core | extended | full, ref} (curated weekly bundle) or
@@ -306,6 +314,14 @@ volatility = ""             # the vol program; empty: this Python's volatility3 
 timeout = 900               # seconds for all of Volatility's checks
 keep_dump = false           # keep the dump (as big as the guest's RAM) in <data>/captures/<id>-memory
 symbols_index = ""          # Linux kernel symbols index (banners_plain.json); empty: Abyss-W4tcher/volatility3-symbols
+
+[suricata]
+# network signatures (ET Open) over the run's PCAP; install Suricata, then `yemu update suricata` for the rules
+enabled = true              # runs when Suricata and its rules are found
+path = ""                   # the suricata program; empty: the PATH, then C:\Program Files\Suricata
+rules = ""                  # folder with suricata.rules; empty: YEMU's own, filled by `yemu update suricata`
+timeout = 300               # seconds per pass
+memory_mb = 3072
 
 [rules]
 max_download_mb = 100       # per source
