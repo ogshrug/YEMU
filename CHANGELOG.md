@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.29 (2026-12-12)
 
 ### Screenshots of the guest
 - YEMU takes a screenshot of the guest's screen every `[analysis].screenshot_interval` seconds (5; 0 turns it off) while the sample runs, plus one when it's done, up to `[analysis].max_screenshots` (30). A frame that matches the one before is dropped, so an idle screen costs nothing.
