@@ -4,7 +4,8 @@
 // depend on how the kernel's BTF names the wrappers' parameter ("regs" on 6.x, "__unused" on some of 7.0's).
 //
 // $1 is a number, secret until the run starts and above any PID: the process that calls kill($1, 0) becomes the root
-// of the traced tree (the launcher does, then execs the sample), which works in any PID namespace. Each printf is one
+// of the traced tree (the launcher does, then execs the sample), which works in any PID namespace. $2 is 1 in an
+// interactive session (every new process is traced; see wake_up_new_task), else 0. Each printf is one
 // record,
 //   <kind> <pid> <tid> <ns> <nr> <n1> <n2> <n3> :: <string>
 // and `bpftrace -f json` writes each as one JSON object, so a file name with a newline in it can't forge another.
@@ -13,17 +14,24 @@
 // A argv[n1] of the last execve, S the second path of the last entry, R return value (n1) of the last entry.
 
 BEGIN { printf("T 0 0 0 0 %llu 0 0 :: %s\n", nsecs, strftime("%s.%f", nsecs)); }
-END { clear(@t); }
+END { clear(@t); clear(@x); }
 
 kprobe:__x64_sys_kill /!@t[pid] && *(int64 *)(arg0 + 112) == $1 && *(int64 *)(arg0 + 104) == 0/ {
   @t[pid] = 1;
   printf("P %d %d %llu 0 0 0 0 :: \n", pid, tid, nsecs);
 }
 
-// a new process (not a new thread) of a traced one is traced too
-kfunc:vmlinux:wake_up_new_task /@t[pid] && (uint64)args.p->tgid != pid/ {
+// a new process (not a new thread) of a traced one is traced too. $2 = 1 (an interactive session): so is every new
+// process, the analyst's shell and what they start, except the guest agent's commands (@x) and what those start
+kfunc:vmlinux:wake_up_new_task /$2 == 1 && !@t[pid] && (@x[pid] || comm == "qemu-ga") && (uint64)args.p->tgid != pid/ {
+  @x[args.p->tgid] = 1;
+}
+kfunc:vmlinux:wake_up_new_task /(@t[pid] || ($2 == 1 && !@x[pid] && comm != "qemu-ga")) && (uint64)args.p->tgid != pid/ {
   @t[args.p->tgid] = 1;
   printf("C %d %d %llu 0 %d 0 0 :: \n", pid, tid, nsecs, args.p->tgid);
+}
+kfunc:vmlinux:do_exit /@x[pid] && pid == tid/ {
+  delete(@x[pid]);
 }
 kfunc:vmlinux:do_exit /@t[pid] && pid == tid/ {
   delete(@t[pid]);

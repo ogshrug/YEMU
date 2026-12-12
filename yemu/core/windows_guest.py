@@ -217,9 +217,10 @@ class WindowsGuest:
         await self.ps(f"net user analyst {q(password)} | Out-Null")
         return "analyst", password
 
-    async def execute(self):
+    async def execute(self, start_sample=True):
+        """Start Procmon, then the sample; start_sample=False (an interactive session) leaves that to the analyst."""
         run = self.run
-        self.orch._notify_ui("Executing sample with Procmon monitoring...")
+        self.orch._notify_ui("Executing sample with Procmon monitoring..." if start_sample else "Starting Procmon...")
         # the sample starts in the analyst's desktop session, so wait for the automatic logon to finish
         for _ in range(60):
             if (await self.ps(ANALYST_LOGGED_ON)).strip() not in ("", "0"):
@@ -243,6 +244,8 @@ class WindowsGuest:
         if capturing.strip() != "True":
             self.orch._notify_ui("Procmon's driver did not load; the sample's behaviour may be missing.", "WARN")
         await self.orch._disk_manifest(run)
+        if not start_sample:
+            return
         program, arguments = launch(run.guest_sample)
         task = q(f"yemu-{secrets.token_hex(4)}")
         await self.ps(

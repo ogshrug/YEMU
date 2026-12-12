@@ -24,6 +24,7 @@ from yemu.core import (
     enrichment,
     events,
     heuristics,
+    interactive,
     isolate,
     memory_forensics,
     screenshots,
@@ -214,6 +215,7 @@ class _Run:
         self.run_gui = run_gui
         self.run_pcap = run_pcap
         self.analysis_id = None
+        self.session = None  # an interactive session's clock (Add time, Stop and report)
         self.kind = sample_kind(sample_path) if os.path.isfile(sample_path) else "unknown"
         self.sha256 = self.md5 = ""
         self.size = 0
@@ -258,6 +260,7 @@ class _Run:
         self.clock_skew = 0.0  # seconds the guest's clock is ahead of the host's; its own log times are moved back
         self.guest_now = ""  # the guest's local time when that was measured (ISO, with its UTC offset)
         self.memory_task = None  # Volatility on the guest's memory dump, running while the run goes on
+        self.pipeline_started = 0.0  # loop time the pipeline began: [analysis].timeout counts from here
 
 
 class Orchestrator:
@@ -369,6 +372,7 @@ class Orchestrator:
         status, error = "completed", None
         try:
             try:
+                run.pipeline_started = asyncio.get_running_loop().time()
                 await asyncio.wait_for(self._pipeline(run), timeout=acfg["timeout"])
                 if run.keep_vm:
                     status = "manual"
@@ -511,26 +515,10 @@ class Orchestrator:
 
     async def _pipeline(self, run):
         await self._prepare_vm(run)
+        login = None
         if run.run_gui:
-            self._notify_ui("Opening VM GUI...")
-            # the console password is only shown once at VM creation; set a fresh one for this session
-            if run.windows:
-                user, password = await run.windows.manual()
-            else:
-                password = secrets.token_urlsafe(9)
-                # VMs from the catalog have an analyst account; older ones only the image's default user
-                user = "analyst" if (await self._cmd(run, "id -u analyst 2>/dev/null")).strip() else "ubuntu"
-                await self._cmd(run, f"echo {q(user + ':' + password)} | chpasswd")
-                await self._cmd(run, f"chmod 755 {q(run.workdir)} && chmod 644 {q(run.guest_sample)}")
-            await self.vm_manager.open_gui(run.guest_os)
-            self._notify_ui(
-                f"Manual analysis started. VM will remain open. Log in as {user} / {password}; "
-                f"the sample is at {run.guest_sample}",
-                "INFO",
-            )
-            run.keep_vm = True
-            await self.db.update_analysis(run.analysis_id, verdict="manual", yara_matches=run.static_matches)
-            return
+            self._notify_ui("Opening the VM's console...")
+            login = await interactive.open_console(self, run)
         await self._guest_clock(run)
         if run.windows:
             if run.run_pcap and not run.host_pcap:
@@ -541,12 +529,13 @@ class Orchestrator:
             if self.config["network"]["fake_internet"]:
                 await self._start_fakenet(run)
             await self.bus.publish(run.analysis_id, [("process", 0.1, "INFO", {"msg": "Execution started"})])
-            await run.windows.execute()
+            await run.windows.execute(start_sample=not run.run_gui)
             watcher = asyncio.create_task(self._watch_connections(run)) if run.fakenet else None
-            user = asyncio.create_task(self._simulate_user(run))
+            # no mouse moved for them while the analyst uses the VM
+            user = None if run.run_gui else asyncio.create_task(self._simulate_user(run))
             screens = asyncio.create_task(self._screenshots(run))
             try:
-                await run.windows.wait_for_exit()
+                await (interactive.session(self, run, login) if run.run_gui else run.windows.wait_for_exit())
             finally:
                 for task in (watcher, run.relay_task, user, screens):
                     if task:
@@ -593,14 +582,15 @@ class Orchestrator:
                 self._notify_ui("Procmon saw nothing from the sample; it may not have started.", "WARN")
             return
         await self._execute(run)
-        user = asyncio.create_task(self._simulate_user(run))
+        user = None if run.run_gui else asyncio.create_task(self._simulate_user(run))
         screens = asyncio.create_task(self._screenshots(run))
         await asyncio.sleep(0)  # let it start, even if the sample exits at once
         try:
-            await self._wait_for_exit(run)
+            await (interactive.session(self, run, login) if run.run_gui else self._wait_for_exit(run))
         finally:
-            user.cancel()
-            screens.cancel()
+            for task in (user, screens):
+                if task:
+                    task.cancel()
         await self._screenshot(run, final=True)
         # after the wait, so unpacked or injected code is in memory; long-lived processes are what's left
         await self._dump_memory(run)
@@ -696,6 +686,14 @@ class Orchestrator:
         await self._start_tracer(run)
         started = f"Execution started (traced with {self._tracer_name(run)})"
         await self.bus.publish(run.analysis_id, [("process", 0.1, "INFO", {"msg": started})])
+        if run.run_gui:
+            if run.tracer != "ebpf":
+                self._notify_ui(
+                    "This guest has no eBPF tracer, and strace can't follow a program you start yourself: the "
+                    "session records the disk changes, the fake internet and the PCAP only.",
+                    "WARN",
+                )
+            return
         w, s = q(run.workdir), q(run.guest_sample)
         user = AS_ROOT if self.config["analysis"]["run_as_root"] else AS_ANALYST
         if run.kind != "deb":
@@ -778,6 +776,7 @@ class Orchestrator:
                 await self._cmd(
                     run,
                     f"cd {w} && ({EBPF_ENV} nohup bpftrace -f json -o {q(run.guest_trace)} {q(script)} {token} "
+                    f"{1 if run.run_gui else 0} "
                     f">{w}/bpftrace.log 2>&1 &)",
                 )
                 # compiling and attaching the probes takes a few seconds; BEGIN's record comes once they're on
@@ -1053,7 +1052,7 @@ class Orchestrator:
         """The guest's RAM to a host file before anything else runs in the guest; Volatility reads it in the
         background while the run goes on (see _add_memory)."""
         mcfg = self.config["memory"]
-        if not mcfg["enabled"] or run.run_gui or not run.analysis_id:
+        if not mcfg["enabled"] or not run.analysis_id:
             return
         command = memory_forensics.volatility_command(mcfg)
         if not command:
@@ -1185,7 +1184,7 @@ class Orchestrator:
     async def _screenshots(self, run):
         """A screenshot of the guest every [analysis].screenshot_interval seconds while the sample runs."""
         interval = self.config["analysis"].get("screenshot_interval", 5)
-        if not interval or run.run_gui:  # an interactive session: the analyst is watching the screen
+        if not interval:
             return
         run.started_at = asyncio.get_running_loop().time()
         try:
@@ -1197,7 +1196,7 @@ class Orchestrator:
     async def _screenshot(self, run, final=False):
         """Take one frame; False when there's no point taking more (cap reached, or the backend can't)."""
         acfg = self.config["analysis"]
-        if not acfg.get("screenshot_interval", 5) or run.run_gui or not run.analysis_id:
+        if not acfg.get("screenshot_interval", 5) or not run.analysis_id:
             return False
         if len(run.screens) >= acfg.get("max_screenshots", 30) + (1 if final else 0):
             return False
@@ -1293,6 +1292,8 @@ class Orchestrator:
                     "WARN",
                 )
             run.events = parsed["events"]
+            if run.run_gui and ebpf:
+                interactive.attribute(run.events, run.guest_sample)
             await self._store_events(run, parsed["logs"])
         except Exception as e:
             self._notify_ui(f"{'eBPF trace' if run.tracer == 'ebpf' else 'Strace'} collection failed: {e}", "WARN")
@@ -1467,7 +1468,7 @@ class Orchestrator:
                 return
             matches = await asyncio.to_thread(
                 index.match_run,
-                run.events,
+                interactive.scored(run.events),
                 run.fakenet_rows,
                 sha256=run.sha256,
                 ignore_ips=fake_ips(self.config["fakenet"]),
@@ -1539,7 +1540,10 @@ class Orchestrator:
         try:
             self._notify_ui("Computing threat score...")
             findings = await asyncio.to_thread(
-                heuristics.analyse, run.events, kind=run.kind, fake_ips=fake_ips(self.config["fakenet"])
+                heuristics.analyse,
+                interactive.scored(run.events),
+                kind=run.kind,
+                fake_ips=fake_ips(self.config["fakenet"]),
             )
             static_info.add_findings(findings, run.static_info)
             if run.origin:

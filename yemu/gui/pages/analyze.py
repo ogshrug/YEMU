@@ -102,7 +102,11 @@ STAGES = [
         ("Verifying VM environment", "Reverting VM", "Starting VM", "Waiting for guest agent"),
     ),
     ("inject", "Inject sample", ("Injecting sample",)),
-    ("execute", "Run and monitor", ("Executing sample", "Starting packet capture")),
+    (
+        "execute",
+        "Run and monitor",
+        ("Executing sample", "Starting packet capture", "Opening the VM's console", "Starting Procmon"),
+    ),
     ("memory", "Memory dump and scan", ("Dumping guest memory", "Running in-guest YARA memory scan")),
     ("collect", "Collect behaviour and network", ("Collecting behavioral logs", "Stopping packet capture")),
     ("score", "Score and verdict", ("Computing threat score",)),
@@ -241,8 +245,12 @@ class AnalyzePage(QWidget):
         ol.addLayout(form)
         self.pcap = QCheckBox("Capture network traffic (PCAP)")
         self.pcap.setChecked(True)
-        self.interactive = QCheckBox("Interactive session (no automated monitoring)")
-        self.interactive.setToolTip("Opens the VM's console for you to work in; YEMU doesn't trace or score the run.")
+        self.interactive = QCheckBox("Interactive session (you use the VM; it's traced and scored)")
+        self.interactive.setToolTip(
+            "Opens the VM's console for you to work in and records the run as usual. Start the sample yourself; "
+            "what it does, and what you start that opens it or a file it dropped, is scored. Run for sets how long "
+            "the session lasts; Add time and Stop and report appear while it runs."
+        )
         ol.addWidget(self.pcap)
         ol.addWidget(self.interactive)
         self.backend_note = label("", "Muted", wrap=True)
@@ -278,6 +286,27 @@ class AnalyzePage(QWidget):
         pl.addWidget(self.bar)
         self.tracker = StageTracker([(k, t) for k, t, _ in STAGES])
         pl.addWidget(self.tracker)
+        # an interactive session's controls, shown while the analyst has the VM
+        self.session_row = QWidget()
+        sr = QHBoxLayout(self.session_row)
+        sr.setContentsMargins(0, 4, 0, 0)
+        self.session_left = label("", "Muted")
+        self.add_time_btn = button("Add time", "plus")
+        self.add_time_btn.setToolTip("Two more minutes (never past [analysis].timeout less the time to collect)")
+        self.add_time_btn.clicked.connect(self._add_time)
+        self.stop_btn = button("Stop and report", "stop")
+        self.stop_btn.setToolTip("End the session now: collect what was recorded and score it")
+        self.stop_btn.clicked.connect(self._stop_session)
+        sr.addWidget(self.session_left)
+        sr.addStretch(1)
+        sr.addWidget(self.add_time_btn)
+        sr.addWidget(self.stop_btn)
+        self.session_row.hide()
+        self.session_timer = QTimer(self)
+        self.session_timer.setInterval(1000)
+        self.session_timer.timeout.connect(self._tick_session)
+        pl.addWidget(self.session_row)
+        self.orch = None
         right.addWidget(prog)
 
         # a question from the running analysis (a hard-coded address the sample is connecting to): a window of its
@@ -548,7 +577,7 @@ class AnalyzePage(QWidget):
         self.log.clear()
         self.status.setText("Running")
         self._update_start()
-        orch = Orchestrator(
+        orch = self.orch = Orchestrator(
             self.ctx.db, vm_manager=self.ctx.backend, ui_callback=self.ctx.log, config=self.ctx.config, ask=self._ask
         )
         options = {
@@ -612,6 +641,33 @@ class AnalyzePage(QWidget):
             self._reply(choice)
         self._clear_question()
 
+    def _session(self):
+        return self.orch.session if self.orch else None
+
+    def _show_session(self, shown):
+        self.session_row.setVisible(shown)
+        if shown:
+            self._tick_session()
+            self.session_timer.start()
+        else:
+            self.session_timer.stop()
+
+    def _tick_session(self):
+        session = self._session()
+        if session is None:
+            return
+        left = int(session.remaining())
+        self.session_left.setText(f"Interactive session: {left // 60}:{left % 60:02d} left")
+
+    def _add_time(self):
+        if session := self._session():
+            session.add_time()  # thread-safe: it hops to the analysis loop
+
+    def _stop_session(self):
+        if session := self._session():
+            session.stop()
+        self._show_session(False)
+
     def _advance(self, key):
         if self.current_stage == key:
             return
@@ -631,6 +687,10 @@ class AnalyzePage(QWidget):
         if not self.ctx.analysis_running:
             return
         self.log.append_line(msg, severity)
+        if msg.startswith("Interactive session: ") and "the time is up" not in msg:
+            self._show_session(True)
+        elif msg.startswith(("Interactive session stopped", "Interactive session: the time is up")):
+            self._show_session(False)
         for key, _, prefixes in STAGES:
             if msg.startswith(prefixes):
                 self._advance(key)
@@ -645,6 +705,7 @@ class AnalyzePage(QWidget):
 
     def _finished(self, analysis_id):
         self.ctx.analysis_running = False
+        self._show_session(False)
         if self.current_stage and self.tracker.state(self.current_stage) == "active":
             self.tracker.set_state(self.current_stage, "warn" if self.stage_had_warning else "done")
         self.bar.setValue(len(STAGES))
@@ -658,6 +719,7 @@ class AnalyzePage(QWidget):
 
     def _crashed(self, error):
         self.ctx.analysis_running = False
+        self._show_session(False)
         self.status.setText("Crashed")
         self.log.append_line(f"Analysis crashed: {error}", "CRITICAL")
         self._update_start()
