@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.44 (2026-12-13)
 
 - Fixed: the Windows installer, portable zip and Linux tarball of 0.9.40-0.9.43 left out Sysmon's configuration (`yemu/guest/sysmon.xml`). From those builds, Windows guests got no Sysmon; pip and source installs were fine. A test now checks that the bundle carries every guest file.
 
