@@ -15,6 +15,7 @@ datas = [
     (str(ROOT / "yemu" / "guest" / "autounattend.xml"), "yemu/guest"),
     (str(ROOT / "yemu" / "guest" / "windows-debloat.ps1"), "yemu/guest"),
     (str(ROOT / "yemu" / "guest" / "trace.bt"), "yemu/guest"),
+    (str(ROOT / "yemu" / "guest" / "sysmon.xml"), "yemu/guest"),
     (str(ROOT / "yemu" / "gui" / "assets"), "yemu/gui/assets"),
     (str(ROOT / "LICENSE"), "."),
     (str(ROOT / "NOTICE"), "."),
