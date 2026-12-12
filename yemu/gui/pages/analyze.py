@@ -103,7 +103,7 @@ STAGES = [
     ),
     ("inject", "Inject sample", ("Injecting sample",)),
     ("execute", "Run and monitor", ("Executing sample", "Starting packet capture")),
-    ("memory", "In-guest memory scan", ("Running in-guest YARA memory scan",)),
+    ("memory", "Memory dump and scan", ("Dumping guest memory", "Running in-guest YARA memory scan")),
     ("collect", "Collect behaviour and network", ("Collecting behavioral logs", "Stopping packet capture")),
     ("score", "Score and verdict", ("Computing threat score",)),
     ("report", "Save report", ("Saving report",)),

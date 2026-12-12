@@ -669,6 +669,17 @@ def cmd_doctor(args, cfg):
         ready = capa_scan.rules_ready()
         detail = f"{capa_scan.version()}, rules " + ("ready" if ready else "not downloaded: yemu sync-rules")
         _check("capa (capabilities, ATT&CK)", ready, detail)
+    from yemu.core import memory_forensics
+
+    command = memory_forensics.volatility_command(cfg["memory"])
+    if not cfg["memory"]["enabled"]:
+        _check("Volatility 3 (memory forensics)", True, "turned off ([memory].enabled)")
+    else:
+        _check(
+            "Volatility 3 (memory forensics)",
+            bool(command),
+            " ".join(command[:1]) if command else "not installed: pip install volatility3 (optional)",
+        )
 
     print("\nDesktop app:")
     try:

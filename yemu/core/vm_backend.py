@@ -21,6 +21,10 @@ def valid_vm_name(name):
     return bool(VM_NAME.fullmatch(name or ""))
 
 
+class MemoryDumpError(RuntimeError):
+    """The guest's memory could not be written out (no room on the host, or the hypervisor refused)."""
+
+
 class GuestCommandError(RuntimeError):
     """A guest command could not be run, or did not finish in time; its output is unknown."""
 
@@ -143,6 +147,11 @@ class VMBackend(ABC):
 
     async def screenshot(self, vm_name, path):
         """Saves a PNG of the guest's screen to path (a host file). False where it can't."""
+        return False
+
+    async def dump_memory(self, vm_name, path):
+        """Writes the running guest's RAM to path (a host file, an ELF core Volatility reads). False where it can't;
+        raises MemoryDumpError when it tried and failed."""
         return False
 
     # True when prepare_clone can run more analyses of one VM at a time ([analysis].parallel)

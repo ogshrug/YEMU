@@ -379,6 +379,14 @@ class ReportPage(QWidget):
         self.capa_tree.setColumnWidth(2, 260)
         self.tabs.addTab(self.capa_tree, "Capabilities")
 
+        # Memory: what Volatility found in the guest's RAM at the end of the run (hidden when it didn't run)
+        self.memory_tree = QTreeWidget()
+        self.memory_tree.setHeaderLabels(["Found in memory", "Process", "Detail"])
+        self.memory_tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.memory_tree.setColumnWidth(0, 360)
+        self.memory_tree.setColumnWidth(1, 220)
+        self.tabs.addTab(self.memory_tree, "Memory")
+
         # Behaviour
         bw = QWidget()
         bl = QVBoxLayout(bw)
@@ -542,6 +550,8 @@ class ReportPage(QWidget):
         self._fill_findings(r)
         self._fill_static(r["static"])
         self._fill_capa(r["capa"])
+        self._fill_memory(r["memory"])
+        self.tabs.setTabVisible(self.tabs.indexOf(self.memory_tree), bool(r["memory"]))
         self.filmstrip.set_frames(r["screenshots"])
         self.tabs.setTabVisible(self.tabs.indexOf(self.filmstrip), bool(r["screenshots"]))
         if r["status"] in ("failed", "timeout", "interrupted", "running"):
@@ -696,6 +706,73 @@ class ReportPage(QWidget):
             item = self.static_tree.topLevelItem(i)
             if item is not None and item.childCount() > 12:
                 item.setExpanded(False)
+
+    def _fill_memory(self, memory):
+        tree = self.memory_tree
+        tree.clear()
+        if not memory:
+            return
+
+        def group(title, rows, expanded=True):
+            top = QTreeWidgetItem([title, "", ""])
+            for cells, tip in rows:
+                item = QTreeWidgetItem(cells)
+                if tip:
+                    item.setToolTip(0, tip)
+                    item.setToolTip(2, tip)
+                top.addChild(item)
+            tree.addTopLevelItem(top)
+            top.setExpanded(expanded)
+
+        def who(row):
+            return f"{row.get('process') or row.get('name') or '?'} ({row.get('pid')})" + (
+                "  [sample]" if row.get("sample") else ""
+            )
+
+        injected = memory.get("injected", [])
+        group(
+            f"Injected code ({len(injected)})",
+            [
+                (
+                    [f"{i['start']}-{i['end']}", who(i),
+                     " ".join(x for x in (i["protection"], f"holds an {i['header']} file" if i["header"] else "",
+                                          i.get("path", "")) if x)],
+                    i.get("hexdump", ""),
+                )
+                for i in injected
+            ],
+        )  # fmt: skip
+        if memory.get("hidden"):
+            group(
+                f"Hidden processes ({len(memory['hidden'])})",
+                [(["", who(h), "in memory, not in the process list"], "") for h in memory["hidden"]],
+            )
+        if memory.get("kind") == "linux" and "syscalls" in memory.get("checked", []):
+            hooks = memory.get("hooks", [])
+            group(
+                f"Hooked system calls ({len(hooks)})",
+                [
+                    ([f"{h['table']} #{h['index']}", "", f"handler at {h['handler']}, outside the kernel"], "")
+                    for h in hooks
+                ],
+            )
+        sockets = memory.get("sockets", [])
+        group(
+            f"Network sockets ({memory.get('socket_count', len(sockets))})",
+            [([f"{x['proto']} {x['local']} -> {x['remote']}", who(x), x["state"]], "") for x in sockets],
+            expanded=any(x["sample"] or x["public"] for x in sockets),
+        )
+        processes = memory.get("processes", [])
+        group(
+            f"Processes ({memory.get('process_count', len(processes))})",
+            [([str(p["pid"]), who(p), f"parent {p['ppid']}"], "") for p in processes],
+            expanded=False,
+        )
+        for key, why in memory.get("errors", {}).items():
+            tree.addTopLevelItem(QTreeWidgetItem([f"Not checked: {key}", "", why]))
+        took = sum(memory.get("seconds", {}).values())
+        if took:
+            tree.addTopLevelItem(QTreeWidgetItem([f"Volatility took {took:.0f} s of checks", "", ""]))
 
     def _fill_capa(self, capa):
         self.capa_tree.clear()

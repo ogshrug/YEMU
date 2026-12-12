@@ -7,6 +7,9 @@ so it can't write to the user's files). Results come back as JSON, never pickle,
 has taken over can lie about its results but can't run code in YEMU. The caller kills it on timeout.
 
 Run inline (in-process) with the same task code when [analysis].isolate_parsers is off.
+
+run_program() confines a program that isn't YEMU's own code (Volatility) the same way, except that it may read files
+and write in its own folder: the worker limits and lowers itself, then starts the program, which inherits all of it.
 """
 
 import json
@@ -198,13 +201,81 @@ def run(task, args, *, timeout=300, memory_mb=2048):
     return reply.get("result"), reply.get("lockdown", [])
 
 
+def label_low(path):
+    """Windows: let a Low integrity process (a confined program) write in this folder and what's created in it."""
+    if sys.platform == "win32":
+        subprocess.run(
+            ["icacls", str(path), "/setintegritylevel", "(OI)(CI)L", "/T", "/Q"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, **NO_WINDOW,
+        )  # fmt: skip
+
+
+def run_program(argv, *, workdir, timeout, memory_mb=4096, env=None, network=True, confine=True):
+    """Run another program under the worker's limits: its stdout (bytes, at most MAX_RESULT_MB), the tail of its
+    stderr and the lockdown applied. On Windows it may write only in workdir (labelled Low); on Linux it keeps
+    YEMU's user, since it reads the files YEMU wrote (so don't run YEMU as root). confine=False
+    ([analysis].isolate_parsers off) runs it directly. Raises ParserError on timeout or when it can't start."""
+    workdir = Path(workdir)
+    stdout, stderr = workdir / "stdout", workdir / "stderr"
+    env = {**os.environ, **(env or {})}
+    if not confine:
+        try:
+            with open(stdout, "wb") as out, open(stderr, "wb") as err:
+                proc = subprocess.run(
+                    argv, cwd=workdir, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, timeout=timeout,
+                    **NO_WINDOW,
+                )  # fmt: skip
+        except subprocess.TimeoutExpired:
+            raise ParserError(f"{Path(argv[0]).name} took longer than {timeout} s and was stopped") from None
+        except OSError as e:
+            raise ParserError(f"{Path(argv[0]).name} could not start: {e}") from None
+        return _program_output(stdout, stderr, proc.returncode, [])
+    label_low(workdir)
+    request = json.dumps({
+        "program": [str(a) for a in argv], "cwd": str(workdir), "env": env, "network": network,
+        "stdout": str(stdout), "stderr": str(stderr), "memory_mb": memory_mb, "cpu_seconds": timeout,
+    }).encode()  # fmt: skip
+    result = workdir / "result.json"
+    result.touch()
+    worker = subprocess.Popen(
+        [*_worker_command(), "-", str(result)], cwd=workdir, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, start_new_session=sys.platform != "win32", **NO_WINDOW,
+    )  # fmt: skip
+    try:
+        worker.communicate(request, timeout=timeout + 30)
+    except subprocess.TimeoutExpired:
+        if sys.platform != "win32":
+            import signal
+
+            os.killpg(worker.pid, signal.SIGKILL)  # the program too: it shares the worker's session
+        worker.kill()  # on Windows the job takes the program with it
+        worker.wait()
+        raise ParserError(f"{Path(argv[0]).name} took longer than {timeout} s and was stopped") from None
+    try:
+        reply = json.loads(result.read_text(encoding="utf-8"))
+    except ValueError:
+        raise ParserError(f"the worker stopped (exit code {worker.returncode}) without a result") from None
+    if not isinstance(reply, dict) or not reply.get("ok"):
+        raise ParserError(str(reply.get("error") if isinstance(reply, dict) else "the worker failed"))
+    return _program_output(stdout, stderr, reply.get("code"), reply.get("lockdown", []))
+
+
+def _program_output(stdout, stderr, code, lockdown):
+    if stdout.stat().st_size > MAX_RESULT_MB << 20:
+        raise ParserError(f"the program's output is larger than {MAX_RESULT_MB} MB")
+    with open(stderr, "rb") as f:
+        f.seek(max(0, stderr.stat().st_size - 4000))
+        tail = f.read().decode("utf-8", "replace")
+    return {"stdout": stdout.read_bytes(), "stderr": tail, "code": code, "lockdown": lockdown}
+
+
 # --- the worker's side ---------------------------------------------------------------------------------------------
 
 
-def _limit_resources(memory_mb, cpu_seconds):
+def _limit_resources(memory_mb, cpu_seconds, processes=1):
     applied = []
     if sys.platform == "win32":
-        applied += _windows_job(memory_mb, cpu_seconds)
+        applied += _windows_job(memory_mb, cpu_seconds, processes)
     else:
         import resource
 
@@ -223,13 +294,16 @@ def _limit_resources(memory_mb, cpu_seconds):
     return applied
 
 
-def _lockdown():
-    """After every file is open and every module imported: no new privileges, processes, files or sockets."""
+def _lockdown(program=False, network=True):
+    """After every file is open and every module imported: no new privileges, processes, files or sockets. For a
+    program (run_program): no new privileges, and no network unless it needs one; files stay open to it."""
     applied = []
     if sys.platform == "win32":
         if _windows_low_integrity():
             applied.append("low-integrity")
         return applied
+    if not network and _no_network():
+        applied.append("no-network")
     import ctypes
     import resource
 
@@ -238,7 +312,7 @@ def _lockdown():
             applied.append("no-new-privileges")
     except (OSError, AttributeError):
         pass
-    if os.geteuid() == 0:  # never parse as root
+    if os.geteuid() == 0 and not program:  # never parse as root (a program reads YEMU's files: see run_program)
         try:
             os.setgroups([])
             os.setgid(65534)
@@ -246,6 +320,8 @@ def _lockdown():
             applied.append("nobody")
         except OSError:
             pass
+    if program:
+        return applied
     try:
         resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
         applied.append("no-children")
@@ -263,7 +339,21 @@ def _lockdown():
     return applied
 
 
-def _windows_job(memory_mb, cpu_seconds):
+def _no_network():
+    """Linux: a network namespace of its own, with nothing in it but a loopback that is down. Needs unprivileged user
+    namespaces (or root); best effort."""
+    import ctypes
+
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        # CLONE_NEWNET, plus CLONE_NEWUSER when not root (it grants the right to make the network namespace)
+        flags = 0x40000000 | (0x10000000 if sys.platform != "win32" and os.geteuid() else 0)
+        return libc.unshare(flags) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def _windows_job(memory_mb, cpu_seconds, processes=1):
     if sys.platform != "win32":
         return []
     import ctypes
@@ -301,17 +391,18 @@ def _windows_job(memory_mb, cpu_seconds):
     if not job:
         return []
     info = EXTENDED()
-    # PROCESS_TIME | ACTIVE_PROCESS | PROCESS_MEMORY | DIE_ON_UNHANDLED_EXCEPTION
-    info.Basic.LimitFlags = 0x2 | 0x8 | 0x100 | 0x400
+    # PROCESS_TIME | ACTIVE_PROCESS | PROCESS_MEMORY | DIE_ON_UNHANDLED_EXCEPTION, and KILL_ON_JOB_CLOSE: a program
+    # the worker started dies with it (up to 3: a pip launcher such as vol.exe starts python.exe)
+    info.Basic.LimitFlags = 0x2 | 0x8 | 0x100 | 0x400 | (0x2000 if processes > 1 else 0)
     info.Basic.PerProcessUserTimeLimit = cpu_seconds * 10_000_000
-    info.Basic.ActiveProcessLimit = 1
+    info.Basic.ActiveProcessLimit = processes
     info.ProcessMemoryLimit = memory_mb << 20
     if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):  # ExtendedLimitInformation
         return []
     if not k32.AssignProcessToJobObject(job, k32.GetCurrentProcess()):
         return []
     _HELD.append(job)  # keep the job open for the worker's lifetime
-    return ["memory", "cpu", "no-children"]
+    return ["memory", "cpu", "no-children" if processes == 1 else "few-children"]
 
 
 def _windows_low_integrity():
@@ -348,6 +439,8 @@ def worker_main(argv):
         with open(request_path, encoding="utf-8") as f:
             request = json.load(f)
     out = open(result_path, "w", encoding="utf-8")  # noqa: SIM115  (opened before the lockdown, kept to the end)
+    if "program" in request:
+        return _program_main(request, out)
     try:
         # open the input first (imports, file handles, headers; a sample is mapped, not read), then limit, then
         # lock down: Windows refuses to map a file bigger than the job's memory limit, though mapping costs none
@@ -356,6 +449,25 @@ def worker_main(argv):
         lockdown += _lockdown()
         json.dump({"ok": True, "result": parse(), "lockdown": lockdown}, out)
     except BaseException as e:  # noqa: BLE001  (MemoryError included: report it rather than die silently)
+        out.seek(0)
+        out.truncate()
+        json.dump({"ok": False, "error": f"{type(e).__name__}: {e}"[:2000]}, out)
+    finally:
+        out.close()
+    return 0
+
+
+def _program_main(request, out):
+    try:
+        with open(request["stdout"], "wb") as stdout, open(request["stderr"], "wb") as stderr:
+            lockdown = _limit_resources(int(request["memory_mb"]), int(request["cpu_seconds"]), processes=4)
+            lockdown += _lockdown(program=True, network=bool(request["network"]))
+            proc = subprocess.run(
+                request["program"], cwd=request["cwd"], env=request["env"], stdin=subprocess.DEVNULL, stdout=stdout,
+                stderr=stderr, timeout=int(request["cpu_seconds"]), **NO_WINDOW,
+            )  # fmt: skip
+        json.dump({"ok": True, "code": proc.returncode, "lockdown": lockdown}, out)
+    except BaseException as e:  # noqa: BLE001
         out.seek(0)
         out.truncate()
         json.dump({"ok": False, "error": f"{type(e).__name__}: {e}"[:2000]}, out)

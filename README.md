@@ -23,7 +23,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
         │
         ├─► inject sample into the guest ─► run as `analyst` under eBPF or strace (Linux) or Procmon (Windows), + PCAP
         │
-        ├─► in-guest YARA scan of the sample's live processes
+        ├─► dump the guest's RAM (Volatility reads it on the host while the run goes on), in-guest YARA scan of the sample's live processes
         │
         ├─► collect eBPF / strace / Procmon logs, PCAP ─► parse behaviour & network IOCs
         │
@@ -81,6 +81,8 @@ Only activity from the sample's own process tree (eBPF or strace on Linux, Proce
 | Threat intelligence: the sample's own SHA-256 is on an abuse.ch list | +70 |
 | ... but the sample is validly signed (Windows guests check its Authenticode signature before it runs). Campaigns ship real tools alongside their payload (ClickFix and PuTTY), so the hit is reported but not scored as malware | +15 instead |
 | Static signal in the file itself: an ELF without section headers, a UPX-packed ELF, a PE entry point outside every section, or imports for writing into and running code in another process | +15 each, max +30 |
+| [Memory forensics](#memory-forensics-volatility): the sample's processes hold code in memory that no file backs (injected or unpacked) | +35 |
+| Memory forensics: a process hidden from the kernel's process list, or a system call that points outside the kernel (a rootkit) | +60 |
 
 URLs and IP addresses written in the sample's file are looked up in the threat-intelligence lists too, so a listed C2 address counts even when the sample never got to contact it. The report's **Static** tab shows the file's type, architecture, entropy, sections, imports, packer, appended data, signature block and embedded indicators.
 
@@ -114,6 +116,23 @@ For PE and ELF samples, YEMU runs Mandiant's [capa](https://github.com/mandiant/
 - It shows what the code *can* do, not what it did, and ordinary programs have many of the same capabilities. So it isn't scored: the verdict still comes from the behaviour, YARA, static signals and threat intelligence.
 - The rules come from [capa-rules](https://github.com/mandiant/capa-rules) at the tag of the installed capa (they're released together). They're downloaded the first time they're needed (with `[rules].auto_update`) or with `yemu sync-rules`. `yemu doctor` shows whether they're ready.
 - Big programs take minutes to disassemble: `[analysis].capa_timeout` (default 600 s) stops it, and files over 64 MB are skipped. Set `[analysis].capa = false` to turn it off.
+
+#### Memory forensics (Volatility)
+
+At the end of the run, before anything else runs in the guest, YEMU writes the guest's RAM to a file on the host and reads it with [Volatility 3](https://github.com/volatilityfoundation/volatility3). Tools inside the guest can be lied to by malware; the memory itself can't hide that easily. The report's **Memory** tab, and the HTML and PDF reports, list:
+
+- **Injected code**: memory that is executable and writable, or executable with no file behind it (Volatility's `malfind`), with its address, protection and first bytes, and whether it holds a whole PE or ELF file. In the sample's own processes it's scored (+35). Elsewhere it's shown but not scored, since JIT compilers do the same.
+- **Hidden processes**: running in memory (found by scanning for process structures) but missing from the kernel's process list, which is how rootkits hide them (+60).
+- **Hooked system calls** (Linux): entries of the system call table that point outside the kernel (+60).
+- The **network sockets** and **processes** in memory, the sample's marked.
+
+How it runs:
+
+- Install Volatility 3 first: `pip install volatility3` (or `pip install "yemu[memory]"`), or point `[memory].volatility` at a `vol` program. Volatility has its own license (the [Volatility Software License](https://www.volatilityfoundation.org/license/vsl-v1.0)), so YEMU doesn't bundle it: the release builds use a `vol` on PATH. `yemu doctor` shows whether it's found. Without it, runs skip the dump.
+- The dump is as big as the guest's RAM (3 GB for the catalog's Ubuntu VM: about 10 s to write). It goes to `<data>/captures/<id>-memory/` and is deleted once read, unless `[memory].keep_dump = true`. YEMU checks there's room first.
+- Volatility runs on the host while the run collects its logs, one check at a time in a separate process with the parser worker's limits (memory, CPU, Low integrity on Windows; on Linux no network). The whole set takes about 2 minutes for a 3 GB Linux dump; `[memory].timeout` (default 900 s) caps it.
+- Linux needs the guest kernel's symbols. YEMU looks up the guest's `/proc/version` in the [Abyss-W4tcher/volatility3-symbols](https://github.com/Abyss-W4tcher/volatility3-symbols) index (Ubuntu, Debian, Kali, AlmaLinux, Rocky) and downloads the matching file from GitHub once per kernel, into `<cache>/volatility/linux/`. For another kernel, make the symbol file with [dwarf2json](https://github.com/volatilityfoundation/dwarf2json) and put it there. Windows symbols come from Microsoft's symbol server, which Volatility asks itself; they're kept in `<cache>/volatility/windows/`.
+- Works on the qemu backend (QEMU's `dump-guest-memory`) and libvirt (a memory-only core dump; the file must be readable by your user, which depends on libvirt's settings). Turn it off with `[memory].enabled = false`.
 
 #### Syscall tracing (eBPF)
 
@@ -237,6 +256,7 @@ yemu config           # shows the effective settings
 | `[url]` | Analyzing a URL: `proxy` (`socks5://host:port` or `http://host:port`; empty or `direct` fetches from this computer), `user_agent` (empty: a current Chrome), `max_redirects`, `max_mb`, `timeout`, `follow_downloads`. See [Analyzing a URL](#analyzing-a-url) |
 | `[enrichment]` | `malwarebazaar`, `virustotal` (both off by default), `virustotal_key` (`YEMU_VIRUSTOTAL_KEY` overrides it), `virustotal_min_detections`, `timeout`. See [Online hash lookups](#online-hash-lookups-virustotal-malwarebazaar) |
 | `[intel]` | `enabled`, `feeds` (`feodo`, `threatfox`, `urlhaus`), `auth_key` (abuse.ch Auth-Key for ThreatFox and URLhaus; `YEMU_ABUSECH_KEY` overrides it), `auto_update`, `update_interval_hours`, `max_download_mb`. See [Threat intelligence](#threat-intelligence-abusech) |
+| `[memory]` | `enabled` (default `true`: runs when Volatility 3 is found), `volatility` (the `vol` program; empty finds it), `timeout` (seconds for all of Volatility's checks, default 900), `keep_dump` (default `false`), `symbols_index` (Linux kernel symbol index; empty: Abyss-W4tcher/volatility3-symbols). See [Memory forensics](#memory-forensics-volatility) |
 | `[updates]` | `check_on_startup`, `include_prereleases`, `check_interval_hours` |
 | `[ui]` | `theme` (`system`/`light`/`dark`), `accent` (`terracotta`/`deep-teal`/`violet`/`cyan`) |
 
@@ -566,6 +586,7 @@ YEMU collects nothing about you: no account, no telemetry, no analytics, and it 
 | abuse.ch | downloading lists of known-bad addresses and hashes, matched on your machine | on | `[intel].auto_update = false` (or `[intel].enabled = false`) |
 | MalwareBazaar, VirusTotal | looking up the sample's SHA-256 (never the file) | **off** | leave `[enrichment].malwarebazaar` and `virustotal` false |
 | A proxy you choose | the real-internet relay, only for connections you approve | **off** | leave `[fakenet].relay_proxy` empty |
+| GitHub (Abyss-W4tcher/volatility3-symbols), Microsoft's symbol server | Volatility's symbols for the guest's kernel, once per kernel (Linux) or kernel build (Windows); only with Volatility installed | on | `[memory].enabled = false` |
 | The URL you analyze (through `[url].proxy` if set) | fetching it and what it redirects to | when asked | don't analyze URLs |
 | VM image and tool publishers (Ubuntu, Fedora, Microsoft, Sysinternals, python.org, GitHub) | only when you create an analysis VM | when asked | don't create VMs, or use your own images |
 

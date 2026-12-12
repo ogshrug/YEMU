@@ -8,7 +8,7 @@ import tempfile
 
 from yemu.core import screenshots
 from yemu.core.qga import AgentError, GuestAgent
-from yemu.core.vm_backend import GuestCommandError, VMBackend, shell_args
+from yemu.core.vm_backend import GuestCommandError, MemoryDumpError, VMBackend, shell_args
 
 try:
     import libvirt
@@ -485,6 +485,24 @@ class VMManager(VMBackend):
             return False
         return screenshots.is_png(path)
 
+    async def dump_memory(self, vm_name, path):
+        dom = self._get_domain(vm_name, quiet=True)
+        if dom is None:
+            return False
+        try:
+            free = shutil.disk_usage(os.path.dirname(path)).free
+            if free < (dom.maxMemory() << 10) + (1 << 30):
+                raise MemoryDumpError(
+                    f"{free >> 20} MB free on the host; the guest's {dom.maxMemory() >> 10} MB need more"
+                )
+            # memory only: an ELF core like QEMU's dump-guest-memory (VIR_DUMP_MEMORY_ONLY, raw format)
+            await asyncio.to_thread(dom.coreDumpWithFormat, path, 0, 16)
+        except libvirt.libvirtError as e:
+            raise MemoryDumpError(f"libvirt: {e}") from e
+        if not os.access(path, os.R_OK):  # libvirtd wrote it as root or the qemu user
+            raise MemoryDumpError(f"libvirt wrote the dump, but this user can't read it: {path}")
+        return True
+
     async def open_gui(self, vm_name):
         self.logger.info(f"Opening GUI for {vm_name}")
         try:
@@ -558,6 +576,12 @@ class MockVMManager(VMBackend):
 
     async def move_pointer(self, vm_name, x, y):
         self.pointer = (x, y)
+        return True
+
+    async def dump_memory(self, vm_name, path):
+        # an ELF header and nothing else: enough for the pipeline, which tests run with Volatility stubbed out
+        with open(path, "wb") as f:
+            f.write(b"\x7fELF" + bytes(60))
         return True
 
     async def screenshot(self, vm_name, path):

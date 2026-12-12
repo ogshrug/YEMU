@@ -612,3 +612,21 @@ def test_stat_card_only_colours_a_nonzero_value(qapp):
     assert "#c0392b" in card.value.styleSheet()
     card.set_value(0)
     assert card.value.styleSheet() == ""
+
+
+def test_report_memory_tab_lists_what_volatility_found(gui):
+    from tests.test_memory_forensics import LINUX
+    from yemu.core.memory_forensics import summarise
+
+    _, _, win = gui
+    r = win.pages["report"]
+    r._fill_memory(summarise("linux", LINUX, {"900"}))
+    groups = [r.memory_tree.topLevelItem(i).text(0) for i in range(r.memory_tree.topLevelItemCount())]
+    assert groups[:5] == [
+        "Injected code (2)", "Hidden processes (1)", "Hooked system calls (1)", "Network sockets (1)", "Processes (2)",
+    ]  # fmt: skip
+    injected = r.memory_tree.topLevelItem(0).child(0)
+    assert injected.text(1) == "python3 (900)  [sample]" and "rwx" in injected.text(2)
+    assert "48 31 c0" in injected.toolTip(0)
+    r._fill_memory({})
+    assert r.memory_tree.topLevelItemCount() == 0

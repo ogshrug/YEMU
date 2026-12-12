@@ -8,6 +8,7 @@ import random
 import re
 import secrets
 import shlex
+import shutil
 import tempfile
 import time
 from collections import Counter
@@ -23,6 +24,7 @@ from yemu.core import (
     enrichment,
     heuristics,
     isolate,
+    memory_forensics,
     screenshots,
     similarity,
     static_info,
@@ -31,7 +33,7 @@ from yemu.core import (
 )
 from yemu.core.qemu_backend import RELAY_GUEST_PORT
 from yemu.core.relay import Relay, relayable
-from yemu.core.vm_backend import GuestCommandError, create_backend, lock_vm
+from yemu.core.vm_backend import GuestCommandError, MemoryDumpError, create_backend, lock_vm
 from yemu.core.windows_guest import WindowsGuest, setup_paths
 
 q = shlex.quote
@@ -254,6 +256,7 @@ class _Run:
         self.asked_hint = False
         self.clock_skew = 0.0  # seconds the guest's clock is ahead of the host's; its own log times are moved back
         self.guest_now = ""  # the guest's local time when that was measured (ISO, with its UTC offset)
+        self.memory_task = None  # Volatility on the guest's memory dump, running while the run goes on
 
 
 class Orchestrator:
@@ -396,6 +399,9 @@ class Orchestrator:
                     await self.vm_manager.stop_vm(run.guest_os)
                 except Exception as stop_err:
                     self._notify_ui(f"Failed to stop VM: {stop_err}", "CRITICAL")
+                if run.memory_task and not self.config["memory"]["keep_dump"]:
+                    # QEMU on Windows holds the dump open until it exits, so the first delete can fail
+                    shutil.rmtree(paths.captures_dir() / f"{run.analysis_id}-memory", ignore_errors=True)
             await self.db.update_analysis(run.analysis_id, finished_at=datetime.now(), status=status, error=error)
         return run.analysis_id
 
@@ -542,6 +548,7 @@ class Orchestrator:
                     if task:
                         task.cancel()
             await self._screenshot(run, final=True)
+            await self._dump_memory(run)
             try:
                 await run.windows.memory_scan()
             except Exception as e:
@@ -592,6 +599,7 @@ class Orchestrator:
             screens.cancel()
         await self._screenshot(run, final=True)
         # after the wait, so unpacked or injected code is in memory; long-lived processes are what's left
+        await self._dump_memory(run)
         await self._memory_scan(run)
         await self._collect(run)
 
@@ -1037,6 +1045,81 @@ class Orchestrator:
             except OSError:
                 pass
 
+    async def _dump_memory(self, run):
+        """The guest's RAM to a host file before anything else runs in the guest; Volatility reads it in the
+        background while the run goes on (see _add_memory)."""
+        mcfg = self.config["memory"]
+        if not mcfg["enabled"] or run.run_gui or not run.analysis_id:
+            return
+        command = memory_forensics.volatility_command(mcfg)
+        if not command:
+            self._notify_ui("Memory forensics needs Volatility 3 (pip install volatility3); skipping the memory dump.")
+            return
+        folder = paths.captures_dir() / f"{run.analysis_id}-memory"
+        folder.mkdir(parents=True, exist_ok=True)
+        dump = folder / memory_forensics.DUMP_NAME
+        banner = ""
+        try:
+            if not run.windows:
+                banner = (await self._cmd(run, "cat /proc/version")).strip()
+            self._notify_ui("Dumping guest memory...")
+            start = time.monotonic()
+            if not await self.vm_manager.dump_memory(run.guest_os, str(dump)):
+                self._notify_ui(f"The {self.vm_manager.name} backend can't dump guest memory; skipping it.", "WARN")
+                shutil.rmtree(folder, ignore_errors=True)
+                return
+        except (MemoryDumpError, GuestCommandError) as e:
+            self._notify_ui(f"Memory dump failed: {e}", "WARN")
+            shutil.rmtree(folder, ignore_errors=True)
+            return
+        size = dump.stat().st_size if dump.exists() else 0
+        self._notify_ui(f"Guest memory dumped ({size >> 20} MB in {time.monotonic() - start:.0f} s)")
+        run.memory_task = asyncio.create_task(self._memory_forensics(run, command, dump, banner))
+
+    async def _memory_forensics(self, run, command, dump, banner):
+        mcfg, kind = self.config["memory"], "windows" if run.windows else "linux"
+        try:
+            isf = None
+            if kind == "linux":
+                isf, problem = await asyncio.to_thread(memory_forensics.linux_symbols, banner, mcfg)
+                if problem:  # Volatility still gets a go with symbols the analyst added
+                    self._notify_ui(f"Memory forensics: {problem}", "WARN")
+            confine = self.config["analysis"].get("isolate_parsers", True)
+            self._notify_ui("Memory forensics: Volatility is reading the dump")
+            return await asyncio.to_thread(memory_forensics.analyse, command, dump, kind, isf, mcfg, confine)
+        finally:
+            folder = dump.parent
+            if mcfg["keep_dump"]:
+                shutil.rmtree(folder / "work", ignore_errors=True)
+            else:
+                shutil.rmtree(folder, ignore_errors=True)
+
+    async def _add_memory(self, run, findings):
+        """Volatility's view of the guest's memory, and what in it counts against the sample."""
+        if run.memory_task is None:
+            return
+        if not run.memory_task.done():
+            self._notify_ui("Waiting for Volatility to finish...")
+        try:
+            raw = await run.memory_task
+        except Exception as e:  # noqa: BLE001  (memory forensics is extra: the verdict goes on without it)
+            self._notify_ui(f"Memory forensics failed: {e}", "WARN")
+            return
+        pids = {str(e.get("pid")) for e in run.events if e.get("pid")}
+        pids |= {str(m.get("pid")) for m in run.memory_matches if m.get("pid")}
+        summary = memory_forensics.summarise("windows" if run.windows else "linux", raw, pids)
+        findings["memory"] = summary
+        for key, why in summary["errors"].items():
+            self._notify_ui(f"Memory forensics: {key} failed: {why}", "WARN")
+        if not summary["checked"]:
+            return
+        found, reasons = memory_forensics.findings(summary)
+        findings.update(found)
+        findings["reasons"].extend(reasons)
+        self._notify_ui(f"Memory forensics: {memory_forensics.describe(summary)}")
+        for reason in reasons:
+            self._notify_ui(f"Memory forensics: {reason['text']}", "WARN")
+
     async def _memory_scan(self, run):
         try:
             self._notify_ui("Running in-guest YARA memory scan...")
@@ -1466,6 +1549,7 @@ class Orchestrator:
             if run.screens:
                 findings["screenshots"] = run.screens
             await self._add_capa(run, findings)
+            await self._add_memory(run, findings)
             await self._threat_intel(run, findings)
             await self._add_lookups(run, findings)
             scorer = ThreatScorer(self.config["scoring"])
