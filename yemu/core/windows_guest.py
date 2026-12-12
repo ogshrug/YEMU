@@ -360,7 +360,7 @@ class WindowsGuest:
                 process_name=name or "[unreadable]", exe_path=exe or "[unreadable]", cmdline=cmd or "[unreadable]"
             )
             orch._notify_ui(f"YARA Memory Match: {match['rule']} (PID: {match['pid']})", "WARN")
-        await orch.db.add_events(run.analysis_id, [("yara", 0, "WARN", m) for m in run.memory_matches])
+        await orch.bus.publish(run.analysis_id, [("yara", 0, "WARN", m) for m in run.memory_matches])
 
     async def collect(self):
         run, orch = self.run, self.orch
