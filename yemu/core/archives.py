@@ -263,16 +263,54 @@ def _entry(name, size, encrypted):
     return {"name": str(name)[:300], "size": int(size or 0), "encrypted": bool(encrypted)}
 
 
-def prepare_list(args):
-    # imported now: after the lockdown no file can be opened, module files included
+def _warm_up():
+    """Import everything listing and unpacking can need. After the lockdown no file can be opened, module files
+    included, and the zip and 7z code imports lazily: codecs for file names, ciphers, decompressors. So both
+    libraries run once on archives made here in memory, which pulls those in."""
     import bz2  # noqa: F401
+    import encodings.cp437  # noqa: F401  (zip file names that aren't UTF-8)
+    import encodings.utf_8  # noqa: F401
+    import io
     import lzma  # noqa: F401
     import zlib  # noqa: F401
 
-    import py7zr  # noqa: F401
-    import pyzipper  # noqa: F401
-    from Cryptodome.Cipher import AES  # noqa: F401
+    import py7zr
+    import pyzipper
 
+    for module in ("pyppmd", "pybcj", "inflate64", "brotli", "backports.zstd", "zstandard", "pyzstd"):
+        try:
+            __import__(module)
+        except ImportError:
+            pass
+    buf = io.BytesIO()
+    with pyzipper.AESZipFile(buf, "w", compression=pyzipper.ZIP_DEFLATED, encryption=pyzipper.WZ_AES) as z:
+        z.setpassword(b"warm")
+        z.writestr("\u00e9.txt", b"x" * 64)
+    with pyzipper.AESZipFile(buf) as z:
+        z.setpassword(b"warm")
+        z.read(z.infolist()[0])
+    buf = io.BytesIO()
+    with _lzma_zip(buf) as z:
+        z.writestr("b.txt", b"y")
+    with pyzipper.AESZipFile(buf) as z:
+        z.read("b.txt")
+    buf = io.BytesIO()
+    with py7zr.SevenZipFile(buf, "w", password="warm", header_encryption=True) as z:
+        z.writestr(b"x" * 64, "a.txt")
+    buf.seek(0)
+    with py7zr.SevenZipFile(buf, password="warm") as z:
+        names = [m.filename for m in z.list()]
+        _7z_read(z, names[0], None, 1 << 20)
+
+
+def _lzma_zip(buf):
+    import zipfile
+
+    return zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_LZMA)
+
+
+def prepare_list(args):
+    _warm_up()
     f = open(args["archive"], "rb")  # noqa: SIM115  (closed by run)
     errors = _password_errors()
 
@@ -325,14 +363,7 @@ def _list_7z(f, args, errors):
 
 
 def prepare_extract(args):
-    import bz2  # noqa: F401
-    import lzma  # noqa: F401
-    import zlib  # noqa: F401
-
-    import py7zr  # noqa: F401
-    import pyzipper  # noqa: F401
-    from Cryptodome.Cipher import AES  # noqa: F401
-
+    _warm_up()
     f = open(args["archive"], "rb")  # noqa: SIM115  (closed by run)
     out = open(args["output"], "wb")  # noqa: SIM115  (opened before the lockdown, which forbids new files)
 
