@@ -144,12 +144,18 @@ async def test_a_mock_run_reports_the_alerts(tmp_path, monkeypatch):
     await db.connect()
     try:
         aid = await Orchestrator(db, vm_manager=MockVMManager()).run_analysis(str(sample), execution_wait=1)
-        report = build_report(await db.get_analysis_details(aid), await db.get_analysis_events(aid))
+        details, events = await db.get_analysis_details(aid), await db.get_analysis_events(aid)
+        report = build_report(details, events)
     finally:
         await db.close()
     assert report["suricata"]["alerts"][0]["sid"] == 9900001
     html = to_html(report)
     assert "Network signatures (Suricata)" in html and "&lt;script&gt;" in html and "<script>alert" not in html
+    from yemu.core.report_generator import PDFGenerator
+
+    pdf = tmp_path / "r.pdf"
+    PDFGenerator(str(pdf)).generate(details, events)
+    assert pdf.stat().st_size > 1000
 
 
 needs_suricata = pytest.mark.skipif(not shutil.which("suricata"), reason="Suricata isn't installed")

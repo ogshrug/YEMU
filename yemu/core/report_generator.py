@@ -140,6 +140,32 @@ class PDFGenerator:
                 elements.append(Paragraph(f"Hooked system calls: {len(memory['hooks'])}", self.styles['Normal']))
             elements.append(Spacer(1, 24))
 
+        # Suricata
+        try:
+            suricata = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('suricata') or {}
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            suricata = {}
+        if suricata:
+            rules = suricata.get('rules') or {}
+            elements.append(Paragraph("Network signatures (Suricata)", self.styles['Heading2']))
+            elements.append(
+                Paragraph(
+                    escape(f"{rules.get('rules', 0):,} rules ({rules.get('source', '?')}). Shown, not scored."),
+                    self.styles['Normal'],
+                )
+            )
+            for key, title in (('alerts', "In the capture"), ('decrypted_alerts', "In decrypted HTTPS")):
+                for a in (suricata.get(key) or [])[:40]:
+                    elements.append(
+                        Paragraph(
+                            escape(
+                                f"{title}: {a.get('signature')} (sid {a.get('sid')}), {a.get('src')} -> {a.get('dst')}"
+                            ),
+                            self.styles['Normal'],
+                        )
+                    )
+            elements.append(Spacer(1, 24))
+
         # YARA Matches
         elements.append(Paragraph("YARA Matches", self.styles['Heading2']))
         try:
