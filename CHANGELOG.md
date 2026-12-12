@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.45 (2026-12-13)
 
 - Every behaviour finding now carries its MITRE ATT&CK technique IDs, or an explicit none. The report has an ATT&CK tab, grouped by tactic, that keeps techniques seen in the run apart from those capa says the code could use. The HTML and PDF reports have the same table. STIX attack patterns cover both, with `x_yemu_evidence` (`observed`, `possible`), and MISP events get `yemu:attack-observed` / `yemu:attack-possible` tags as well as the galaxy tags.
 
