@@ -36,6 +36,7 @@ PYTHONPATH=. python scripts/benchmark.py [--rules DIR]   # timings for rule load
   - Everything outside `yemu/gui` must import without PySide6.
 - **Database changes:** append a new entry to `MIGRATIONS` in `yemu/storage/db.py`. Never edit a released migration.
 - **New hypervisors:** subclass `yemu.core.vm_backend.VMBackend` and register the backend in `create_backend`. `tests/test_platform.py` checks that the interface is complete.
+- **Events:** the orchestrator publishes findings with `await self.bus.publish(run.analysis_id, rows)` (`yemu/core/events.py`), never with `db.add_events` directly, so live views see them too. A subscriber is a plain or async function that takes a list of `Event`s; pass extra ones with `Orchestrator(..., subscribers=[...])`.
 - **GUI progress stages:** these match orchestrator messages by prefix (`yemu/gui/pages/analyze.py`). If you change a message, update the stage list too.
 
 ## Building releases

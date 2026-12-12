@@ -22,6 +22,7 @@ from yemu.core import (
     disk_diff,
     ebpf_trace,
     enrichment,
+    events,
     heuristics,
     isolate,
     memory_forensics,
@@ -262,7 +263,7 @@ class _Run:
 class Orchestrator:
     MAX_SCAN_PIDS = MAX_SCAN_PIDS
 
-    def __init__(self, db, vm_manager=None, ui_callback=None, config=None, ask=None):
+    def __init__(self, db, vm_manager=None, ui_callback=None, config=None, ask=None, subscribers=()):
         """ask(question) -> choice: the desktop app's prompt, awaited on this loop. question is a dict with
         "text" and "choices" (keys of ASK_CHOICES); without it, questions get [fakenet].unknown_ips' answer."""
         self.ask = ask
@@ -271,16 +272,14 @@ class Orchestrator:
         self.vm_manager = vm_manager or create_backend(self.config["vm"]["backend"], ui_callback=ui_callback)
         self.logger = logging.getLogger(__name__)
         self.ui_callback = ui_callback
+        self.bus = events.for_run(db, ui_callback, subscribers)  # the database, the progress log, live views
+        self.analysis_id = None
 
     def _notify_ui(self, message, severity="INFO"):
         # the progress stream goes to the log file via "yemu.analysis"; the UI/CLI shows it through ui_callback
         level = {"CRITICAL": logging.ERROR, "WARN": logging.WARNING}.get(severity, logging.INFO)
         logging.getLogger("yemu.analysis").log(level, message)
-        if self.ui_callback:
-            try:
-                self.ui_callback(message, severity)
-            except Exception as e:  # a broken UI (closed pipe, destroyed window) must not abort the analysis
-                self.logger.debug(f"ui_callback failed: {e}")
+        self.bus.publish_nowait(self.analysis_id, [("stage", 0, severity, {"msg": message})])
 
     async def _cmd(self, run, command):
         return await self.vm_manager.run_command(run.guest_os, command)
@@ -388,7 +387,7 @@ class Orchestrator:
                 self._notify_ui(f"Error: {e}", "CRITICAL")
 
             if error:
-                await self.db.add_event(run.analysis_id, "error", 0, "CRITICAL", {"error": error})
+                await self.bus.publish(run.analysis_id, [("error", 0, "CRITICAL", {"error": error})])
             if status != "manual":
                 await self._score_and_save(run, status)
         finally:
@@ -498,13 +497,13 @@ class Orchestrator:
                 self._notify_ui("Failed to create sample record in database.", "CRITICAL")
                 return False
             await self.db.set_tlsh(run.sha256, run.static_info.get("tlsh"))
-            run.analysis_id = await self.db.create_analysis(
+            run.analysis_id = self.analysis_id = await self.db.create_analysis(
                 sample_id, datetime.now(), guest_os=run.base_vm, snapshot=run.snapshot
             )
             if not run.analysis_id:
                 self._notify_ui("Failed to create analysis record in database.", "CRITICAL")
                 return False
-            await self.db.add_events(run.analysis_id, [("yara", 0, "WARN", m) for m in run.static_matches])
+            await self.bus.publish(run.analysis_id, [("yara", 0, "WARN", m) for m in run.static_matches])
             return True
         except Exception as e:
             self._notify_ui(f"Failed to initialize analysis in database: {e}", "CRITICAL")
@@ -541,7 +540,7 @@ class Orchestrator:
                 await self._set_defender(run, *defender)
             if self.config["network"]["fake_internet"]:
                 await self._start_fakenet(run)
-            await self.db.add_event(run.analysis_id, "process", 0.1, "INFO", {"msg": "Execution started"})
+            await self.bus.publish(run.analysis_id, [("process", 0.1, "INFO", {"msg": "Execution started"})])
             await run.windows.execute()
             watcher = asyncio.create_task(self._watch_connections(run)) if run.fakenet else None
             user = asyncio.create_task(self._simulate_user(run))
@@ -568,7 +567,7 @@ class Orchestrator:
                     self._notify_ui(f"Defender detected {match['rule'][10:]} in {match['target']}", "WARN")
                 if found:
                     run.memory_matches.extend(found)
-                    await self.db.add_events(run.analysis_id, [("yara", 0, "WARN", m) for m in found])
+                    await self.bus.publish(run.analysis_id, [("yara", 0, "WARN", m) for m in found])
             self._notify_ui("Collecting behavioral logs...")
             if run.fakenet:
                 try:
@@ -583,7 +582,7 @@ class Orchestrator:
                 run.events.extend(run.attempts)
                 await self._store_events(run, len({e["pid"] for e in run.events}))
                 if run.relay and run.relay.records:
-                    await self.db.add_events(
+                    await self.bus.publish(
                         run.analysis_id,
                         [("network", r["time"], "WARN", {"action": "relay", **r, "source": "relay"})
                          for r in run.relay.records],
@@ -696,7 +695,7 @@ class Orchestrator:
         await self._disk_manifest(run)
         await self._start_tracer(run)
         started = f"Execution started (traced with {self._tracer_name(run)})"
-        await self.db.add_event(run.analysis_id, "process", 0.1, "INFO", {"msg": started})
+        await self.bus.publish(run.analysis_id, [("process", 0.1, "INFO", {"msg": started})])
         w, s = q(run.workdir), q(run.guest_sample)
         user = AS_ROOT if self.config["analysis"]["run_as_root"] else AS_ANALYST
         if run.kind != "deb":
@@ -741,8 +740,8 @@ class Orchestrator:
             + (", ".join(programs) or "none"),
             "INFO" if rc == "0" else "WARN",
         )
-        await self.db.add_event(
-            run.analysis_id, "process", 0.2, "INFO", {"msg": f"dpkg exited with {rc}", "output": log_tail}
+        await self.bus.publish(
+            run.analysis_id, [("process", 0.2, "INFO", {"msg": f"dpkg exited with {rc}", "output": log_tail})]
         )
 
     @staticmethod
@@ -1028,7 +1027,7 @@ class Orchestrator:
         run.fakenet_rows = [dict(r) for r in rows if isinstance(r, dict)]
         events = [("network", r.pop("time", 0), "INFO", {"action": r.pop("kind", "tcp"), **r, "source": "fakenet"})
                   for r in rows]  # fmt: skip
-        await self.db.add_events(run.analysis_id, events)
+        await self.bus.publish(run.analysis_id, events)
         self._notify_ui(f"Fake internet: {len(rows)} request(s) answered")
 
     async def push_rules(self, run):
@@ -1179,7 +1178,7 @@ class Orchestrator:
                     cmdline = await self._cmd(run, f"cat /proc/{pid}/cmdline")
                     match["cmdline"] = cmdline.replace("\0", " ").strip() or "[unreadable]"
                 self._notify_ui(f"YARA Memory Match: {match['rule']} (PID: {match['pid']})", "WARN")
-            await self.db.add_events(run.analysis_id, [("yara", 0, "WARN", m) for m in run.memory_matches])
+            await self.bus.publish(run.analysis_id, [("yara", 0, "WARN", m) for m in run.memory_matches])
         except Exception as e:
             self._notify_ui(f"Memory scan failed: {e}", "WARN")
 
@@ -1218,6 +1217,7 @@ class Orchestrator:
             return True
         loop_time = asyncio.get_running_loop().time()
         run.screens.append({"file": path.name, "t": round(loop_time - (run.started_at or loop_time), 1)})
+        await self.bus.publish(run.analysis_id, [("screenshot", run.screens[-1]["t"], "INFO", dict(run.screens[-1]))])
         return True
 
     async def _simulate_user(self, run):
@@ -1308,7 +1308,7 @@ class Orchestrator:
     async def _store_events(self, run, processes):
         keep = _keep_events(run.events, self.config["analysis"]["max_events"])
         run.dropped_events = len(run.events) - len(keep)
-        await self.db.add_events(run.analysis_id, [(e["type"], e.get("timestamp", 0), "INFO", e) for e in keep])
+        await self.bus.publish(run.analysis_id, [(e["type"], e.get("timestamp", 0), "INFO", e) for e in keep])
         counts = Counter(e["type"] for e in run.events)
         summary = ", ".join(f"{n} {t}" for t, n in counts.most_common()) or "no events"
         self._notify_ui(f"Behavior: {processes} process(es), {summary}")
@@ -1361,7 +1361,7 @@ class Orchestrator:
         except Exception as e:
             self._notify_ui(f"Disk diff failed: {e}", "WARN")
             return
-        await self.db.add_events(
+        await self.bus.publish(
             run.analysis_id,
             [("file", 0, "INFO", {"action": c["change"], "path": c["path"], "size": c["size"], "source": "diskdiff"})
              for c in changes],
@@ -1397,7 +1397,7 @@ class Orchestrator:
                     self._notify_ui(f"Could not scan dropped file {d['path']}: {e}", "WARN")
             run.dropped.append(d)
         if run.dropped:
-            await self.db.add_events(
+            await self.bus.publish(
                 run.analysis_id,
                 [("file", 0, "WARN" if d["yara"] else "INFO", {"action": "dropped", **d, "source": "diskdiff"})
                  for d in run.dropped],
@@ -1450,7 +1450,7 @@ class Orchestrator:
 
     async def _pcap_iocs(self, run, pcap):
         iocs = await self._parse("pcap", {"path": pcap})
-        await self.db.add_events(
+        await self.bus.publish(
             run.analysis_id, [("network", 0, "INFO", {"type": t, "value": v, "source": "pcap"}) for t, v in iocs]
         )
 

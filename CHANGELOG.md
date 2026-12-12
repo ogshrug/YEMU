@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Every finding of a run (processes, files, registry, network, YARA, progress stages, screenshots) is now published on an event bus as it happens, numbered per analysis. The database, the CLI's output and the app's log subscribe to it; a live view will come next. What's stored, the reports and the scores are unchanged.
+
 ## 0.9.36 (2026-12-13)
 
 - Volatility 3 now comes with YEMU: the Windows installer, the portable zip and the Linux bundle include it, and it's a regular dependency of the Python package (`yemu[memory]` still works but adds nothing). Its license (VSL 1.0) ships with it; see NOTICE.

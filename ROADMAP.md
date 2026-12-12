@@ -45,3 +45,12 @@ Planned work, in priority order (sections 1–4 date from 0.6.0; section 5 is th
 - [x] **Similar samples.** A fuzzy hash (TLSH) for each sample plus shared IOCs and YARA rules, so a report lists earlier analyses that look like it. (TLSH in pure Python, or py-tlsh when installed; shared YARA rules, domains, URLs, IPs, embedded indicators, imports and dropped files, with the guest OS's own traffic left out; Similar tab, `yemu similar`)
 - [x] **Analyze a URL.** Open a link in the guest's browser (or fetch it), follow redirects and downloads, and run what it delivers. (fetched on the host, directly or through `[url].proxy`, never from private addresses; redirects, refreshes and the page's download link followed; chain in the report and checked against abuse.ch; `yemu analyze <url>` and the Analyze page)
 - [x] **Memory forensics.** Dump the guest's memory at the end of the run and run Volatility 3 on it (processes, injected code, sockets). The largest of these: dumps are gigabytes and Volatility needs symbols per guest kernel. Done: QEMU and libvirt dumps, Volatility in the confined worker, Linux symbols from the Abyss-W4tcher index, a Memory tab and two scored findings.
+
+## 6. Live and interactive
+
+Watching a run as it happens, and using the VM while it's recorded.
+
+- [x] **Event bus.** Every finding of a run is published as it happens, numbered per analysis, and the database, the progress log and live views subscribe to it. (`yemu/core/events.py`; the stored events and reports are unchanged)
+- [ ] **Monitored interactive sessions.** Use the VM yourself while the sample is traced and scored, with Add time and Stop and report.
+- [ ] **Live events.** Linux eBPF events and Windows Sysmon events read while the run goes on, not only at the end.
+- [ ] **Live analysis page.** The process tree, connections, file and registry changes and the score so far, while the run is active.
