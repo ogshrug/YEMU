@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.40 (2026-12-13)
 
 - Windows guests run Sysmon alongside Process Monitor. The progress log shows the sample's processes live, usually within a few seconds. The report and the score gain what Procmon doesn't see: threads started in processes that were running before the sample (injection), lsass.exe opened (decisive on its own), process images replaced in memory, DNS queries, and unsigned modules loaded. Procmon stays the record for processes, files and the registry, so existing verdicts don't change.
 - Sysmon stopped, or an event log cleared, during a run is reported as a finding.
