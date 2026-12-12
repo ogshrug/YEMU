@@ -73,6 +73,47 @@ def test_procmon_keeps_only_the_sample_tree():
     assert next(e for e in events if e["pid"] == "5000")["ppid"] == "4242"
 
 
+def test_procmon_times_are_guest_local_and_corrected_for_its_clock():
+    from datetime import timedelta, timezone
+
+    # the guest's clock is 13.5 hours ahead; its Procmon log reads 1:02:05 PM at UTC+05:30
+    day = datetime(2026, 12, 4, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    events = parse_procmon_csv(io.StringIO(CSV), SAMPLE, day, skew=13.5 * 3600)
+    first = next(e for e in events if e["syscall"] == "CreateFile")
+    host = datetime.fromtimestamp(first["timestamp"], timezone.utc)
+    assert host == datetime(2026, 12, 4, 7, 32, 5, tzinfo=timezone.utc) - timedelta(hours=13, minutes=30)
+
+
+@pytest.mark.asyncio
+async def test_guest_clock_skew_is_measured_and_moves_fake_internet_times(tmp_path):
+    import time
+    from datetime import timedelta, timezone
+
+    from yemu.core.orchestrator import _Run
+
+    run = _Run(str(tmp_path / "x"), "win", "clean", False, False)
+    ahead = datetime.now(timezone(timedelta(hours=5, minutes=30))) + timedelta(hours=13, minutes=30)
+
+    class Guest:
+        async def ps(self, script, timeout=60):
+            return ahead.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "+05:30\n"
+
+    run.windows = Guest()
+    orch = Orchestrator(None, vm_manager=MockVMManager(), config=yemu_config.load())
+    await orch._guest_clock(run)
+    assert abs(run.clock_skew - 13.5 * 3600) < 5 and run.guest_now.endswith("+05:30")
+
+    run.windows = None  # in sync: nothing to correct
+    orch._cmd = lambda run, command: _async(f"{time.time():.6f}\n")
+    run.clock_skew = 0.0
+    await orch._guest_clock(run)
+    assert run.clock_skew == 0.0
+
+
+async def _async(value):
+    return value
+
+
 def test_windows_heuristics():
     findings = analyse(parse_procmon_csv(io.StringIO(CSV), SAMPLE), kind="windows")
     texts = " | ".join(r["text"] for r in findings["reasons"])

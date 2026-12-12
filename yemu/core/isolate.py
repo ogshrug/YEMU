@@ -122,7 +122,7 @@ def _procmon(args):
 
     def run():
         with zf, text:
-            return parse_procmon_csv(text, args["sample"], day)
+            return parse_procmon_csv(text, args["sample"], day, float(args.get("skew", 0)))
 
     return run
 

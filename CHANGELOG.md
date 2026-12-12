@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.33 (2026-12-12)
+
+### Changed
+- The question about a hard-coded address (`[fakenet].unknown_ips = "ask"`) is now a pop-up window that shows whichever page of the desktop app is open, with a countdown to the 60 seconds after which the connection is left to fail. Closing it lets the connection fail.
+
+### Fixed
+- Windows guests: the fake internet's and Procmon's times were the guest's clock, which can be hours off (Windows reads the hardware clock as local time), so they sorted wrongly against the firewall records. YEMU now measures how far the guest's clock is off when the run starts and corrects them.
+
 ## 0.9.32 (2026-12-12)
 
 ### Analyze a URL
