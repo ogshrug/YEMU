@@ -40,3 +40,15 @@ def test_the_installer_writes_the_choices_yemu_reads():
         )
         assert DEFAULTS[section][key] is True
     assert r'Type: files; Name: "{app}\install-defaults.toml"' in iss  # removed on uninstall
+
+
+def test_the_bundle_and_the_wheel_carry_every_guest_file():
+    """0.9.40-0.9.42's installer and zips left out guest/sysmon.xml (the spec lists data files one by one), so
+    Windows guests got no Sysmon from them."""
+    guest = {p.name for p in (ROOT / "yemu" / "guest").iterdir() if p.is_file() and p.suffix != ".pyc"}
+    spec = (ROOT / "packaging" / "yemu.spec").read_text(encoding="utf-8")
+    bundled = set(re.findall(r'ROOT / "yemu" / "guest" / "([^"]+)"', spec))
+    assert guest - {"__init__.py"} <= bundled
+    patterns = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["setuptools"]
+    globs = [g.removeprefix("guest/") for g in patterns["package-data"]["yemu"] if g.startswith("guest/")]
+    assert all(any(Path(name).match(g) for g in globs) for name in guest)
