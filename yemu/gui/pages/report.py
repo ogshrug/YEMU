@@ -395,6 +395,14 @@ class ReportPage(QWidget):
         self.static_tree.setColumnWidth(0, 220)  # fits "Imported functions", "Appended data", ...
         self.tabs.addTab(self.static_tree, "Static")
 
+        # ATT&CK: techniques by tactic, what the run showed apart from what capa says the code could do
+        self.attack_tree = QTreeWidget()
+        self.attack_tree.setHeaderLabels(["Technique", "Seen in the run", "Possible (capa)"])
+        self.attack_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.attack_tree.setColumnWidth(1, 150)
+        self.attack_tree.setColumnWidth(2, 150)
+        self.tabs.addTab(self.attack_tree, "ATT&&CK")
+
         # Capabilities (capa): what the code can do, with MITRE ATT&CK techniques and MBC behaviours
         self.capa_tree = QTreeWidget()
         self.capa_tree.setHeaderLabels(["Capability", "ATT&CK", "MBC"])
@@ -529,6 +537,7 @@ class ReportPage(QWidget):
         self.proc_tree.clear()
         self.yara_tree.clear()
         self.static_tree.clear()
+        self.attack_tree.clear()
         self.b_model.set_rows([])
         self._show_pid("")
         self.graph.set_graph({"nodes": [], "edges": [], "truncated": 0})
@@ -590,6 +599,7 @@ class ReportPage(QWidget):
         self._fill_findings(r)
         self._fill_static(r["static"])
         self._fill_capa(r["capa"])
+        self._fill_attack(r["attack"])
         self._fill_memory(r["memory"])
         self.tabs.setTabVisible(self.tabs.indexOf(self.memory_tree), bool(r["memory"]))
         self.filmstrip.set_frames(r["screenshots"])
@@ -813,6 +823,35 @@ class ReportPage(QWidget):
         took = sum(memory.get("seconds", {}).values())
         if took:
             tree.addTopLevelItem(QTreeWidgetItem([f"Volatility took {took:.0f} s of checks", "", ""]))
+
+    def _fill_attack(self, matrix):
+        self.attack_tree.clear()
+        if not matrix:
+            self.attack_tree.addTopLevelItem(
+                QTreeWidgetItem(["No ATT&CK techniques: nothing the run or capa found maps to one"])
+            )
+            return
+        tactics: dict[str, QTreeWidgetItem] = {}
+        for t in matrix:
+            tactic = t["tactic"] or "Other"
+            if tactic not in tactics:
+                tactics[tactic] = QTreeWidgetItem([tactic, "", ""])
+                self.attack_tree.addTopLevelItem(tactics[tactic])
+            seen, could = len(t["observed"]), len(t["possible"])
+            item = QTreeWidgetItem([
+                f"{t['id']} {t['name']}",
+                f"yes, {seen} finding{'s' * (seen != 1)}" if seen else "",
+                f"{could} capabilit{'ies' if could != 1 else 'y'}" if could else "",
+            ])  # fmt: skip
+            for text in t["observed"]:
+                item.addChild(QTreeWidgetItem([text, "seen", ""]))
+            for name in t["possible"]:
+                item.addChild(QTreeWidgetItem([name, "", "possible"]))
+            tactics[tactic].addChild(item)
+        for tactic in tactics.values():
+            n = sum(bool(child.text(1)) for i in range(tactic.childCount()) if (child := tactic.child(i)))
+            tactic.setText(1, f"{n} technique{'s' * (n != 1)} seen" if n else "")
+            tactic.setExpanded(True)
 
     def _fill_capa(self, capa):
         self.capa_tree.clear()

@@ -137,7 +137,7 @@ def test_failed_probe_of_a_sensitive_file_is_not_a_finding():
     denied = {"type": "file", "action": "open", "path": "/etc/shadow", "result": "EACCES"}
     assert heuristics.analyse([probe])["reasons"] == []
     assert heuristics.analyse([denied])["reasons"] == [
-        {"kind": "suspicious", "text": "Accessed sensitive file /etc/shadow"}
+        {"kind": "suspicious", "text": "Accessed sensitive file /etc/shadow", "attack": ["T1003.008"]}
     ]
 
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Every behaviour finding now carries its MITRE ATT&CK technique IDs, or an explicit none. The report has an ATT&CK tab, grouped by tactic, that keeps techniques seen in the run apart from those capa says the code could use. The HTML and PDF reports have the same table. STIX attack patterns cover both, with `x_yemu_evidence` (`observed`, `possible`), and MISP events get `yemu:attack-observed` / `yemu:attack-possible` tags as well as the galaxy tags.
+
 ## 0.9.44 (2026-12-13)
 
 - Fixed: the Windows installer, portable zip and Linux tarball of 0.9.40-0.9.43 left out Sysmon's configuration (`yemu/guest/sysmon.xml`). From those builds, Windows guests got no Sysmon; pip and source installs were fine. A test now checks that the bundle carries every guest file.
