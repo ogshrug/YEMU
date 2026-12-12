@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.46 (2026-12-13)
 
 - Fixed: on Windows hosts, the guest memory dump wasn't deleted after Volatility read it. QEMU creates the dump read-only, and the cleanup skipped what it couldn't delete, so each run with memory forensics (on by default since 0.9.33) left the guest's RAM, 3 to 6 GB, in `<data>/captures/<id>-memory`. Dumps are deleted now. To free the space from earlier runs, delete those folders (clear the read-only attribute first, e.g. `attrib -r` on the `memory.elf` inside).
 
