@@ -917,7 +917,9 @@ class ReportPage(QWidget):
         note += f"{rules.get('release', '?')}, Detection Rule License 1.1). Shown, not scored."
         if found.get("error"):
             note += f" Failed: {found['error']}"
-        self.sigma_tree.addTopLevelItem(QTreeWidgetItem([note, "", "", ""]))
+        item = QTreeWidgetItem([note, "", "", ""])
+        self.sigma_tree.addTopLevelItem(item)
+        item.setFirstColumnSpanned(True)
 
     def _fill_capa(self, capa):
         self.capa_tree.clear()
