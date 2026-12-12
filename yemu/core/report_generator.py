@@ -192,6 +192,19 @@ class PDFGenerator:
                 )
             elements.append(Spacer(1, 24))
 
+        # process dumps
+        try:
+            dumps = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('process_dumps') or []
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            dumps = []
+        if dumps:
+            elements.append(Paragraph("Process dumps", self.styles['Heading2']))
+            for d in dumps[:40]:
+                text = f"{d.get('process')} ({d.get('pid')}) {d.get('start')}-{d.get('end')} {d.get('perms')}, "
+                text += f"{d.get('size')} bytes {d.get('header') or ''}; YARA: {', '.join(d.get('yara') or []) or '-'}"
+                elements.append(Paragraph(escape(text), self.styles['Normal']))
+            elements.append(Spacer(1, 24))
+
         # YARA Matches
         elements.append(Paragraph("YARA Matches", self.styles['Heading2']))
         try:

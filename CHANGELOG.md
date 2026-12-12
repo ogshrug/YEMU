@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Process dumps (Linux guests): at the end of the run YEMU copies the executable regions of the sample's processes that are writable or have no file behind them (injected or unpacked code) out of the guest, with size caps, saves them by SHA-256 and YARA-scans them in the locked-down worker. The Memory tab and the HTML and PDF reports list them; code there counts as injected code, as Volatility's malfind does. `[memory].process_dumps` turns it off.
+
 ## 0.9.48 (2026-12-13)
 
 - Sigma: `yemu update sigma` downloads SigmaHQ's core rules (pinned, SHA-256 checked) and converts them with pySigma into SQLite queries, which run over each run's events in the locked-down worker. The report's Sigma tab and the HTML and PDF reports list each match with the rule's name, level and author. Matches aren't scored yet. `yemu doctor` shows the rules.

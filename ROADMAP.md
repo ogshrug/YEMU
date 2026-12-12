@@ -47,6 +47,7 @@ Planned work, in priority order (sections 1–4 date from 0.6.0; section 5 is th
 - [x] **Similar samples.** A fuzzy hash (TLSH) for each sample plus shared IOCs and YARA rules, so a report lists earlier analyses that look like it. (TLSH in pure Python, or py-tlsh when installed; shared YARA rules, domains, URLs, IPs, embedded indicators, imports and dropped files, with the guest OS's own traffic left out; Similar tab, `yemu similar`)
 - [x] **Analyze a URL.** Open a link in the guest's browser (or fetch it), follow redirects and downloads, and run what it delivers. (fetched on the host, directly or through `[url].proxy`, never from private addresses; redirects, refreshes and the page's download link followed; chain in the report and checked against abuse.ch; `yemu analyze <url>` and the Analyze page)
 - [x] **Memory forensics.** Dump the guest's memory at the end of the run and run Volatility 3 on it (processes, injected code, sockets). The largest of these: dumps are gigabytes and Volatility needs symbols per guest kernel. Done: QEMU and libvirt dumps, Volatility in the confined worker, Linux symbols from the Abyss-W4tcher index, a Memory tab and two scored findings.
+- [x] **Process dumps.** The sample's executable regions that are writable or have no file behind them, copied out of a Linux guest at the end of the run, saved by SHA-256 and YARA-scanned in the worker; scored as injected code. (`yemu/core/process_dumps.py`)
 
 ## 6. Live and interactive
 

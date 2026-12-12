@@ -619,7 +619,8 @@ class ReportPage(QWidget):
         self._fill_capa(r["capa"])
         self._fill_attack(r["attack"])
         self._fill_memory(r["memory"])
-        self.tabs.setTabVisible(self.tabs.indexOf(self.memory_tree), bool(r["memory"]))
+        self._fill_dumps(r["process_dumps"])
+        self.tabs.setTabVisible(self.tabs.indexOf(self.memory_tree), bool(r["memory"] or r["process_dumps"]))
         self._fill_alerts(r["suricata"])
         self.tabs.setTabVisible(self.tabs.indexOf(self.alerts_tree), bool(r["suricata"]))
         self._fill_sigma(r["sigma"])
@@ -778,6 +779,28 @@ class ReportPage(QWidget):
             item = self.static_tree.topLevelItem(i)
             if item is not None and item.childCount() > 12:
                 item.setExpanded(False)
+
+    def _fill_dumps(self, dumps):
+        if not dumps:
+            return
+        top = QTreeWidgetItem([f"Dumped from the sample's processes ({len(dumps)})", "", ""])
+        for d in dumps:
+            notes = [d["perms"], d["backing"], f"{d['size']:,} bytes" + (" (cut)" if d["truncated"] else "")]
+            if d["header"]:
+                notes.append(f"holds an {d['header']} file")
+            if d["yara"]:
+                notes.append("YARA: " + ", ".join(d["yara"]))
+            if not d["scored"]:
+                notes.append("not counted" + (" (empty)" if d.get("zero") else " (a JIT runtime)"))
+            item = QTreeWidgetItem(
+                [f"{d['start']}-{d['end']}", f"{d['process'] or '?'} ({d['pid']})", "  ".join(notes)]
+            )
+            tip = f"SHA-256 {d['sha256']}\nFirst bytes: {d['first_bytes']}\nSaved as captures/<id>-dumps/{d['file']}"
+            item.setToolTip(0, tip)
+            item.setToolTip(2, tip)
+            top.addChild(item)
+        self.memory_tree.addTopLevelItem(top)
+        top.setExpanded(True)
 
     def _fill_memory(self, memory):
         tree = self.memory_tree
