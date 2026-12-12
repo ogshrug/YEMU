@@ -144,6 +144,12 @@ def _connect(ip, port, proxy, timeout):
         raise
 
 
+def _tls_context():
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
 class _Response:
     def __init__(self, status, headers, body, ip, tls, truncated):
         self.status, self.headers, self.body, self.ip, self.tls, self.truncated = (
@@ -167,13 +173,13 @@ def _get(url, cfg, allow_private):
         try:
             if https:
                 try:
-                    sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+                    sock = _tls_context().wrap_socket(sock, server_hostname=host)
                     tls_note = "valid certificate"
                 except ssl.SSLCertVerificationError as e:
                     # malware sites often have a broken certificate: fetch anyway, and say so in the report
                     sock.close()
                     sock = _connect(ip, port, cfg["proxy"], cfg["timeout"])
-                    loose = ssl.create_default_context()
+                    loose = _tls_context()
                     loose.check_hostname, loose.verify_mode = False, ssl.CERT_NONE
                     sock = loose.wrap_socket(sock, server_hostname=host)
                     tls_note = f"invalid certificate: {e.verify_message or e.reason}"
