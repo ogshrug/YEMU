@@ -499,6 +499,17 @@ def cmd_update(args, cfg):
             return 1
         print(f"Suricata rules: {m['rules']:,} from {m['source']} (SHA-256 {m['sha256'][:16]}...) in {m['path']}")
         return 0
+    if what == "sigma":
+        from yemu.core import sigma
+
+        try:
+            st = sigma.update(lambda i, n: print(f"\rConverting Sigma rules: {i}/{n}", end="", flush=True))
+        except sigma.SigmaError as e:
+            print(f"\nSigma rule update failed: {e}", file=sys.stderr)
+            return 1
+        print(f"\rSigma rules: {st['rules']:,} usable from SigmaHQ {st['release']} (SHA-256 checked); "
+              f"{st['failed']} couldn't be converted")  # fmt: skip
+        return 0
     if what in ("check", "rules"):
         synced = synced_sets()
         print("YARA rules:")
@@ -707,6 +718,18 @@ def cmd_doctor(args, cfg):
             )
             if found
             else "not installed (optional): see README, Suricata",
+        )
+
+    from yemu.core import sigma
+
+    st = sigma.status()
+    if not cfg["sigma"]["enabled"]:
+        _check("Sigma rules", True, "turned off ([sigma].enabled)")
+    else:
+        _check(
+            "Sigma rules",
+            bool(st),
+            f"{st['rules']:,} from SigmaHQ {st['release']}" if st else "none yet: yemu update sigma",
         )
 
     print("\nDesktop app:")
@@ -921,10 +944,10 @@ def build_parser():
     p.add_argument(
         "what",
         nargs="?",
-        choices=("check", "rules", "app", "suricata"),
+        choices=("check", "rules", "app", "suricata", "sigma"),
         default="check",
         help="check (default): report both; rules: sync if due; app: download the new release; "
-        "suricata: fetch ET Open for Suricata",
+        "suricata: fetch ET Open for Suricata; sigma: fetch and convert SigmaHQ's rules",
     )
     p.add_argument("--force", action="store_true", help="with `rules`: sync even if not due")
     p.set_defaults(func=cmd_update)

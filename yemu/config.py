@@ -167,6 +167,10 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "timeout": 300,  # seconds per pass
         "memory_mb": 3072,
     },
+    "sigma": {
+        # SigmaHQ's community rules over the run's events (yemu/core/sigma.py); `yemu update sigma` fetches them
+        "enabled": True,  # runs when the rules have been fetched; matches are shown, not scored
+    },
     "rules": {
         # every source is synced into its own set and loaded; entries are
         # {source = "yara-forge", package = core | extended | full, ref} (curated weekly bundle) or
@@ -322,6 +326,10 @@ path = ""                   # the suricata program; empty: the PATH, then C:\Pro
 rules = ""                  # folder with suricata.rules; empty: YEMU's own, filled by `yemu update suricata`
 timeout = 300               # seconds per pass
 memory_mb = 3072
+
+[sigma]
+# SigmaHQ's community rules over the run's events; `yemu update sigma` fetches and converts them
+enabled = true              # matches are shown, not scored
 
 [rules]
 max_download_mb = 100       # per source
