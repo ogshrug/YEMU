@@ -43,13 +43,17 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | YARA scanning and rule compilation | `yemu/core/yara_engine.py` |
 | Rule sync (default: [YARA Forge](https://github.com/YARAHQ/yara-forge) core, refreshed weekly) | `yemu/core/yara_sync.py` |
 | App and rule update checks | `yemu/core/updates.py` |
-| strace / Procmon parsing | `yemu/core/behaviour_monitor.py` |
+| strace parsing and behaviour events | `yemu/core/behaviour_monitor.py` |
+| Windows guests: the run under Process Monitor, and its log reduced to the sample's process tree | `yemu/core/windows_guest.py`, `yemu/core/procmon.py` |
 | eBPF syscall tracer (bpftrace program, and its records as strace logs) | `yemu/guest/trace.bt`, `yemu/core/ebpf_trace.py` |
 | PCAP → IP and domain IOCs (scapy) | `yemu/core/network_capture.py` |
+| Fake internet in the guest (DNS, HTTP, TLS, banners), and the real-internet relay on the host | `yemu/guest/fakenet.py`, `yemu/core/relay.py` |
+| Threat intelligence (abuse.ch lists, matched locally) and online hash lookups | `yemu/core/threat_intel.py`, `yemu/core/enrichment.py` |
+| Locked-down parser process for everything the sample controls | `yemu/core/isolate.py` |
 | Disk diff and dropped programs | `yemu/core/disk_diff.py` |
 | Static analysis: ELF and PE headers, sections, imports, packers, embedded URLs and IPs | `yemu/core/static_info.py` |
 | Capabilities of the code ([capa](https://github.com/mandiant/capa)), mapped to MITRE ATT&CK and MBC | `yemu/core/capa_scan.py` |
-| Scoring and verdict (weights set in config) | `yemu/core/threat_scorer.py` |
+| Scoring and verdict (weights set in config), behaviour heuristics and calibration corpus | `yemu/core/threat_scorer.py`, `yemu/core/heuristics.py`, `yemu/core/calibration.py` |
 | SQLite storage (`samples`, `analyses`, `events`, `iocs`) | `yemu/storage/db.py` |
 | JSON and PDF reports | `yemu/storage/report_store.py`, `yemu/core/report_generator.py` |
 | HTML, STIX 2.1 and MISP export | `yemu/core/export.py` |
@@ -414,11 +418,11 @@ yemu gui              # or: python main.py, or the yemu-gui launcher
 |---|---|
 | **Analyze** | Drag a file onto the drop zone (or click to browse), pick the VM and snapshot, set how long it may run, and optionally turn on PCAP or an interactive console session. While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress next to a live log. When it finishes, a result card shows the score and verdict. |
 | **History** | Every analysis, with verdict counts, search by file name or ID, and a verdict filter. Double-click a row to open its report. |
-| **Report** | Score gauge and verdict. Hashes and times. Counts of YARA hits, processes, file operations and network IOCs. Tabs for the **process tree**, **YARA** matches (with matched strings), a filterable **behaviour** timeline (files, processes, network and, for Windows samples, registry), the **files** the sample changed, **network** IOCs, the **static** analysis of the file, and raw JSON. Export to PDF, JSON, a one-file HTML report, a STIX 2.1 bundle or a MISP event. |
+| **Report** | Score gauge and verdict. Hashes and times. Counts of YARA hits, processes, file operations and network IOCs. **Why this verdict** lists every finding that added to the score. Tabs for the **process tree**, **YARA** matches (with matched strings), the **static** analysis of the file, its **capabilities** (capa, mapped to MITRE ATT&CK), a filterable **behaviour** timeline (files, processes, network and, for Windows samples, registry), the **files** the sample and the disk diff changed, **network** IOCs, and raw JSON. Export to PDF, JSON, a one-file HTML report, a STIX 2.1 bundle or a MISP event. |
 | **VMs** | Shows the backend and its acceleration, and each VM's state and snapshots. Create a VM (with live progress), start, stop, open its console, or delete it. |
 | **YARA rules** | Built-in rules (read-only), your own rules and synced rule sets, in an editor with syntax highlighting. **Validate** compiles the rule, and saving also checks it. Synced sets are read-only, because each update replaces them. **Update now** re-syncs every configured source, and the panel shows each source's synced version and date. |
 | **Fake internet** | Everything the in-guest fake internet answers: the answer address or NXDOMAIN, per-domain DNS answers, which ports to answer, the default HTTP response and host/path rules, TLS behaviour, per-port banners (with SMTP, FTP, POP3, IMAP, SSH and IRC presets), timeouts and log limits. **Save** checks the settings first. |
-| **Settings** | Backend, default VM and snapshot, timeouts, QEMU folder and acceleration, the network-isolation override, theme and accent colour, and the list of YARA rule sources (**Add source**, **Remove**). Also shows where data is stored, **Run checks** runs `yemu doctor`, and **About** shows the version and licences. |
+| **Settings** | Backend, default VM and snapshot, timeouts, Windows Defender in the guest, QEMU folder and acceleration, the network-isolation override, theme and accent colour, YARA rule sources (**Add source**, **Remove**) and app updates, the abuse.ch threat-intelligence lists and Auth-Key, and the online hash lookups. Also shows where data is stored, **Run checks** runs `yemu doctor`, and **About** shows the version and licences. In a narrow window the cards stack in one column. |
 
 Shortcuts: `Ctrl+O` opens a sample, and `Ctrl+1` to `Ctrl+6` switch pages. The theme follows the system light/dark setting unless you set one in Settings, where you can also pick one of four accent colours. The app uses the bundled Inter and JetBrains Mono fonts (SIL Open Font License).
 
@@ -512,11 +516,11 @@ Read [docs/threat-model.md](docs/threat-model.md) before analysing real malware.
 The most important points:
 
 
-- **The analysis network is offline by default.** Before every run, YEMU checks the VM's interfaces. If any interface can reach the host LAN or the internet, it logs a `CRITICAL` warning. On libvirt that means a NAT or routed network, or a bridge/direct interface. On qemu it means user-mode networking without `restrict=on`. To deliberately give samples internet access, provision with `YEMU_ALLOW_INTERNET=1 bash scripts/prepare_vm.sh`, and set `allow_internet = true` under `[network]` in the config.
+- **The analysis network is offline by default.** Before every run, YEMU checks the VM's interfaces. If any interface can reach the host LAN or the internet, it logs a `CRITICAL` warning. On libvirt that means a NAT or routed network, or a bridge/direct interface. On qemu it means user-mode networking without `restrict=on`. To deliberately give samples internet access, attach the VM to a libvirt NAT network yourself and set `allow_internet = true` under `[network]` in the config. QEMU's user-mode NAT is always refused, because it also reaches the host's loopback.
   ```bash
   virsh net-dumpxml malware-analysis   # an isolated network has no <forward> element
   ```
-- VMs created by older versions of the script used a NAT network and the fixed password `analysis-password`. Re-run **Prepare New VM** to rebuild them.
+- VMs made by the old `prepare_vm.sh` script (removed) used a NAT network and the fixed password `analysis-password`. Rebuild them with `yemu vm create` or **Prepare New VM**.
 - Guest SSH password login is disabled. YEMU talks to the guest only through qemu-guest-agent. Treat the guest as untrusted and never bridge it to your LAN.
 - **A sample never runs on a dirty VM.** If the snapshot revert, the boot, the guest agent or the injection fails, the analysis is marked `failed` before anything executes.
 - **Every run has hard limits**, set under `[analysis]` in the config:
@@ -543,7 +547,7 @@ The most important points:
 
 ```bash
 pip install -e ".[gui,dev]" ruff mypy
-ruff check yemu tests && ruff format --check yemu tests && mypy && pytest -q
+ruff check yemu tests && ruff format --check yemu tests && mypy --platform linux && mypy --platform win32 && pytest -q
 python scripts/build.py [--installer]   # wheel, sdist, PyInstaller bundle (+ Windows installer), smoke-tested
 ```
 
@@ -571,13 +575,14 @@ Tests live in `tests/`. CI (`.github/workflows/tests.yml`) runs lint and type ch
 ```
 yemu/
   app.py             desktop app launcher
-  gui/               PySide6 app: main window, theme, widgets, pages/ (analyze, history, report, vms, rules, settings)
+  gui/               PySide6 app: main window, theme, widgets, assets/ (logo, icons, fonts), pages/ (analyze, history, report, vms, rules, fakenet, settings)
   cli.py             `yemu` command-line interface
   paths.py           per-user data/config/cache locations
   config.py          config.toml loading and defaults
   core/              pipeline, VM backends (libvirt, qemu, mock), guest agent, YARA, parsing, scoring, provisioning
   storage/           SQLite access layer and report writer
   rules/default.yar  built-in YARA rules
+  guest/             runs inside the VM: fake internet, eBPF tracer, Windows unattended install and debloat script
 packaging/                 PyInstaller spec, Windows installer (Inno Setup), Linux .desktop + install.sh
 scripts/build.py           builds release artifacts
 scripts/setup_windows.ps1  one-shot Windows setup (QEMU, WHPX check, venv)
@@ -585,6 +590,8 @@ scripts/setup_linux.sh     one-shot Linux / WSL2 setup
 tests/               pytest suites
 main.py              compatibility launcher for the GUI
 docs/threat-model.md       what YEMU defends against and what it doesn't
+docs/code-signing.md       how Windows code signing turns on (SignPath)
+docs/screenshots/          the pictures in this README
 docs/brand/                the YEMU logo for documents (the app's copies are in yemu/gui/assets/)
 ```
 

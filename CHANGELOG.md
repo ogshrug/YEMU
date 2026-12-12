@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Documentation
+- README: the module table now covers Windows guests, the fake internet and relay, threat intelligence and hash lookups, and the locked-down parser. The Report and Settings pages are described as they are now (Why this verdict, Capabilities tab, Defender, threat intelligence, hash lookups). The Safety section no longer points at the removed `prepare_vm.sh`. The project layout lists `guest/`, the GUI assets and the Fake internet page.
+- ROADMAP: a new section 5 with the next round: password-protected archives, guest screenshots, HTTPS decryption in the fake internet, similar samples, URL analysis and memory forensics.
+- CONTRIBUTING: type-check for both Linux and Windows, as CI does.
+
 ## 0.9.26 (2026-12-11)
 
 ### Layout and polish (every page checked in light, dark and at the smallest window size)
