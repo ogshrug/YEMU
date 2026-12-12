@@ -175,6 +175,16 @@ def test_build_command_whpx_avoids_cpu_max():
     assert "-cpu" not in cmd
 
 
+def test_the_console_window_is_sdl_on_windows():
+    import os
+
+    vm = {"name": "t", "ram_mb": 512, "cpus": 1, "disk_path": "d.qcow2"}
+    state = {"qmp_port": 1, "qga_port": 2, "vnc_display": 100}
+    cmd = _backend_with("tcg").build_command(vm, {**state, "display": True})
+    assert cmd[cmd.index("-display") + 1] == ("sdl" if os.name == "nt" else "gtk")
+    assert "-display" not in _backend_with("tcg").build_command(vm, state)  # headless: VNC only
+
+
 @pytest.mark.asyncio
 async def test_define_and_switch_network_updates_isolation():
     b = _backend_with("tcg")

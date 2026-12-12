@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- An interactive session is now an analysis: you use the VM while YEMU records it as usual (fake internet, tracer, screenshots, memory dump, collection) and scores it. You start the sample yourself. Before, the console opened with nothing traced and no score.
+- The Analyze page shows the time left, **Add time** (two more minutes) and **Stop and report**. `[analysis].timeout` stays the ceiling. The mouse isn't moved for you during a session.
+- On Linux the eBPF tracer follows every process started during the session. Scored: the processes that run or open the sample, or a file it dropped, and what they start. Your other activity is kept in the report as manual activity, unscored. On Windows, the processes whose command line names the sample, as in an automatic run.
+- The VM is powered off when the session ends, like after any run.
+- The session's one-time password for the guest account is set through the guest agent (`guest-set-user-password`), not a command line, and the log file keeps `(shown in the app)` in its place. Before, it was written to `yemu.log`.
+- On Windows hosts the VM's console window is QEMU's SDL window instead of its GTK one. With the GTK window, an interactive session's Ubuntu guest froze about a minute after boot under WHPX, in each of three runs; with SDL it didn't.
+
 ## 0.9.37 (2026-12-13)
 
 - Every finding of a run (processes, files, registry, network, YARA, progress stages, screenshots) is now published on an event bus as it happens, numbered per analysis. The database, the CLI's output and the app's log subscribe to it; a live view will come next. What's stored, the reports and the scores are unchanged.

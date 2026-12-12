@@ -113,6 +113,30 @@ def test_mock_analysis_end_to_end_through_gui(gui, tmp_path, monkeypatch):
     assert not pump(app, lambda: report.report is not None, timeout=1)
 
 
+def test_an_interactive_session_has_add_time_and_stop_and_report(gui, tmp_path):
+    app, ctx, win = gui
+    sample = tmp_path / "s.sh"
+    sample.write_text("echo hi\n", encoding="utf-8")
+    page = win.pages["analyze"]
+    assert pump(app, lambda: page.snap_combo.currentText() == "clean-baseline")
+    page.set_sample(str(sample))
+    page.interactive.setChecked(True)
+    page.run_for.setValue(60)
+    page.start()
+    assert pump(app, lambda: not page.session_row.isHidden(), 60)
+    session = page.orch.session
+    before = session.deadline
+    page.add_time_btn.click()
+    assert pump(app, lambda: session.deadline > before)
+    assert "left" in page.session_left.text()
+    page.stop_btn.click()
+    assert pump(app, lambda: not ctx.analysis_running, 60)
+    assert page.session_row.isHidden()
+    assert pump(app, lambda: not page.result_card.isHidden())
+    assert page.status.text().startswith("Done")  # scored like any run, not "manual"
+    page.interactive.setChecked(False)
+
+
 def test_vms_rules_and_settings_pages(gui, monkeypatch):
     app, ctx, win = gui
     win.show()

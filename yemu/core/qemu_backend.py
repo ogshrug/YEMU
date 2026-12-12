@@ -13,6 +13,7 @@ Snapshots are qcow2 internal disk snapshots taken with the VM powered off.
 """
 
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -119,6 +120,10 @@ def _qemu_alive(pid):
         except PermissionError:
             pass
         return True
+
+
+# QEMU's own console window; see build_command
+CONSOLE_WINDOW = "sdl" if os.name == "nt" else "gtk"
 
 
 def _free_vnc_display():
@@ -376,8 +381,10 @@ class QemuBackend(VMBackend):
         # an absolute pointer, so the mouse lines up with the guest desktop in a window or a VNC viewer
         cmd += ["-device", "qemu-xhci", "-device", "usb-tablet"]
         if state.get("display"):
-            # a window of QEMU's own: works without a VNC viewer, and closing it powers the VM off
-            cmd += ["-display", "gtk"]
+            # a window of QEMU's own: works without a VNC viewer, and closing it powers the VM off. SDL on Windows:
+            # with the GTK window, an interactive session's Ubuntu guest froze about a minute after boot under WHPX
+            # (QMP and the agent stopped answering) in three runs of three; with SDL, or none, it never did.
+            cmd += ["-display", CONSOLE_WINDOW]
         return cmd + self.extra_args
 
     # --- inventory ---
@@ -683,6 +690,14 @@ class QemuBackend(VMBackend):
         return True
 
     # --- guest I/O ---
+    async def set_user_password(self, vm_name, user, password):
+        args = {"username": user, "password": base64.b64encode(password.encode()).decode(), "crypted": False}
+        try:
+            async with self._agent(vm_name, timeout=30) as qga:
+                await qga.execute("guest-set-user-password", args)
+        except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError, ValueError) as e:
+            raise GuestCommandError(f"guest agent failed: {e or type(e).__name__}") from e
+
     async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         self.logger.info(f"Running command in {vm_name}: {command}")
         try:

@@ -177,6 +177,11 @@ class VMBackend(ABC):
     async def inject_file(self, vm_name, local_path, guest_path):
         """Copy a file into a (possibly stopped) guest."""
 
+    @abstractmethod
+    async def set_user_password(self, vm_name, user, password):
+        """Give a guest account a new password through the guest agent (guest-set-user-password): no command line,
+        so it's never in a log. Raises GuestCommandError."""
+
     async def inject_file_via_agent(self, vm_name, local_path, guest_path):
         """Copy a file into a running guest. Backends without a live channel fall back to inject_file."""
         return await self.inject_file(vm_name, local_path, guest_path)

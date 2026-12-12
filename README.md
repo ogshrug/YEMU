@@ -441,7 +441,7 @@ yemu gui              # or: python main.py, or the yemu-gui launcher
 
 | Page | What it does |
 |---|---|
-| **Analyze** | Drag a file onto the drop zone (or click to browse; a zip or 7z is opened and you pick the file inside it to run, see [Archives](#archives)), or paste a URL and **Fetch** it (see [Analyzing a URL](#analyzing-a-url)), pick the VM and snapshot, set how long it may run, and optionally turn on PCAP or an interactive console session. While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress next to a live log. When it finishes, a result card shows the score and verdict. |
+| **Analyze** | Drag a file onto the drop zone (or click to browse; a zip or 7z is opened and you pick the file inside it to run, see [Archives](#archives)), or paste a URL and **Fetch** it (see [Analyzing a URL](#analyzing-a-url)), pick the VM and snapshot, set how long it may run, and optionally turn on PCAP or an [interactive session](#interactive-sessions). While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress next to a live log. When it finishes, a result card shows the score and verdict. |
 | **History** | Every analysis, with verdict counts, search by file name or ID, and a verdict filter. Double-click a row to open its report. |
 | **Report** | Score gauge and verdict. Hashes and times. Counts of YARA hits, processes, file operations and network IOCs. **Why this verdict** lists every finding that added to the score. Tabs for the **process tree**, **YARA** matches (with matched strings), the **static** analysis of the file, its **capabilities** (capa, mapped to MITRE ATT&CK), a filterable **behaviour** timeline (files, processes, network and, for Windows samples, registry), the **files** the sample and the disk diff changed, **network** IOCs, **similar** earlier analyses, **screenshots** of the guest's screen while the sample ran, and raw JSON. Export to PDF, JSON, a one-file HTML report, a STIX 2.1 bundle or a MISP event. |
 | **VMs** | Shows the backend and its acceleration, and each VM's state and snapshots. Create a VM (with live progress), start, stop, open its console, or delete it. |
@@ -462,6 +462,21 @@ The four accent colours (terracotta, deep teal, violet and cyan), each in light 
 
 ![Fake internet page](docs/screenshots/fakenet.png)
 ![VMs page](docs/screenshots/vms.png)
+
+#### Interactive sessions
+
+Tick **Interactive session** on the Analyze page to use the VM yourself while YEMU records the run as usual: fake internet, tracer, screenshots, memory dump, collection and score.
+
+- The VM's console opens with a fresh password for the `analyst` account, shown in the log, and the sample waits in its folder. **Start it yourself**: run it in a terminal, double-click it, or open it with something.
+- The session lasts as long as **Run for**. **Add time** gives two more minutes and **Stop and report** ends it early. `[analysis].timeout` stays the ceiling, less four minutes kept for collecting and scoring.
+- YEMU doesn't move the mouse while you have the VM.
+- What counts on **Linux**:
+  - The tracer follows every process started during the session, your shell included; the guest agent's own commands aren't followed.
+  - What's scored: the processes that run or open the sample, or a file it dropped, and everything those start.
+  - Everything else you did stays in the report as manual activity, and isn't scored.
+  - The disk diff and the fake internet's log don't know which process made a change or a request, so what you do there counts too.
+  - This needs the eBPF tracer: on a guest with only strace, the session records the disk, the fake internet and the PCAP.
+- What counts on **Windows**: as in an automatic run, the processes whose command line names the sample (a double-click, **Open with**, `cmd /c`) and what they start.
 
 ### Command line (Linux and Windows)
 
@@ -515,7 +530,7 @@ While the sample runs, YEMU takes a screenshot of the guest's screen every `[ana
 - The hypervisor draws each frame on the host from the guest's display (QEMU's `screendump`, or libvirt's screenshot), so the guest controls the pixels but not the file.
 - A frame identical to the one before it isn't kept. At most `max_screenshots` (30) are taken per run, plus the last one. They're saved as PNGs in `<data>/captures/<id>-screens/`.
 - The HTML export embeds up to 12 of them, spread over the run.
-- Interactive sessions take none, since you're watching the screen yourself. Set `screenshot_interval = 0` to turn them off.
+- Interactive sessions take them too. Set `screenshot_interval = 0` to turn them off.
 
 ![The Screenshots tab of a report: a harmless test script's window on the Ubuntu guest, in six frames](docs/screenshots/screenshots.png)
 
@@ -573,7 +588,7 @@ Some malware checks whether it's in a sandbox and does nothing if it is. YEMU ma
 
 What a determined sample can still see: Linux guests use virtio disks and network cards (vendor Red Hat), the CPU reports a hypervisor, and the tracer (bpftrace, or strace) is in the process list.
 
-Each analysis ends with a **status**: `completed`, `failed` (the VM couldn't be prepared safely), `timeout`, or `manual` (interactive session). If YEMU was killed mid-run, the status is `interrupted`.
+Each analysis ends with a **status**: `completed`, `failed` (the VM couldn't be prepared safely), or `timeout` (older versions' unmonitored interactive sessions show `manual`). If YEMU was killed mid-run, the status is `interrupted`.
 
 ## Privacy
 
@@ -624,7 +639,7 @@ The most important points:
   - Every rule must compile.
   - The new rule set replaces the old one atomically.
 - **App updates are signature-checked.** The release's `SHA256SUMS.txt` is signed with YEMU's Ed25519 release key (`SHA256SUMS.txt.sig`), and the app refuses a download unless that signature and the file's checksum both match. Someone who takes over the GitHub release page can't swap in a different installer. Windows Authenticode signing is ready in the release workflow and turns on once YEMU is accepted by the SignPath Foundation ([Code signing](docs/code-signing.md)).
-- Always analyse from a reverted snapshot. The pipeline reverts automatically, but manual (GUI) sessions leave the VM running.
+- Always analyse from a reverted snapshot. The pipeline reverts automatically, and powers the VM off after every run, interactive sessions included.
 
 ## Development
 

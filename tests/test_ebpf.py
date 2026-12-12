@@ -227,8 +227,9 @@ async def test_an_analysis_traced_with_ebpf(tmp_path):
     assert ("INFO", "Executing sample with eBPF monitoring...") in messages
     started = [c for c in commands if "nohup bpftrace -f json" in c]
     assert len(started) == 1 and "/trace.bt " in started[0]
-    token = started[0].split()[-4]
-    assert token.isdigit() and int(token) > 4194304  # above any PID
+    token, mode = re.search(r"trace\.bt'? (\d+) (\d)", started[0]).groups()
+    assert int(token) > 4194304  # above any PID
+    assert mode == "0"  # only the sample's tree, not every new process (that's for interactive sessions)
     launch = next(c for c in commands if "kill -0" in c)
     # setpriv drops to the analyst first, then the shell that the tracer adopts runs
     assert "$run_as sh -c 'kill -0" in launch and f"' {token} $session " in launch and "strace" not in launch
