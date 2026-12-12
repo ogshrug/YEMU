@@ -276,6 +276,8 @@ def build_report(details, events):
         "screenshots": screenshots.frames(details.get("id") or 0, (scoring.get("findings") or {}).get("screenshots")),
         # capa: {"capabilities": [{name, namespace, attack, mbc, matches}], "techniques": [...], "total", "version"}
         "capa": (scoring.get("findings") or {}).get("capa") or {},
+        # memory forensics (Volatility): see memory_forensics.summarise
+        "memory": (scoring.get("findings") or {}).get("memory") or {},
         "score": details.get("threat_score") or 0,
         "yara_matches": yara_matches if isinstance(yara_matches, list) else [],
         "events": parsed,

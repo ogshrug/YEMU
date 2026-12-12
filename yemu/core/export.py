@@ -503,6 +503,49 @@ def to_html(report):
                 ],
             )
         )
+    memory = report.get("memory") or {}
+    if memory.get("checked"):
+        parts.append("</div><h2>Memory (Volatility)</h2><div class='card'>")
+        parts.append(
+            f"<p>{memory.get('process_count', 0)} processes and {memory.get('socket_count', 0)} network sockets in "
+            "the guest's memory at the end of the run.</p>"
+        )
+        parts.append(
+            _table(
+                ["Injected code in", "Address", "Protection", "Header", "Sample"],
+                [
+                    (
+                        f"{i['process']} ({i['pid']})",
+                        f"{i['start']}-{i['end']}",
+                        i["protection"],
+                        i["header"],
+                        "yes" if i["sample"] else "",
+                    )
+                    for i in memory.get("injected", [])
+                ],
+            )  # fmt: skip
+        )
+        if memory.get("hidden"):
+            parts.append(
+                _table(["Hidden process", "PID"], [(h["name"], str(h["pid"])) for h in memory.get("hidden", [])])
+            )
+        if memory.get("hooks"):
+            parts.append(
+                _table(
+                    ["Hooked system call table", "Index", "Handler"],
+                    [(h["table"], str(h["index"]), h["handler"]) for h in memory.get("hooks", [])],
+                )
+            )
+        parts.append(
+            _table(
+                ["Socket of", "Protocol", "Local", "Remote", "State"],
+                [
+                    (f"{x['process']} ({x['pid']})", x["proto"], x["local"], x["remote"], x["state"])
+                    for x in memory.get("sockets", [])
+                    if x["sample"] or x["public"]
+                ],
+            )
+        )
     parts.append("</div><h2>Network indicators</h2><div class='card'>")
     parts.append(
         _table(

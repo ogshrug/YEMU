@@ -109,6 +109,37 @@ class PDFGenerator:
                 elements.append(Paragraph("All capabilities: " + escape(", ".join(names)), self.styles['Normal']))
             elements.append(Spacer(1, 24))
 
+        # memory forensics (Volatility)
+        try:
+            memory = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('memory') or {}
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            memory = {}
+        if memory.get('checked'):
+            elements.append(Paragraph("Memory (Volatility)", self.styles['Heading2']))
+            elements.append(
+                Paragraph(
+                    f"{memory.get('process_count', 0)} processes and {memory.get('socket_count', 0)} network sockets "
+                    "in the guest's memory at the end of the run.",
+                    self.styles['Normal'],
+                )
+            )
+            for i in memory.get('injected', [])[:40]:
+                mark = " (the sample)" if i.get('sample') else ""
+                elements.append(
+                    Paragraph(
+                        f"Injected code{escape(mark)}: {escape(str(i.get('process')))} ({i.get('pid')}) at "
+                        + escape(f"{i.get('start')}, {i.get('protection')} {i.get('header')}"),
+                        self.styles['Normal'],
+                    )
+                )
+            for h in memory.get('hidden', [])[:40]:
+                elements.append(
+                    Paragraph(f"Hidden process: {escape(str(h.get('name')))} ({h.get('pid')})", self.styles['Normal'])
+                )
+            if memory.get('hooks'):
+                elements.append(Paragraph(f"Hooked system calls: {len(memory['hooks'])}", self.styles['Normal']))
+            elements.append(Spacer(1, 24))
+
         # YARA Matches
         elements.append(Paragraph("YARA Matches", self.styles['Heading2']))
         try:

@@ -35,6 +35,7 @@ from yemu.core.vm_backend import (
     PROVISION_NETWORK,
     VM_NAME_RULE,
     GuestCommandError,
+    MemoryDumpError,
     VMBackend,
     VMSpec,
     shell_args,
@@ -640,6 +641,29 @@ class QemuBackend(VMBackend):
         except (OSError, asyncio.TimeoutError, AgentError, KeyError, json.JSONDecodeError):
             return False
         return screenshots.is_png(path)
+
+    async def dump_memory(self, vm_name, path, timeout=600):
+        state = self._run_state(vm_name)
+        if not state:
+            return False
+        qmp = QMP(*_endpoint(state, "qmp"), timeout=10)
+        try:
+            size = (await qmp.command("query-memory-size-summary") or {}).get("base-memory", 0)
+            free = shutil.disk_usage(Path(path).parent).free
+            if size and free < size + (1 << 30):
+                raise MemoryDumpError(f"{free >> 20} MB free on the host; the guest's {size >> 20} MB need more")
+            # QEMU writes the ELF core itself, on the host; detached, so QMP stays free to poll it
+            await qmp.command("dump-guest-memory", {"paging": False, "protocol": f"file:{path}", "detach": True})
+            for _ in range(timeout):
+                status = await qmp.command("query-dump") or {}
+                if status.get("status") == "completed":
+                    return True
+                if status.get("status") == "failed":
+                    raise MemoryDumpError("QEMU could not write the dump")
+                await asyncio.sleep(1)
+        except (OSError, asyncio.TimeoutError, AgentError, KeyError, json.JSONDecodeError) as e:
+            raise MemoryDumpError(f"QEMU: {e or type(e).__name__}") from e
+        raise MemoryDumpError(f"the dump took longer than {timeout} s")
 
     async def open_gui(self, vm_name):
         state = self._run_state(vm_name)

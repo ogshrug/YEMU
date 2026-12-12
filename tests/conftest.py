@@ -19,5 +19,15 @@ def no_capa(request, monkeypatch):
         monkeypatch.setattr(capa_scan, "version", lambda: None)
 
 
+@pytest.fixture(autouse=True)
+def no_volatility(request, monkeypatch):
+    """Memory forensics off unless a test asks for it (marker "volatility"): Volatility takes minutes per dump."""
+    if request.node.get_closest_marker("volatility") is None:
+        from yemu.core import memory_forensics
+
+        monkeypatch.setattr(memory_forensics, "volatility_command", lambda mcfg: None)
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "capa: the test uses capa (rules from the test, never downloaded)")
+    config.addinivalue_line("markers", "volatility: the test runs memory forensics (Volatility stubbed or real)")

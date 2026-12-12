@@ -49,6 +49,8 @@ class ThreatScorer:
         "threat_intel_sample": 70,
         "threat_intel_signed": 15,
         "static_signal": 15,
+        "memory_injection": 35,
+        "memory_rootkit": 60,
         "suspicious_threshold": 30,
         "malicious_threshold": 70,
     }
@@ -92,6 +94,11 @@ class ThreatScorer:
             score += w["threat_intel_signed"]
         # the file itself: code injection imports, an ELF without section headers, ... (at most two count)
         score += min(findings.get("static_signals", 0), 2) * w["static_signal"]
+        # memory forensics: code no file backs in the sample's processes; a hidden process or hooked system call
+        if findings.get("memory_injected", 0) > 0:
+            score += w["memory_injection"]
+        if findings.get("memory_rootkit", 0) > 0:
+            score += w["memory_rootkit"]
 
         return min(100, score)
 

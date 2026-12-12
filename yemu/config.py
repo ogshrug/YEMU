@@ -117,6 +117,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "threat_intel_sample": 70,  # the sample's own hash is on an abuse.ch list
         "threat_intel_signed": 15,  # ... but the sample is validly signed (a real tool a campaign shipped)
         "static_signal": 15,  # each (at most 2): signs in the file itself benign software rarely shows
+        "memory_injection": 35,  # the sample's processes hold code in memory no file backs (memory forensics)
+        "memory_rootkit": 60,  # a process hidden from the kernel's list, or a hooked system call
         "suspicious_threshold": 30,
         "malicious_threshold": 70,
     },
@@ -146,6 +148,15 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "max_mb": 100,
         "timeout": 30,  # seconds per request
         "follow_downloads": True,  # a page's meta refresh, script redirect or download link is followed
+    },
+    "memory": {
+        # memory forensics (yemu/core/memory_forensics.py): the guest's RAM at the end of the run, read with
+        # Volatility 3 (installed separately: pip install volatility3)
+        "enabled": True,  # runs when Volatility 3 is found
+        "volatility": "",  # the vol program to run; empty: this Python's volatility3, then vol on PATH
+        "timeout": 900,  # seconds for all of Volatility's checks
+        "keep_dump": False,  # keep the dump (as big as the guest's RAM) in <data>/captures/<id>-memory
+        "symbols_index": "",  # banner -> ISF index for Linux kernels; empty: Abyss-W4tcher/volatility3-symbols
     },
     "rules": {
         # every source is synced into its own set and loaded; entries are
@@ -253,6 +264,8 @@ threat_intel_network = 60   # contacted an IP, domain or URL on an abuse.ch list
 threat_intel_sample = 70    # the sample's own hash is on an abuse.ch list
 threat_intel_signed = 15    # listed, but validly signed (Windows): a real tool a campaign shipped
 static_signal = 15          # each (at most 2): injection imports, ELF without section headers, UPX-packed ELF, ...
+memory_injection = 35       # memory forensics: the sample's processes hold code no file backs (injected, unpacked)
+memory_rootkit = 60         # memory forensics: a process hidden from the kernel's list, or a hooked system call
 suspicious_threshold = 30
 malicious_threshold = 70
 
@@ -283,6 +296,14 @@ max_redirects = 10
 max_mb = 100
 timeout = 30
 follow_downloads = true     # follow a page's meta refresh, script redirect or download link
+
+[memory]
+# memory forensics: the guest's RAM at the end of the run, read with Volatility 3 (pip install volatility3)
+enabled = true              # runs when Volatility 3 is found
+volatility = ""             # the vol program; empty: this Python's volatility3 module, then vol on PATH
+timeout = 900               # seconds for all of Volatility's checks
+keep_dump = false           # keep the dump (as big as the guest's RAM) in <data>/captures/<id>-memory
+symbols_index = ""          # Linux kernel symbols index (banners_plain.json); empty: Abyss-W4tcher/volatility3-symbols
 
 [rules]
 max_download_mb = 100       # per source
@@ -388,6 +409,11 @@ def _validate(cfg, path):
     u = cfg["url"]
     if not 0 <= u["max_redirects"] <= 30 or not 1 <= u["max_mb"] <= 2048 or not 1 <= u["timeout"] <= 300:
         raise ConfigError(f"{path}: [url].max_redirects must be 0 to 30, max_mb 1 to 2048, timeout 1 to 300")
+    m = cfg["memory"]
+    if not 60 <= m["timeout"] <= 7200:
+        raise ConfigError(f"{path}: [memory].timeout must be 60 to 7200 seconds, got {m['timeout']}")
+    if m["symbols_index"] and not m["symbols_index"].startswith("https://"):
+        raise ConfigError(f"{path}: [memory].symbols_index must be an https:// URL")
     if problem := proxy_problem(u["proxy"]):
         raise ConfigError(f"{path}: [url].proxy: {problem}")
     problem = fakenet_problem(cfg["fakenet"])

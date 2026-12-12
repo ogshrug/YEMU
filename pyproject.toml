@@ -44,6 +44,11 @@ gui = [
 linux = [
     "libvirt-python>=9.0; sys_platform == 'linux'",
 ]
+# Memory forensics: Volatility 3 reads the guest's RAM after each run. Its own license (VSL 1.0), not Apache-2.0;
+# YEMU runs it as a separate program and doesn't bundle it.
+memory = [
+    "volatility3>=2.26",
+]
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.23",
