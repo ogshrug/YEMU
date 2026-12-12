@@ -10,6 +10,7 @@ import os
 import posixpath
 import re
 
+from yemu.core import attack
 from yemu.core.behaviour_monitor import WRITE_FLAGS
 
 SENSITIVE_READ = (
@@ -171,19 +172,19 @@ def analyse(events, kind="", fake_ips=()):
     persist_paths: set[str] = set()  # Windows: autostart files and keys the sample wrote
     sample = None  # the first program run is the sample itself
 
-    def add(kind, text):
+    def add(kind, text, techniques):
         nonlocal suspicious
         if (kind, text) in seen:
             return
         seen.add((kind, text))
-        reasons.append({"kind": kind, "text": text})
+        reasons.append({"kind": kind, "text": text, "attack": list(techniques)})
         if kind == "suspicious":  # persistence has its own weight
             suspicious += 1
 
     def chain(key, text):
         if key not in chains:
             chains[key] = text
-            reasons.append({"kind": "chain", "text": text})
+            reasons.append({"kind": "chain", "text": text, "attack": list(attack.CHAINS[key])})
 
     windows = kind == "windows"
     fake = frozenset({FAKE_IP, *fake_ips})
@@ -258,7 +259,7 @@ def analyse(events, kind="", fake_ips=()):
                     chain("hidden_exec", f"Hid {min(ran & hidden)} and ran it")
             if etype == "network" and ev.get("action") == "connect" and _is_public(ip := ev.get("dst_ip", ""), fake):
                 public_dests.add(dest := f"{ip}:{ev.get('dst_port', '?')}")
-                add("network", f"Connected to {dest} ({ev.get('process_name', '?')})")
+                add("network", f"Connected to {dest} ({ev.get('process_name', '?')})", attack.NETWORK)
                 went_online(ev.get("pid"))
                 if took_secrets:
                     chain("exfiltration", f"Read browser or credential data, then connected to {dest}")
@@ -296,7 +297,7 @@ def analyse(events, kind="", fake_ips=()):
                 continue
             if any(p in path for p in PERSISTENCE) and writes:
                 persistence = True
-                add("persistence", f"Modified persistence location {path}")
+                add("persistence", f"Modified persistence location {path}", attack.for_path(path, attack.PERSISTENCE))
                 if downloaded:
                     chain("download_persist", f"Downloaded a file, then set up autostart ({path})")
                 if path.endswith("/.ssh/authorized_keys"):
@@ -304,13 +305,13 @@ def analyse(events, kind="", fake_ips=()):
             elif any(p in path for p in SENSITIVE_READ):
                 if ev.get("process_name") in AUTH_HELPERS:
                     continue
-                add("suspicious", f"Accessed sensitive file {path}")
+                add("suspicious", f"Accessed sensitive file {path}", attack.for_path(path, attack.SENSITIVE))
                 took_secrets = True
             elif ev.get("action") == "delete" and path:
                 # a relative name came with a directory fd strace can't resolve, so where it was is unknown
                 if path[0] != "/" or path.startswith(PRIVATE) or path.endswith(DPKG_TEMP) or _made(path, created):
                     continue
-                add("suspicious", f"Deleted {path}")
+                add("suspicious", f"Deleted {path}", attack.DELETE)
         elif etype == "process" and ev.get("action") == "execute" and not ev.get("result"):  # failed exec ran nothing
             if not path.startswith("/"):  # execve keeps ./x as given; the file events have it resolved
                 path = next((c for c in created if c.endswith("/" + path)), path)
@@ -333,7 +334,7 @@ def analyse(events, kind="", fake_ips=()):
                 chain("masquerade", f"Ran {path} disguised as a kernel thread ({cmdline[:40]})")
             if _installs_autostart(name, cmdline):
                 persistence = True
-                add("persistence", f"Set up autostart: {cmdline[:160]}")
+                add("persistence", f"Set up autostart: {cmdline[:160]}", attack.AUTOSTART_TOOLS.get(name, []))
                 if downloaded:
                     chain("download_persist", f"Downloaded a file, then set up autostart ({cmdline[:80]})")
             if name in PACKAGE_MANAGERS or ev.get("ppid") in packaging:
@@ -342,16 +343,16 @@ def analyse(events, kind="", fake_ips=()):
                 packaging.add(ev.get("pid"))
             elif name in SUSPICIOUS_EXEC and name not in tools:
                 tools.add(name)
-                add("suspicious", f"Ran {name}: {cmdline[:160]}")
+                add("suspicious", f"Ran {name}: {cmdline[:160]}", attack.TOOLS.get(name, []))
             elif name in SHELLS and ev.get("ppid") not in ("unknown", None) and kind != "deb" and "shell" not in tools:
                 tools.add("shell")
-                add("suspicious", f"Spawned a shell: {ev.get('cmdline', '')[:160]}")
+                add("suspicious", f"Spawned a shell: {ev.get('cmdline', '')[:160]}", attack.TOOLS["shell"])
         elif etype == "network" and ev.get("action") == "connect":
             ip = ev.get("dst_ip", "")
             if _is_public(ip, fake):
                 dest = f"{ip}:{ev.get('dst_port', '?')}"
                 public_dests.add(dest)
-                add("network", f"Connected to {dest} ({ev.get('process_name', '?')})")
+                add("network", f"Connected to {dest} ({ev.get('process_name', '?')})", attack.NETWORK)
                 went_online(ev.get("pid"))
                 if ev.get("process_name") in SHELLS:
                     chain("shell_network", f"A shell ({ev['process_name']}) connected to {dest}: a reverse shell")
@@ -393,30 +394,30 @@ def _windows_event(ev, etype, low, add, created, tools):
     path = ev.get("path") or ""
     if etype == "registry" and ev.get("action") in ("set", "create"):
         if _has(low, WIN_PERSISTENCE_KEYS) and not _has(low, WIN_OS_BOOKKEEPING):
-            add("persistence", f"Set autostart registry key {path}")
+            add("persistence", f"Set autostart registry key {path}", attack.for_path(low, attack.PERSISTENCE))
             return True
         if _has(low, WIN_DEFENSE_KEYS):
-            add("suspicious", f"Changed a security setting in the registry: {path}")
+            add("suspicious", f"Changed a security setting in the registry: {path}", attack.DEFENSE_REGISTRY)
     elif etype == "file":
         action = ev.get("action")
         if action == "write" and ev.get("created") or action == "rename":
             created.add(low)
         if action in ("write", "rename") and _has(low, WIN_PERSISTENCE_PATHS):
-            add("persistence", f"Wrote to an autostart location: {path}")
+            add("persistence", f"Wrote to an autostart location: {path}", attack.for_path(low, attack.PERSISTENCE))
             return True
         if _has(low, WIN_SENSITIVE):
-            add("suspicious", f"Accessed browser or credential data: {path}")
+            add("suspicious", f"Accessed browser or credential data: {path}", attack.for_path(low, attack.SENSITIVE))
         elif action == "delete" and low not in created and not _has(low, WIN_PRIVATE):
-            add("suspicious", f"Deleted {path}")
+            add("suspicious", f"Deleted {path}", attack.DELETE)
     elif etype == "process" and ev.get("action") == "execute":
         name = low.rsplit("\\", 1)[-1]
         cmdline = ev.get("cmdline", "")
         if _installs_autostart(name, cmdline):
-            add("persistence", f"Set up autostart: {cmdline[:160]}")
+            add("persistence", f"Set up autostart: {cmdline[:160]}", attack.AUTOSTART_TOOLS.get(name, []))
             return True
         if name in LOLBINS and name not in tools:
             tools.add(name)
-            add("suspicious", f"Ran {name}: {cmdline[:160]}")
+            add("suspicious", f"Ran {name}: {cmdline[:160]}", attack.TOOLS.get(name, []))
     return False
 
 

@@ -7,7 +7,7 @@ import json
 from collections import Counter
 from datetime import datetime, timezone
 
-from yemu.core import screenshots
+from yemu.core import attack, screenshots
 
 
 def _loads(value, default):
@@ -276,6 +276,11 @@ def build_report(details, events):
         "screenshots": screenshots.frames(details.get("id") or 0, (scoring.get("findings") or {}).get("screenshots")),
         # capa: {"capabilities": [{name, namespace, attack, mbc, matches}], "techniques": [...], "total", "version"}
         "capa": (scoring.get("findings") or {}).get("capa") or {},
+        # MITRE ATT&CK: [{id, name, tactic, observed (finding texts), possible (capa capabilities)}]
+        "attack": attack.matrix(
+            (scoring.get("findings") or {}).get("reasons", []),
+            ((scoring.get("findings") or {}).get("capa") or {}).get("techniques"),
+        ),
         # memory forensics (Volatility): see memory_forensics.summarise
         "memory": (scoring.get("findings") or {}).get("memory") or {},
         "score": details.get("threat_score") or 0,

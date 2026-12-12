@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from yemu import __version__
-from yemu.core import screenshots
+from yemu.core import attack, screenshots
 from yemu.core.report_model import static_rows
 
 # STIX 2.1 namespace for deterministic SCO ids (section 2.9 of the spec)
@@ -131,8 +131,18 @@ def techniques(report):
     return (report.get("capa") or {}).get("techniques") or []
 
 
-def attack_url(technique_id):
-    return "https://attack.mitre.org/techniques/" + technique_id.replace(".", "/") + "/"
+def attack_matrix(report):
+    """Techniques seen in the run and those capa says the code could use: see attack.matrix."""
+    if "attack" in report:
+        return report["attack"]
+    return attack.matrix(report.get("findings"), techniques(report))
+
+
+def _evidence(row):
+    return [k for k in ("observed", "possible") if row[k]]
+
+
+attack_url = attack.url
 
 
 def to_stix(report):
@@ -204,18 +214,24 @@ def to_stix(report):
     objects.append(analysis)
 
     patterns = []
-    for t in techniques(report):
+    for t in attack_matrix(report):
+        said = []
+        if t["observed"]:
+            said.append("Seen during the run: " + "; ".join(t["observed"]))
+        if t["possible"]:
+            said.append("Possible from the code (capa): " + "; ".join(t["possible"]))
         patterns.append(
             {
                 "type": "attack-pattern",
                 "id": _sdo_id("attack-pattern", "mitre-attack", t["id"]),
                 **common,
                 "name": t["name"],
-                "description": "Capabilities capa found in the sample's code: " + "; ".join(t["capabilities"]),
+                "description": "\n".join(said),
                 "external_references": [
                     {"source_name": "mitre-attack", "external_id": t["id"], "url": attack_url(t["id"])}
                 ],
-                **({"kill_chain_phases": [_phase(t["category"])]} if t.get("category") else {}),
+                **({"kill_chain_phases": [_phase(t["tactic"])]} if t.get("tactic") else {}),
+                "x_yemu_evidence": _evidence(t),  # observed (the run), possible (capa), or both
             }
         )
     objects += patterns
@@ -329,7 +345,8 @@ def to_misp(report):
             "distribution": "0",  # your organisation only
             "published": False,
             "Tag": [{"name": f'yemu:verdict="{verdict}"'}, {"name": "tlp:amber"}]
-            + [{"name": f'misp-galaxy:mitre-attack-pattern="{t["name"]} - {t["id"]}"'} for t in techniques(report)],
+            + [{"name": f'misp-galaxy:mitre-attack-pattern="{t["name"]} - {t["id"]}"'} for t in attack_matrix(report)]
+            + [{"name": f'yemu:attack-{e}="{t["id"]}"'} for t in attack_matrix(report) for e in _evidence(t)],
             "Attribute": attributes,
             "Object": [
                 {
@@ -463,6 +480,23 @@ def to_html(report):
             parts.append(f"<p><b>Imported libraries:</b> {_e(', '.join(libs))}</p>")
         parts.append("</div>")
 
+    matrix = attack_matrix(report)
+    if matrix:
+        parts.append("<h2>MITRE ATT&amp;CK</h2><div class='card'>")
+        parts.append(
+            "<p class='muted'>Seen in the run: what the sample did. Possible: what capa found the code could do.</p>"
+        )
+        parts.append(
+            _table(
+                ["Tactic", "Technique", "Seen in the run", "Possible (capa)"],
+                [
+                    (t["tactic"], f"{t['id']} {t['name']}", "; ".join(t["observed"]), "; ".join(t["possible"]))
+                    for t in matrix
+                ],
+            )
+        )
+        parts.append("</div>")
+
     parts.append("<h2>YARA matches</h2><div class='card'>")
     parts.append(
         _table(
@@ -479,16 +513,7 @@ def to_html(report):
     )
     capa = report.get("capa") or {}
     if capa:
-        parts.append("</div><h2>Capabilities (capa)</h2><div class='card'>")
-        parts.append(
-            _table(
-                ["Technique", "Tactic", "Capabilities"],
-                [
-                    (f"{t['id']} {t['name']}", t.get("category", ""), "; ".join(t["capabilities"]))
-                    for t in techniques(report)
-                ],
-            )
-        )
+        parts.append("</div><h2>Capabilities (capa)</h2><div class='card'>")  # its techniques: in the ATT&CK table
         parts.append(
             _table(
                 ["Capability", "Namespace", "ATT&CK", "MBC"],

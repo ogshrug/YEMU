@@ -438,6 +438,7 @@ def findings(summary):
                     f"memory with no file behind it at {first['start']}"
                     + (f", and {len(ours) - 1} more such region(s)" if len(ours) > 1 else "")
                     + " (injected or unpacked code).",
+            "attack": ["T1055"],
         })  # fmt: skip
     if summary["hidden"]:
         found["memory_rootkit"] = found.get("memory_rootkit", 0) + len(summary["hidden"])
@@ -446,6 +447,7 @@ def findings(summary):
             {
                 "kind": "memory",
                 "text": f"Hidden from the process list but running in memory: {listing} (as a rootkit hides them).",
+                "attack": ["T1014"],
             }
         )
     if summary["hooks"]:
@@ -454,6 +456,7 @@ def findings(summary):
             {
                 "kind": "memory",
                 "text": f"{len(summary['hooks'])} system call(s) point outside the kernel (hooked, as a rootkit does).",
+                "attack": ["T1014"],
             }
         )
     return found, reasons
