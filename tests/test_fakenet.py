@@ -149,3 +149,96 @@ async def test_a_connection_that_was_not_redirected_is_logged_with_its_own_addre
         port,
         "c2.example",
     )
+
+
+async def _tls_server(tmp_path, **cfg):
+    from yemu.core import tls_ca
+
+    ca = tls_ca.make()
+    fn = _fakenet()
+    fn.LOG = str(tmp_path / "fakenet.log")
+    fn.CFG.update(read_timeout=5, tls="decrypt", **ca["settings"], **cfg)
+    server = await asyncio.start_server(fn.handle, "127.0.0.1", 0)
+    return fn, ca, server, server.sockets[0].getsockname()[1]
+
+
+def _records(fn):
+    with open(fn.LOG, encoding="utf-8") as f:
+        return [json.loads(line) for line in f]
+
+
+@pytest.mark.asyncio
+async def test_https_is_decrypted_with_a_certificate_for_the_name_asked_for(tmp_path):
+    import ssl
+
+    fn, ca, server, port = await _tls_server(tmp_path, http_body="hello from the fake internet")
+    client = ssl.create_default_context(cadata=ca["ca_pem"])  # the guest trusts the run's CA, nothing else
+    for name in ("c2.example", "update.example.org"):
+        reader, writer = await asyncio.open_connection("127.0.0.1", port, ssl=client, server_hostname=name)
+        cert = writer.get_extra_info("peercert")
+        assert dict(x[0] for x in cert["subject"])["commonName"] == name
+        assert ("DNS", name) in cert["subjectAltName"]
+        assert dict(x[0] for x in cert["issuer"])["commonName"] == "Corporate Root CA"
+        head = f"POST /gate.php?id=7 HTTP/1.1\r\nHost: {name}\r\nUser-Agent: evil/1.0\r\nContent-Length: 3\r\n\r\n"
+        writer.write(head.encode())
+        await writer.drain()
+        await asyncio.sleep(0.1)  # the body in its own TLS record, as urllib sends it
+        writer.write(b"k=v")
+        await writer.drain()
+        reply = await reader.read()
+        assert reply.startswith(b"HTTP/1.1 200") and reply.endswith(b"hello from the fake internet")
+        writer.close()
+    server.close()
+    records = _records(fn)
+    tls = [r for r in records if r["kind"] == "tls"]
+    http = [r for r in records if r["kind"] == "http"]
+    assert [r["sni"] for r in tls] == ["c2.example", "update.example.org"] and all(r["decrypted"] for r in tls)
+    assert http[0]["tls"] and http[0]["method"] == "POST" and http[0]["path"] == "/gate.php?id=7"
+    assert http[0]["host"] == "c2.example" and http[0]["user_agent"] == "evil/1.0" and http[0]["body"] == "k=v"
+    assert len(fn.CONTEXTS) == 2  # one certificate per name, made once
+
+
+@pytest.mark.asyncio
+async def test_a_client_that_refuses_the_certificate_is_logged(tmp_path):
+    import ssl
+
+    fn, _ca, server, port = await _tls_server(tmp_path)
+    pinned = ssl.create_default_context()  # the public CAs only: like a sample that pins or ships its own list
+    with pytest.raises(ssl.SSLError):
+        await asyncio.open_connection("127.0.0.1", port, ssl=pinned, server_hostname="pinned.example")
+    await asyncio.sleep(0.2)
+    server.close()
+    (record,) = _records(fn)
+    assert record["kind"] == "tls" and record["sni"] == "pinned.example" and not record["decrypted"]
+    assert record["error"]
+
+
+@pytest.mark.asyncio
+async def test_no_sni_gets_a_certificate_for_the_address(tmp_path):
+    import ssl
+
+    fn, ca, server, port = await _tls_server(tmp_path)
+    client = ssl.create_default_context(cadata=ca["ca_pem"])
+    client.check_hostname = False
+    reader, writer = await asyncio.open_connection("127.0.0.1", port, ssl=client)
+    assert ("IP Address", "127.0.0.1") in writer.get_extra_info("peercert")["subjectAltName"]
+    writer.write(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    await writer.drain()
+    await reader.read()
+    writer.close()
+    server.close()
+
+
+def test_cert_name_falls_back_to_the_address_for_odd_names():
+    fn = _fakenet()
+    assert fn.cert_name("Evil.Example.", "1.2.3.4") == "evil.example"
+    assert fn.cert_name("", "1.2.3.4") == "1.2.3.4"
+    assert fn.cert_name("bad name/../x", "1.2.3.4") == "1.2.3.4"
+    assert fn.cert_name("a" * 300, "1.2.3.4") == "1.2.3.4"
+
+
+def test_report_and_intel_use_https_for_decrypted_requests():
+    det = {"action": "http", "tls": True, "method": "GET", "host": "c2.example", "path": "/x", "source": "fakenet"}
+    assert report_model.describe_event("network", det).startswith("HTTPS GET c2.example/x")
+    refused = {"action": "tls", "sni": "p.example", "dst_ip": "1.2.3.4", "dst_port": 443, "error": "unknown ca"}
+    assert report_model.describe_event("network", refused).endswith("certificate refused: unknown ca")

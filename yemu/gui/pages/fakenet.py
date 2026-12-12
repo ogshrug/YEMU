@@ -234,6 +234,7 @@ class FakenetPage(QWidget):
         tl.addWidget(self.ports)
         f = QFormLayout()
         self.tls = QComboBox()
+        self.tls.addItem("Decrypt: a certificate the guest trusts, then log the request", "decrypt")
         self.tls.addItem("Log the server name, then close", "close")
         self.tls.addItem("Log the server name, then hold the connection open", "hold")
         f.addRow("TLS", self.tls)

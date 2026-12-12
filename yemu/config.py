@@ -58,7 +58,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "http_headers": [],  # extra response headers, "Name: value"
         "http_body": "",
         "http_rules": [],  # [{host = "*", path = "/gate*", status = 200, content_type = "", body = ""}], first match
-        "tls": "close",  # close: drop TLS after the ClientHello | hold: keep it open until read_timeout
+        # decrypt: answer as the server the client asked for, with a certificate from a CA made for the run (which the
+        # guest trusts), and log the request | close: drop TLS after the ClientHello | hold: keep it until read_timeout
+        "tls": "decrypt",
         # Windows guests, a connection to an address no name resolved to: ask (in the desktop app) | answer | fail
         "unknown_ips": "ask",
         # offered when asked: send that one connection to the real internet through this proxy (socks5://host:port,
@@ -184,7 +186,7 @@ http_status = 200
 http_content_type = "text/html"
 http_headers = []           # e.g. ["Server: nginx"]
 http_body = ""
-tls = "close"               # close | hold (keep TLS clients waiting until read_timeout)
+tls = "decrypt"             # decrypt (HTTPS, with a CA the guest trusts for the run) | close | hold
 unknown_ips = "ask"         # Windows: a hard-coded address: ask (desktop app) | answer | fail
 relay_proxy = ""            # when asked, offer the real internet through socks5://host:port, http://... or direct
 read_timeout = 10
@@ -322,7 +324,7 @@ CHOICES = {
     ("ui", "theme"): ("system", "light", "dark"),
     ("ui", "accent"): ("terracotta", "deep-teal", "violet", "cyan"),
     ("fakenet", "unknown_names"): ("fake", "nxdomain"),
-    ("fakenet", "tls"): ("close", "hold"),
+    ("fakenet", "tls"): ("decrypt", "close", "hold"),
     ("fakenet", "unknown_ips"): ("ask", "answer", "fail"),
     ("analysis", "tracer"): ("auto", "ebpf", "strace"),
 }

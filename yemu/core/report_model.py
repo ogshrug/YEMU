@@ -47,9 +47,15 @@ def describe_event(event_type, det):
         if det.get("action") == "dns":
             return f"DNS lookup {det.get('query', '?')}"
         if det.get("action") == "http":
-            return f"HTTP {det.get('method', '?')} {det.get('host') or det.get('dst_ip', '?')}{det.get('path', '')}"
+            scheme = "HTTPS" if det.get("tls") else "HTTP"
+            return f"{scheme} {det.get('method', '?')} {det.get('host') or det.get('dst_ip', '?')}{det.get('path', '')}"
         if det.get("action") == "tls":
-            return f"TLS to {det.get('sni') or '?'} ({det.get('dst_ip', '?')}:{det.get('dst_port', '?')})"
+            where = f"TLS to {det.get('sni') or '?'} ({det.get('dst_ip', '?')}:{det.get('dst_port', '?')})"
+            if det.get("decrypted"):
+                return f"{where}, decrypted"
+            if det.get("error"):  # usually the client refusing the certificate: pinned, or its own CA list
+                return f"{where}, certificate refused: {det['error']}"
+            return where
         if det.get("action") == "relay":  # an address the analyst let through to the real internet
             where = f"{det.get('dst_ip', '?')}:{det.get('dst_port', '?')}"
             if det.get("result", "relayed") != "relayed":
@@ -176,7 +182,8 @@ def build_report(details, events):
         elif det.get("action") == "dns":
             key = ("domain", det.get("query", ""))
         elif det.get("action") == "http":
-            key = ("url", f"{det.get('host') or det.get('dst_ip', '?')}{det.get('path', '')}")
+            scheme = "https://" if det.get("tls") else ""
+            key = ("url", f"{scheme}{det.get('host') or det.get('dst_ip', '?')}{det.get('path', '')}")
         elif det.get("action") == "tls" and det.get("sni"):
             key = ("domain", det["sni"])
         else:

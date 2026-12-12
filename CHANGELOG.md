@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### HTTPS decryption in the fake internet
+- The fake internet now decrypts HTTPS: it finishes the TLS handshake as the server the sample asked for, and logs the request inside (method, host, path, user agent, the start of the body) like plain HTTP. The report shows these as `HTTPS GET host/path`, URL indicators get `https://`, and the threat-intelligence lists are checked against them.
+- Each run gets its own certificate authority, made on the host and kept nowhere. Before the sample starts, the guest trusts it: in the system store (Debian/Ubuntu, Fedora, Arch and openSUSE), through Firefox's enterprise policy, and on Windows in the machine's Root store. The snapshot revert removes it.
+- The fake internet makes a certificate for each server name it's asked for, signed with that CA (in the guest, with Python's standard library only).
+- Programs with their own CA list or a pinned certificate refuse it; the report then says `certificate refused` with the reason.
+- `[fakenet].tls` has the new value `decrypt`, now the default. `close` and `hold` still log only the server name.
+
 ## 0.9.29 (2026-12-12)
 
 ### Screenshots of the guest
