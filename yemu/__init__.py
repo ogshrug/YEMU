@@ -1,3 +1,3 @@
 """YEMU: local malware analysis sandbox."""
 
-__version__ = "0.9.31"
+__version__ = "0.9.32"
