@@ -880,12 +880,15 @@ class ReportPage(QWidget):
                     f"{a['signature']} (sid {a['sid']})", a["category"], str(a["severity"] or ""), a["src"], a["dst"],
                 ]))  # fmt: skip
             self.alerts_tree.addTopLevelItem(group)
+            group.setFirstColumnSpanned(True)
             group.setExpanded(True)
         note = f"Rules: {rules.get('rules', 0):,} ({rules.get('source', '?')}, {str(rules.get('updated', ''))[:10]}). "
         note += "Alerts are shown, not scored."
         for error in found.get("errors") or []:
             note += f" Failed: {error}"
-        self.alerts_tree.addTopLevelItem(QTreeWidgetItem([note, "", "", "", ""]))
+        item = QTreeWidgetItem([note, "", "", "", ""])
+        self.alerts_tree.addTopLevelItem(item)
+        item.setFirstColumnSpanned(True)
 
     def _fill_capa(self, capa):
         self.capa_tree.clear()
