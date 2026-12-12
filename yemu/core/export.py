@@ -445,7 +445,7 @@ def to_html(report):
     static = report.get("static") or {}
     if static:
         parts.append("<h2>File</h2><div class='card'>")
-        rows = list(static_rows(static, report.get("archive")))
+        rows = list(static_rows(static, report.get("archive"), report.get("url")))
         strong = set(static.get("strong", []))
         rows += [("Signal (scored)" if s in strong else "Signal", s) for s in static.get("signals", [])]
         ind = static.get("indicators") or {}

@@ -29,10 +29,11 @@ from PySide6.QtWidgets import (
 )
 
 from yemu.core import similarity
-from yemu.core.report_model import archive_text, build_report, static_rows
+from yemu.core.report_model import archive_text, build_report, static_rows, url_text
 from yemu.gui import theme
 from yemu.gui.widgets import (
     MessageBox,
+    PathLabel,
     ScoreGauge,
     StatCard,
     VerdictBadge,
@@ -298,10 +299,11 @@ class ReportPage(QWidget):
         meta.setVerticalSpacing(4)
         self.meta = {}
         self.meta_names = {}
-        for i, key in enumerate(("SHA-256", "MD5", "Size", "Started", "Finished", "Unpacked from")):
+        for i, key in enumerate(("SHA-256", "MD5", "Size", "Started", "Finished", "Fetched from", "Unpacked from")):
             self.meta_names[key] = label(key, "Muted")
             meta.addWidget(self.meta_names[key], i, 0)
-            val = label("", selectable=True)
+            # where the sample came from can be a long URL or path: cut in the middle, in full in the tooltip
+            val = PathLabel("") if key in ("Fetched from", "Unpacked from") else label("", selectable=True)
             if key in ("SHA-256", "MD5"):
                 val.setProperty("mono", True)
                 # a clipped hash is worse than a wider page: never shrink below the text
@@ -481,7 +483,7 @@ class ReportPage(QWidget):
         self.badge.set_verdict("unknown")
         self.gauge.set_score(0, "unknown")
         for value in self.meta.values():
-            value.setText("-")
+            value.set_path("-") if isinstance(value, PathLabel) else value.setText("-")
         for stat in (self.s_yara, self.s_proc, self.s_file, self.s_net):
             stat.set_value(0)
         self.status_banner.hide()
@@ -522,8 +524,12 @@ class ReportPage(QWidget):
         self.meta["Size"].setText(human_size(r["size_bytes"]))
         self.meta["Started"].setText(human_time(r["started_at"]))
         self.meta["Finished"].setText(human_time(r["finished_at"]))
+        fetched = url_text(r.get("url"))
+        self.meta["Fetched from"].set_path(fetched)
+        for widget in (self.meta["Fetched from"], self.meta_names["Fetched from"]):
+            widget.setVisible(bool(fetched))
         from_archive = archive_text(r.get("archive"))
-        self.meta["Unpacked from"].setText(from_archive)
+        self.meta["Unpacked from"].set_path(from_archive)
         for widget in (self.meta["Unpacked from"], self.meta_names["Unpacked from"]):
             widget.setVisible(bool(from_archive))
         # memory matches are recorded per process; like the score, count each rule once
@@ -666,7 +672,7 @@ class ReportPage(QWidget):
             self.static_tree.addTopLevelItem(top)
             return top
 
-        group("File", static_rows(static, (self.report or {}).get("archive")))
+        group("File", static_rows(static, (self.report or {}).get("archive"), (self.report or {}).get("url")))
         strong = static.get("strong", [])
         signals = group("Signals", [("scored" if s in strong else "note", s) for s in static.get("signals", [])])
         for i in range(signals.childCount()):

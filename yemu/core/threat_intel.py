@@ -309,12 +309,29 @@ class IntelIndex:
     def lookup(self, value):
         return self.lookup_many([value])[value]
 
-    def match_run(self, events, fakenet_rows=(), sha256="", ignore_ips=(), dropped=None, embedded=None):
-        """Indicators of one analysis that are on a list: [{"indicator", "kind", "seen_as", "malware", ...}]."""
+    def match_run(self, events, fakenet_rows=(), sha256="", ignore_ips=(), dropped=None, embedded=None, fetched=None):
+        """Indicators of one analysis that are on a list: [{"indicator", "kind", "seen_as", "malware", ...}].
+        fetched: the redirect chain of a sample fetched from a URL ([{url, ip}], yemu/core/url_fetch.py)."""
         observed: dict[str, str] = {}  # indicator key -> how the sample used it
 
         def see(key, how):
             observed.setdefault(key, how)
+
+        chain = [hop for hop in fetched or [] if hop.get("url")]
+        for i, hop in enumerate(chain):  # where the sample came from: first, before what it did
+            if not (url := norm_url(hop["url"])):
+                continue
+            how = (
+                "is the URL that was analyzed" if i == 0
+                else "delivered the sample" if i == len(chain) - 1
+                else "is a step the URL redirected through"
+            )  # fmt: skip
+            see(f"url:{url}", f"{how} ({url})" if i else how)
+            host = norm_domain(urlsplit(url).hostname)
+            if host and not norm_ip(host):
+                see(f"domain:{host}", f"served a step of the URL's redirect chain ({host})")
+            if ip := norm_ip(hop.get("ip") or ""):
+                see(f"ip:{ip}", f"served a step of the URL's redirect chain ({ip})")
 
         ignore = {norm_ip(ip) for ip in ignore_ips}
         for ev in events:

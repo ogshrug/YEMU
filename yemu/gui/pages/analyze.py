@@ -19,14 +19,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from yemu.core import archives
+from yemu.core import archives, url_fetch
 from yemu.core.orchestrator import ASK_CHOICES, Orchestrator
 from yemu.gui.widgets import (
     DropZone,
     LogView,
+    MessageBox,
     ScoreGauge,
     StageTracker,
     VerdictBadge,
+    VScrollArea,
     button,
     card,
     human_size,
@@ -95,6 +97,25 @@ class AnalyzePage(QWidget):
         self.drop.browse_requested.connect(self.browse)
         self.drop.file_selected.connect(self.set_sample)
         left.addWidget(self.drop)
+        # or a URL: fetched from this computer, then analyzed like a dropped file
+        url_row = QHBoxLayout()
+        self.url_edit = QLineEdit()
+        self.url_edit.setPlaceholderText("Or a URL to fetch and analyze: https://...")
+        self.url_edit.setClearButtonEnabled(True)
+        self.fetch_btn = button("Fetch", "download")
+        self.url_edit.returnPressed.connect(self.fetch_url)
+        self.url_edit.textChanged.connect(lambda t: self.fetch_btn.setEnabled(bool(t.strip())))
+        self.fetch_btn.setEnabled(False)
+        self.fetch_btn.setToolTip(
+            "Downloads the URL from this computer (through [url].proxy if set), following its redirects and the "
+            "download its page points to. Private and local addresses are never fetched."
+        )
+        self.fetch_btn.clicked.connect(self.fetch_url)
+        url_row.addWidget(self.url_edit, 1)
+        url_row.addWidget(self.fetch_btn)
+        left.addLayout(url_row)
+        self.fetched: dict | None = None  # url_fetch.fetch of the chosen sample, when it came from a URL
+        ctx.bridge.call_sync(url_fetch.sweep, on_result=lambda _n: None, on_error=lambda _e: None)
 
         self.file_card, fl = card()
         self.file_name = label("", "SectionTitle")
@@ -102,6 +123,9 @@ class AnalyzePage(QWidget):
         self.file_meta.setWordWrap(True)
         fl.addWidget(self.file_name)
         fl.addWidget(self.file_meta)
+        self.url_note = label("", "Muted", wrap=True, selectable=True)
+        self.url_note.hide()
+        fl.addWidget(self.url_note)
         # a zip or 7z sample: which file inside it runs, and its password when none of the usual ones fit
         self.archive_box = QWidget()
         ab = QFormLayout(self.archive_box)
@@ -174,8 +198,11 @@ class AnalyzePage(QWidget):
         left.addWidget(self.start_btn)
         left.addStretch(1)
         lw = QWidget()
+        lw.setObjectName("Page")
         lw.setLayout(left)
-        grid.addWidget(lw, 0, 0)
+        left.setContentsMargins(0, 0, 6, 0)  # room for the scroll bar
+        # a short window scrolls the sample and options instead of squeezing them
+        grid.addWidget(VScrollArea(lw), 0, 0)
 
         # --- right: progress + result + log ---
         right = QVBoxLayout()
@@ -258,8 +285,48 @@ class AnalyzePage(QWidget):
         if path:
             self.set_sample(path)
 
+    def fetch_url(self):
+        url = self.url_edit.text().strip()
+        if not url or self.ctx.analysis_running:
+            return
+        if problem := url_fetch.url_problem(url):
+            MessageBox.warning(self, "YEMU", f"Can't analyze {url}: {problem}")
+            return
+        self.fetch_btn.setEnabled(False)
+        self.fetch_btn.setText("Fetching...")
+
+        def done(got):
+            self.fetch_btn.setText("Fetch")
+            self.fetch_btn.setEnabled(True)
+            self._drop_fetched()
+            self.fetched = got
+            self.set_sample(got["path"])
+
+        def failed(e):
+            self.fetch_btn.setText("Fetch")
+            self.fetch_btn.setEnabled(True)
+            MessageBox.warning(self, "YEMU", f"Could not fetch {url}:\n{e}")
+
+        self.ctx.bridge.call_sync(url_fetch.fetch, url, dict(self.ctx.config["url"]), on_result=done, on_error=failed)
+
+    def _drop_fetched(self):
+        if self.fetched:
+            url_fetch.discard(self.fetched["path"])
+            self.fetched = None
+
     def set_sample(self, path):
         # a rejected sample clears sample_path, which keeps Start disabled; the card says why
+        if self.fetched and path != self.fetched["path"]:
+            self._drop_fetched()
+        self.url_note.setVisible(bool(self.fetched))
+        if self.fetched:
+            steps = len(self.fetched["chain"])
+            self.url_note.setText(
+                f"Fetched from {self.fetched['url']}"
+                + (f" in {steps} steps, ending at {self.fetched['final_url']}" if steps > 1 else "")
+                + (f" (through {self.fetched['proxy']})" if self.fetched["proxy"] != "direct" else "")
+                + (". The page itself: it led to no download." if self.fetched.get("page") else ".")
+            )
         self.sample_path = None
         self.archive = None
         self.archive_box.hide()
@@ -448,6 +515,8 @@ class AnalyzePage(QWidget):
         }
         archive, member, config = self.archive, self.member_combo.currentData(), self.ctx.config
         sample = self.sample_path
+        if self.fetched and self.fetched["path"] == sample:
+            options["source_url"] = url_fetch.summary(self.fetched)
 
         async def run():
             if archive is None:

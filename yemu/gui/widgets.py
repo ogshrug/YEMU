@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -209,6 +210,35 @@ class StatCard(QFrame):
         self.value.setStyleSheet(f"color: {self.accent};" if self.accent and str(value) not in ("0", "") else "")
 
 
+class VScrollArea(QScrollArea):
+    """Scrolls up and down only, and is as wide as its content needs (a plain QScrollArea would clip it)."""
+
+    def __init__(self, widget, parent=None):
+        super().__init__(parent)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWidget(widget)
+        widget.installEventFilter(self)
+
+    def _width(self, hint):
+        bar = self.verticalScrollBar().sizeHint().width()
+        return hint.width() + bar + 2 * self.frameWidth()
+
+    def minimumSizeHint(self):
+        inner = w.minimumSizeHint() if (w := self.widget()) else QSize()
+        return QSize(self._width(inner), super().minimumSizeHint().height())
+
+    def sizeHint(self):
+        inner = w.sizeHint() if (w := self.widget()) else QSize()
+        return QSize(self._width(inner), super().sizeHint().height())
+
+    def eventFilter(self, obj, event):
+        if obj is self.widget() and event.type() == QEvent.Type.LayoutRequest:
+            self.updateGeometry()  # the content's minimum width changed (a long hash, a new row)
+        return super().eventFilter(obj, event)
+
+
 class PathLabel(QLabel):
     """A file path that shrinks with its column: elided in the middle, the full path in the tooltip."""
 
@@ -220,6 +250,12 @@ class PathLabel(QLabel):
         self.setMinimumWidth(120)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setText(self.full)
+
+    def set_path(self, path):
+        self.full = str(path)
+        self.setToolTip(self.full)
+        self.setText(self.fontMetrics().elidedText(self.full, Qt.TextElideMode.ElideMiddle, max(self.width(), 120)))
+        self.updateGeometry()
 
     def sizeHint(self):
         return QSize(self.fontMetrics().horizontalAdvance(self.full) + 4, super().sizeHint().height())

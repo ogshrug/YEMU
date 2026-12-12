@@ -53,6 +53,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | Zip and 7z samples: listing, passwords and unpacking one file (in the locked-down process) | `yemu/core/archives.py` |
 | Screenshots of the guest while the sample runs | `yemu/core/screenshots.py` |
 | Similar samples: TLSH and shared features | `yemu/core/similarity.py`, `yemu/core/tlsh_hash.py` |
+| URL analysis: fetch, redirects, the page's download | `yemu/core/url_fetch.py` |
 | Disk diff and dropped programs | `yemu/core/disk_diff.py` |
 | Static analysis: ELF and PE headers, sections, imports, packers, embedded URLs and IPs | `yemu/core/static_info.py` |
 | Capabilities of the code ([capa](https://github.com/mandiant/capa)), mapped to MITRE ATT&CK and MBC | `yemu/core/capa_scan.py` |
@@ -233,6 +234,7 @@ yemu config           # shows the effective settings
 | `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits; per sample with `yemu analyze --wait` or the Analyze page's **Run for**), `simulate_user` (default `true`: move the guest's mouse while the sample runs), `screenshot_interval` (default 5 seconds; 0 turns [screenshots](#screenshots) off) and `max_screenshots` (default 30), `timeout`, `parallel` (default 1: analyses of one VM at a time; see [Parallel analyses](#parallel-analyses)), `max_sample_mb`, `max_events`, `max_pcap_mb`, `disk_diff` (default `true`: compare the guest's files before and after the run; see [Disk changes](#disk-changes)), `isolate_parsers` (default `true`: the sample, guest logs and captures are parsed in a separate locked-down process; see the [threat model](docs/threat-model.md)), `parser_timeout` and `parser_memory_mb` (its limits), `run_as_root` (default `false`: samples run as the unprivileged `analyst`), `windows_defender` and `windows_defender_scan` (Windows guests: Defender's real-time protection, and whether it may scan the sample; both `false`, also on the Settings page and as `yemu analyze --defender on --defender-scan on`), `archive_passwords` (tried in order on a password-protected zip or 7z sample; default `infected`, `malware`, `virus`; see [Archives](#archives)) |
 | `[scoring]` | score weights and verdict thresholds |
 | `[rules]` | `sources` (one `[[rules.sources]]` table per rule set, see [YARA rules](#yara-rules)), `auto_update`, `update_interval_days`, `max_download_mb` (per source) |
+| `[url]` | Analyzing a URL: `proxy` (`socks5://host:port` or `http://host:port`; empty or `direct` fetches from this computer), `user_agent` (empty: a current Chrome), `max_redirects`, `max_mb`, `timeout`, `follow_downloads`. See [Analyzing a URL](#analyzing-a-url) |
 | `[enrichment]` | `malwarebazaar`, `virustotal` (both off by default), `virustotal_key` (`YEMU_VIRUSTOTAL_KEY` overrides it), `virustotal_min_detections`, `timeout`. See [Online hash lookups](#online-hash-lookups-virustotal-malwarebazaar) |
 | `[intel]` | `enabled`, `feeds` (`feodo`, `threatfox`, `urlhaus`), `auth_key` (abuse.ch Auth-Key for ThreatFox and URLhaus; `YEMU_ABUSECH_KEY` overrides it), `auto_update`, `update_interval_hours`, `max_download_mb`. See [Threat intelligence](#threat-intelligence-abusech) |
 | `[updates]` | `check_on_startup`, `include_prereleases`, `check_interval_hours` |
@@ -419,7 +421,7 @@ yemu gui              # or: python main.py, or the yemu-gui launcher
 
 | Page | What it does |
 |---|---|
-| **Analyze** | Drag a file onto the drop zone (or click to browse; a zip or 7z is opened and you pick the file inside it to run, see [Archives](#archives)), pick the VM and snapshot, set how long it may run, and optionally turn on PCAP or an interactive console session. While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress next to a live log. When it finishes, a result card shows the score and verdict. |
+| **Analyze** | Drag a file onto the drop zone (or click to browse; a zip or 7z is opened and you pick the file inside it to run, see [Archives](#archives)), or paste a URL and **Fetch** it (see [Analyzing a URL](#analyzing-a-url)), pick the VM and snapshot, set how long it may run, and optionally turn on PCAP or an interactive console session. While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress next to a live log. When it finishes, a result card shows the score and verdict. |
 | **History** | Every analysis, with verdict counts, search by file name or ID, and a verdict filter. Double-click a row to open its report. |
 | **Report** | Score gauge and verdict. Hashes and times. Counts of YARA hits, processes, file operations and network IOCs. **Why this verdict** lists every finding that added to the score. Tabs for the **process tree**, **YARA** matches (with matched strings), the **static** analysis of the file, its **capabilities** (capa, mapped to MITRE ATT&CK), a filterable **behaviour** timeline (files, processes, network and, for Windows samples, registry), the **files** the sample and the disk diff changed, **network** IOCs, **similar** earlier analyses, **screenshots** of the guest's screen while the sample ran, and raw JSON. Export to PDF, JSON, a one-file HTML report, a STIX 2.1 bundle or a MISP event. |
 | **VMs** | Shows the backend and its acceleration, and each VM's state and snapshots. Create a VM (with live progress), start, stop, open its console, or delete it. |
@@ -452,6 +454,7 @@ yemu analyze a.exe b.exe c.exe --jobs 2         # two at a time (QEMU: the secon
 yemu analyze slow.exe --wait 600                # let one sample run up to 10 minutes
 yemu analyze sample.zip --member payload.exe    # one file from a zip or 7z ("infected" and co. are tried)
 yemu analyze sample.7z --password s3cret        # a password that isn't in [analysis].archive_passwords
+yemu analyze https://example.com/invoice        # fetch a URL (redirects, the page's download) and run what it delivers
 yemu reports                                  # recent analyses
 yemu report 12                                # one analysis + events, as JSON
 yemu export 12 --format html|stix|misp|json|pdf [-o FILE | -o -]   # default: the reports folder
@@ -495,6 +498,16 @@ While the sample runs, YEMU takes a screenshot of the guest's screen every `[ana
 - Interactive sessions take none, since you're watching the screen yourself. Set `screenshot_interval = 0` to turn them off.
 
 ![The Screenshots tab of a report: a harmless test script's window on the Ubuntu guest, in six frames](docs/screenshots/screenshots.png)
+
+#### Analyzing a URL
+
+Give `yemu analyze` a URL instead of a file (`yemu analyze https://...`), or paste one under the drop zone on the **Analyze** page and press **Fetch**. YEMU downloads it **from this computer**, through `[url].proxy` when you set one, so use a proxy or VPN when the site shouldn't see your address. Then:
+
+- It follows HTTP redirects, the `Refresh` header, and on a page a meta refresh, a script that sets `location`, or a download link (a file ending in `.exe`, `.zip`, `.js`, `.lnk` and so on). Up to `[url].max_redirects` steps; a loop stops it.
+- The file at the end is analyzed like a dropped one: a zip or 7z is opened, and you pick the file to run. A page that leads to no download is analyzed itself: the HTML file is scanned and run like any sample, and its title, password fields and links to downloads are in the report.
+- Every step is checked: a URL or redirect that points at a private or local address (`127.0.0.1`, `10.x`, `192.168.x`, a name that resolves to one) is refused, so a URL can't be used to reach the host or its network.
+- The report shows where the sample came from in its header, and each step (address, HTTP status, how it was reached, the certificate, the page's title) on the Static tab and in the HTML and PDF reports. A page with a password field is noted as a possible phishing page. Every URL, domain and address in the chain is checked against the abuse.ch lists.
+- The downloaded copy is deleted when the analysis ends (on the Analyze page, when you choose another sample).
 
 #### Similar samples
 
@@ -553,6 +566,7 @@ YEMU collects nothing about you: no account, no telemetry, no analytics, and it 
 | abuse.ch | downloading lists of known-bad addresses and hashes, matched on your machine | on | `[intel].auto_update = false` (or `[intel].enabled = false`) |
 | MalwareBazaar, VirusTotal | looking up the sample's SHA-256 (never the file) | **off** | leave `[enrichment].malwarebazaar` and `virustotal` false |
 | A proxy you choose | the real-internet relay, only for connections you approve | **off** | leave `[fakenet].relay_proxy` empty |
+| The URL you analyze (through `[url].proxy` if set) | fetching it and what it redirects to | when asked | don't analyze URLs |
 | VM image and tool publishers (Ubuntu, Fedora, Microsoft, Sysinternals, python.org, GitHub) | only when you create an analysis VM | when asked | don't create VMs, or use your own images |
 
 The Windows installer shows this before it installs and has a checkbox for each of the first three. Your choices go to `install-defaults.toml` next to the program, as starting values for every user of that install; each user's own `config.toml` (and **Settings**) overrides them. For a silent install, `/MERGETASKS="!updatecheck,!rulesupdate,!intelupdate"` turns all three off.

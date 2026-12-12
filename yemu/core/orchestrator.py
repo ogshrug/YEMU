@@ -214,6 +214,7 @@ class _Run:
         self.sha256 = self.md5 = ""
         self.size = 0
         self.origin: dict | None = None  # the archive the sample came out of
+        self.source_url: dict | None = None  # the URL fetch it came from (url_fetch.summary)
         self.screens: list[dict] = []  # screenshots taken while it ran: {file, t}
         self.started_at = 0.0  # loop time the sample started, for the screenshots' timestamps
         self.size = 0
@@ -288,6 +289,7 @@ class Orchestrator:
         run_pcap=False,
         execution_wait=None,
         origin=None,
+        source_url=None,
     ):
         """execution_wait: the most seconds this sample runs; default [analysis].execution_wait.
         origin: the archive the sample was taken out of ({archive, sha256, member, kind}), shown in the report."""
@@ -295,6 +297,11 @@ class Orchestrator:
         run = _Run(sample_path, guest_os, snapshot_name, run_gui, run_pcap)
         run.execution_wait = int(execution_wait or acfg["execution_wait"])
         run.origin = origin
+        run.source_url = source_url
+        if source_url:
+            hops = len(source_url.get("chain", [])) - 1
+            more = f" after {hops} redirect{'s' if hops != 1 else ''}" if hops > 0 else ""
+            self._notify_ui(f"Sample fetched from {source_url['url']}{more}: {source_url['final_url']}")
         self._notify_ui(f"Starting analysis on {guest_os} (Snapshot: {snapshot_name})...")
         if origin:
             self._notify_ui(f"Sample {origin['member']} unpacked from {origin['archive']}")
@@ -1352,6 +1359,7 @@ class Orchestrator:
                 ignore_ips=fake_ips(self.config["fakenet"]),
                 dropped={d["sha256"]: d["path"] for d in run.dropped},
                 embedded=run.static_info.get("indicators"),
+                fetched=(run.source_url or {}).get("chain"),
             )
         except Exception as e:  # a broken list must never cost the verdict
             self._notify_ui(f"Threat intelligence check failed: {e}", "WARN")
@@ -1422,6 +1430,13 @@ class Orchestrator:
             static_info.add_findings(findings, run.static_info)
             if run.origin:
                 findings["archive"] = run.origin
+            if run.source_url:
+                findings["url"] = run.source_url
+                page = run.source_url.get("page") or {}
+                if page.get("forms_with_password"):
+                    findings["reasons"].append(
+                        {"kind": "url", "text": "The page asks for a password (a possible phishing page)."}
+                    )
             if run.screens:
                 findings["screenshots"] = run.screens
             await self._add_capa(run, findings)
