@@ -21,11 +21,11 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
         │
         ├─► revert VM to "clean-baseline" snapshot ─► start VM ─► wait for qemu-guest-agent
         │
-        ├─► inject sample into the guest ─► run as `analyst` under eBPF or strace (Linux) or Procmon (Windows), + PCAP
+        ├─► inject sample into the guest ─► run as `analyst` under eBPF or strace (Linux) or Procmon and Sysmon (Windows), + PCAP
         │
         ├─► dump the guest's RAM (Volatility reads it on the host while the run goes on), in-guest YARA scan of the sample's live processes
         │
-        ├─► collect eBPF / strace / Procmon logs, PCAP ─► parse behaviour & network IOCs
+        ├─► collect eBPF / strace / Procmon / Sysmon logs, PCAP ─► parse behaviour & network IOCs
         │
         ├─► disk diff (file list before vs after) ─► copy out dropped programs ─► YARA + intel hash lookup
         │
@@ -44,7 +44,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | Rule sync (default: [YARA Forge](https://github.com/YARAHQ/yara-forge) core, refreshed weekly) | `yemu/core/yara_sync.py` |
 | App and rule update checks | `yemu/core/updates.py` |
 | strace parsing and behaviour events | `yemu/core/behaviour_monitor.py` |
-| Windows guests: the run under Process Monitor, and its log reduced to the sample's process tree | `yemu/core/windows_guest.py`, `yemu/core/procmon.py` |
+| Windows guests: the run under Process Monitor and Sysmon, and their logs reduced to the sample's process tree | `yemu/core/windows_guest.py`, `yemu/core/procmon.py`, `yemu/core/sysmon.py` |
 | eBPF syscall tracer (bpftrace program, and its records as strace logs) | `yemu/guest/trace.bt`, `yemu/core/ebpf_trace.py` |
 | PCAP → IP and domain IOCs (scapy) | `yemu/core/network_capture.py` |
 | Fake internet in the guest (DNS, HTTP, TLS, banners), and the real-internet relay on the host | `yemu/guest/fakenet.py`, `yemu/core/relay.py` |
@@ -387,14 +387,21 @@ yemu vm create win11-clean --distro windows --ram 6144 --cpus 4   # --iso <your 
 YEMU downloads the Windows 11 Enterprise 90-day evaluation ISO (about 5 GB, cached) and installs it unattended. This takes 30 to 90 minutes; `yemu vm start <name> --console` (or VNC) shows the progress. The install:
 
 - bypasses the TPM, Secure Boot and RAM checks, creates a local `analyst` administrator with a random password that logs in by itself, and installs the virtio-win guest tools (the QEMU guest agent). On qemu the VM uses SATA and e1000e, which Windows supports without extra drivers.
-- copies `Procmon64.exe` and `yara64.exe` (the same YARA version as the host, so it loads the host's compiled rules) into `C:\yemu-tools`, installs the Visual C++ runtime that YARA needs, and Python's embeddable build for the fake internet. Every one of these downloads (and virtio-win) is pinned to one version and its SHA-256: a file that doesn't match is refused. Microsoft replaces Process Monitor at the same URL, so when it ships a new one, Windows provisioning stops with a clear error until a YEMU update pins it (a weekly CI job watches for this).
+- copies `Procmon64.exe`, `Sysmon64.exe` (installed with YEMU's configuration, `yemu/guest/sysmon.xml`) and `yara64.exe` (the same YARA version as the host, so it loads the host's compiled rules) into `C:\yemu-tools`, installs the Visual C++ runtime that YARA needs, and Python's embeddable build for the fake internet. Every one of these downloads (and virtio-win) is pinned to one version and its SHA-256: a file that doesn't match is refused. Microsoft replaces Process Monitor and Sysmon at the same URL, so when it ships a new one, Windows provisioning stops with a clear error until a YEMU update pins it (a weekly CI job watches for this).
 - turns off Defender's scanning (and excludes every drive, in case Tamper Protection keeps it on) and Windows Update, and sets the boot policy so a VM powered off mid-run never stops at the recovery screen.
 - runs `yemu/guest/windows-debloat.ps1` (skip it with `--keep-bloat`, or untick it in Create VM): removes consumer apps (Xbox, Teams, Copilot, Clipchamp, widgets...), turns off background services and maintenance tasks (search indexing, SysMain, telemetry, error reporting, Edge's updater), sets policies against telemetry, Edge preloading and OneDrive, and uninstalls OneDrive. The VM settles faster after boot and makes far less background traffic of its own. Edge, PowerShell, .NET and the print spooler stay, because samples expect them. Then it isolates the VM and takes `clean-baseline` like the Linux ones.
 - on WHPX, uses a vendor-neutral x86-64-v2 CPU model with XSAVE/AVX/AES, and starts the VM again whenever Windows reboots: QEMU's WHPX support crashes on a guest-initiated reset, so Windows VMs run with `-no-reboot`.
 
 Defender is off for analyses by default, so it can't quarantine the sample before it runs. To see how a sample behaves against an active Defender, turn on **Defender real-time protection** and/or **Defender scans the sample** in Settings (or pass `--defender on --defender-scan on` to `yemu analyze`). YEMU then waits for Defender's service in the guest, applies the settings, and adds anything Defender detects to the report as a `Defender: <threat>` hit that counts towards the score. Windows' Tamper Protection is on in a fresh install, and only a person can turn it off, in Windows Security. While it's on, real-time protection stays on whatever YEMU asks, and YEMU warns you when that happens. Scanning can always be switched. To get real-time protection truly off, turn off Tamper Protection in the VM's console and take the snapshot again.
 
-During an analysis the sample runs as `analyst` with a limited token, in the desktop session, through a one-off scheduled task, while Procmon records. Executables, DLLs (`rundll32 ,#1`), PowerShell, batch, JScript/VBScript, HTA and MSI files are each opened with their usual host. YEMU keeps only the sample's process tree from the Procmon log, and scores autostart registry keys and folders, LOLBins (`vssadmin`, `certutil`, `schtasks`...), browser and credential stores, and deletions outside temp folders. The fake internet works on Windows guests too, with one difference: Windows has no equivalent of nft to redirect traffic, so YEMU adds the fake addresses to the guest's network card, points its DNS at the fake server and listens on those addresses. Anything that looks up a name reaches it, and Procmon records the connection. When `tcp_ports` is empty Windows answers 43 ports malware commonly uses rather than every port. A Windows guest's clock is often hours off (it reads the hardware clock as local time), so YEMU measures the difference at the start of the run and corrects the fake internet's and Procmon's times to the host's, which the firewall records and PCAP use.
+During an analysis the sample runs as `analyst` with a limited token, in the desktop session, through a one-off scheduled task, while Procmon records. Executables, DLLs (`rundll32 ,#1`), PowerShell, batch, JScript/VBScript, HTA and MSI files are each opened with their usual host. YEMU keeps only the sample's process tree from the Procmon log, and scores autostart registry keys and folders, LOLBins (`vssadmin`, `certutil`, `schtasks`...), browser and credential stores, and deletions outside temp folders. The fake internet works on Windows guests too, with one difference: Windows has no equivalent of nft to redirect traffic, so YEMU adds the fake addresses to the guest's network card, points its DNS at the fake server and listens on those addresses. Anything that looks up a name reaches it, and Procmon records the connection. When `tcp_ports` is empty Windows answers 43 ports malware commonly uses rather than every port. A Windows guest's clock is often hours off (it reads the hardware clock as local time), so YEMU measures the difference at the start of the run and corrects the fake internet's, Procmon's and Sysmon's times to the host's, which the firewall records and PCAP use.
+
+Sysmon runs alongside Procmon:
+
+- **Live**: while the sample runs, YEMU reads Sysmon's event log about once a second and shows the sample's processes in the progress log as they start, usually within a few seconds (the guest is busy then). Live events are a preview, not stored or scored.
+- **What only Sysmon sees** goes into the report and the score: a thread started in a process that was running before the sample (code injection), lsass.exe opened (credential theft, decisive on its own), a process image replaced in memory (hollowing), DNS queries, and unsigned modules loaded. Procmon stays the record for processes, files and the registry.
+- **Logging stopped**: a sample that reaches a full token can stop Sysmon or clear an event log. YEMU checks at the end of the run and reports it as a finding.
+- VMs made before 0.9.40 get Sysmon at the start of each run (about 5 seconds), from the same pinned download.
 
 A sample that connects to a hard-coded address skips DNS, so the fake internet never hears about it. YEMU watches Windows' firewall audit log during the run, which records every connection attempt along with the process that made it, including ones that fail. Each attempt is scored as a network connection. What happens next depends on `[fakenet].unknown_ips`:
 

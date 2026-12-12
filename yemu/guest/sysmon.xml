@@ -1,0 +1,32 @@
+<!--
+  YEMU's Sysmon configuration for Windows analysis guests (yemu/core/sysmon.py installs it).
+  Logged for every process (YEMU keeps the sample's process tree on the host). The filters drop what would
+  flood the log: image loads of signed modules, process access except to lsass.exe, and registry changes outside
+  autostart and security keys (Process Monitor records the registry in full).
+-->
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>sha256</HashAlgorithms>
+  <CheckRevocation>false</CheckRevocation>
+  <DnsLookup>false</DnsLookup>
+  <EventFiltering>
+    <RuleGroup name="" groupRelation="or">
+      <ProcessCreate onmatch="exclude" />
+      <ProcessTerminate onmatch="exclude" />
+      <NetworkConnect onmatch="exclude" />
+      <FileCreate onmatch="exclude" />
+      <FileDeleteDetected onmatch="exclude" />
+      <RegistryEvent onmatch="include">
+        <TargetObject condition="contains any">\CurrentVersion\Run;\CurrentVersion\Policies\Explorer\Run;\CurrentVersion\Winlogon;\CurrentControlSet\Services\;\Image File Execution Options;\Explorer\Shell Folders;\Explorer\User Shell Folders;\Windows\AppInit_DLLs;\Environment\UserInitMprLogonScript;\Classes\CLSID\;\Windows Defender;\Policies\System\EnableLUA</TargetObject>
+      </RegistryEvent>
+      <CreateRemoteThread onmatch="exclude" />
+      <ProcessTampering onmatch="exclude" />
+      <DnsQuery onmatch="exclude" />
+      <ImageLoad onmatch="exclude">
+        <Signed condition="is">true</Signed>
+      </ImageLoad>
+      <ProcessAccess onmatch="include">
+        <TargetImage condition="end with">\lsass.exe</TargetImage>
+      </ProcessAccess>
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>

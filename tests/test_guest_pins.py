@@ -73,6 +73,7 @@ def test_every_windows_guest_tool_is_pinned_to_one_version():
     tools = [
         VMProvisioner.VIRTIO_WIN_URL,
         VMProvisioner.PROCMON_URL,
+        VMProvisioner.SYSMON_URL,
         VMProvisioner.PYTHON_EMBED_URL,
         VMProvisioner.VC_REDIST_URL,
         VMProvisioner.YARA_WIN_URL,

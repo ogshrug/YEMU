@@ -98,7 +98,9 @@ UPLOAD = re.compile(
 PACKAGE_MANAGERS = {"apt", "apt-get", "dpkg", "unattended-upgrade"}
 VOLATILE = ("/dev/shm/", "/run/shm/")
 # chains that are decisive on their own; the rest need company to make a sample malicious
-STRONG_CHAINS = {"shell_network", "exfiltration", "ssh_key", "mass_delete", "encrypt_replace", "masquerade"}
+STRONG_CHAINS = {
+    "shell_network", "exfiltration", "ssh_key", "mass_delete", "encrypt_replace", "masquerade", "lsass",
+}  # fmt: skip
 HISTORY = ("/.bash_history", "/.zsh_history", "/.python_history", "/.lesshst", "/.viminfo", "/recently-used.xbel")
 STDIN_SHELLS = {"sh", "bash", "dash", "zsh", "sh -s", "bash -s", "/bin/sh", "/bin/bash", "sh -", "bash -"}
 MASS_DELETE = 5  # deleting this many of the user's files (not ones the sample made, not caches) is destruction
@@ -223,6 +225,16 @@ def analyse(events, kind="", fake_ips=()):
                 downloaded.update(WIN_PATH.findall(cmdline.lower())[-1:])
             if executes and (m := REMOTE_SCRIPT.search(cmdline)):
                 chain("remote_script", f"Ran a script straight from the internet with {m.group(1)}: {cmdline[:120]}")
+            if etype == "process" and ev.get("action") in ("inject", "access", "tamper"):
+                _sysmon_event(ev, low, chain)
+                continue
+            if etype == "logging":
+                what = (
+                    "stopped" if ev.get("action") == "stopped" else "cleared" if ev.get("action") == "cleared" else ""
+                )
+                if what:
+                    chain("logging", f"Event logging was {what} during the run ({ev.get('path', '')})")
+                continue
             before = len(created)
             if _windows_event(ev, etype, low, add, created, tools):
                 persistence = True
@@ -360,6 +372,18 @@ def analyse(events, kind="", fake_ips=()):
         "strong_chains": sum(k in STRONG_CHAINS for k in chains),
         "reasons": reasons,
     }
+
+
+def _sysmon_event(ev, low, chain):
+    """What only Sysmon sees, from the sample's tree: another process's memory, threads and image."""
+    me, target = ev.get("process_name") or "the sample", ev.get("path") or "another process"
+    action = ev.get("action")
+    if action == "access" and low.endswith("\\lsass.exe"):
+        chain("lsass", f"Opened lsass.exe, which holds the logged-on users' credentials ({me})")
+    elif action == "inject":
+        chain("injection", f"Started a thread in another process: {me} into {target}")
+    elif action == "tamper":
+        chain("tamper", f"A process's image was replaced in memory ({ev.get('detail') or 'tampering'}): {target}")
 
 
 def _windows_event(ev, etype, low, add, created, tools):

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Windows guests run Sysmon alongside Process Monitor. The progress log shows the sample's processes live, usually within a few seconds. The report and the score gain what Procmon doesn't see: threads started in processes that were running before the sample (injection), lsass.exe opened (decisive on its own), process images replaced in memory, DNS queries, and unsigned modules loaded. Procmon stays the record for processes, files and the registry, so existing verdicts don't change.
+- Sysmon stopped, or an event log cleared, during a run is reported as a finding.
+- Sysmon is a pinned, SHA-256-checked download like Process Monitor. New Windows VMs get it when they're made; older ones get it at the start of each run.
+- Guest commands finish sooner: YEMU checks whether a command is done after 50 ms, then less and less often, instead of once a second. Most of them took a second or more; now many take well under one.
+- Tests can't reach the network: any real HTTP request fails the test.
+- Removed the unused `BehaviourMonitor.parse_procmon_csv` stub.
+
 ## 0.9.39 (2026-12-13)
 
 - Live events from Linux guests traced with eBPF: about once a second YEMU reads what the trace gained and shows each new process in the progress log as it starts (`Live: curl started (PID 1234): ...`), within a second or two. They're published on the event bus as `live` events for live views. They're a preview: not stored, scored or reported. The full trace is still parsed at the end, and that's what the report and score use, so they're unchanged. strace guests stay end-of-run only.

@@ -375,9 +375,10 @@ class VMManager(VMBackend):
         try:
             pid = (await agent.execute("guest-exec", args))["pid"]
             loop = asyncio.get_running_loop()
-            deadline = loop.time() + timeout
+            deadline, delay = loop.time() + timeout, 0.05
             while loop.time() < deadline:
-                await asyncio.sleep(1)
+                await asyncio.sleep(delay)  # soon at first (most commands take well under a second), then every 1 s
+                delay = min(delay * 2, 1.0)
                 status = await agent.execute("guest-exec-status", {"pid": pid})
                 if status.get("exited"):
                     return base64.b64decode(status.get("out-data", "")).decode(errors="replace")

@@ -190,7 +190,3 @@ class BehaviourMonitor:
                 }
                 events.append({**base, "type": "process", "action": "fork", "child_pid": result})
         return events
-
-    def parse_procmon_csv(self, csv_lines):
-        # Placeholder for Windows Procmon parser
-        return []

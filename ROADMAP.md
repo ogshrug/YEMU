@@ -52,5 +52,5 @@ Watching a run as it happens, and using the VM while it's recorded.
 
 - [x] **Event bus.** Every finding of a run is published as it happens, numbered per analysis, and the database, the progress log and live views subscribe to it. (`yemu/core/events.py`; the stored events and reports are unchanged)
 - [x] **Monitored interactive sessions.** Use the VM yourself while the sample is traced and scored, with Add time and Stop and report. (eBPF follows every new process on Linux; the processes that open the sample or its drops are scored, the rest kept as manual activity; Procmon on Windows)
-- [ ] **Live events.** Linux eBPF events and Windows Sysmon events read while the run goes on, not only at the end. (Linux done: `yemu/core/live.py`, a preview on the event bus; the end-of-run parse stays the record. Windows Sysmon next.)
+- [x] **Live events.** Linux eBPF events and Windows Sysmon events read while the run goes on, not only at the end. (`yemu/core/live.py`, `yemu/core/sysmon.py`: a preview on the event bus; the end-of-run parse stays the record)
 - [ ] **Live analysis page.** The process tree, connections, file and registry changes and the score so far, while the run is active.

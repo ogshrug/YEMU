@@ -44,6 +44,8 @@ class VMProvisioner:
     )
     # Sysinternals only publishes the latest Process Monitor, under one URL
     PROCMON_URL = "https://download.sysinternals.com/files/ProcessMonitor.zip"
+    # Sysmon too (Windows 11's built-in Sysmon feature came after the evaluation image's build)
+    SYSMON_URL = "https://download.sysinternals.com/files/Sysmon.zip"
     PYTHON_EMBED_URL = "https://www.python.org/ftp/python/3.13.9/python-3.13.9-embed-amd64.zip"
     # Microsoft's permanent link for one build (aka.ms/vs/17/release/vc_redist.x64.exe moves with each release)
     VC_REDIST_URL = (
@@ -58,6 +60,7 @@ class VMProvisioner:
     PINNED = {
         VIRTIO_WIN_URL: "303f7ae40dad495d6ae474fdc571df58958a4dbc5c37a522d80f9a203867949d",
         PROCMON_URL: "aa4f217c0a6f9e9021050b51eb289eb11280ec5a5a1ee9816b40935489f38def",
+        SYSMON_URL: "87b176c29e4be8a943136d5eec5ff1a2bc0089778722597b6d67caf1317dd2e1",
         PYTHON_EMBED_URL: "91d828c2da3a029b41699e918674a0cb379c02cf20dab9c501306885f837402a",
         VC_REDIST_URL: "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
         YARA_WIN_URL: "1981616eddb144d37a5e2b1f27ad80ca436af4bb0c04ed58e959f5fcd045cc00",
@@ -129,6 +132,9 @@ class VMProvisioner:
 
     def download_procmon(self):
         return self.download_file(self.PROCMON_URL, "ProcessMonitor.zip")
+
+    def download_sysmon(self):
+        return self.download_file(self.SYSMON_URL, "Sysmon.zip")
 
     def download_yara_windows(self):
         return self.download_file(self.YARA_WIN_URL, "yara-v4.5.4-win64.zip")
