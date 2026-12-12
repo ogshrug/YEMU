@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.38 (2026-12-13)
 
 - An interactive session is now an analysis: you use the VM while YEMU records it as usual (fake internet, tracer, screenshots, memory dump, collection) and scores it. You start the sample yourself. Before, the console opened with nothing traced and no score.
 - The Analyze page shows the time left, **Add time** (two more minutes) and **Stop and report**. `[analysis].timeout` stays the ceiling. The mouse isn't moved for you during a session.
