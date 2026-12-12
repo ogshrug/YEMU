@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.34 (2026-12-12)
 
 ### Memory forensics
 - At the end of each run YEMU writes the guest's RAM to a file and reads it with Volatility 3: code injected into processes (executable memory no file backs), processes hidden from the kernel's list, system calls hooked outside the kernel (Linux), and the network sockets and processes in memory. The report has a new **Memory** tab, and the HTML and PDF reports a Memory section.
