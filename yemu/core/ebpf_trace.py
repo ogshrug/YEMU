@@ -213,3 +213,61 @@ def to_strace(lines):
         finish(tid, None)
     summary = {"records": len(recs), "processes": len(logs), "lost": lost, "roots": roots}
     return [("\n".join(lines) + "\n", str(pid)) for pid, lines in sorted(logs.items())], summary
+
+
+class LiveParser:
+    """The trace as it grows, chunk by chunk, for the live view: new processes, the programs they run, exits.
+    Approximate by design (an execve's arguments split across two chunks come out short); the full log, parsed at
+    the end of the run, is what the report and the score use."""
+
+    def __init__(self):
+        self.offset = None  # epoch seconds at the kernel's ns 0, from the BEGIN record
+        self.pending: dict[int, dict] = {}  # tid -> the execve it's in: pid, ns, path, argv
+        self.parents: dict[int, int] = {}  # pid -> parent pid
+
+    def _time(self, ns):
+        return round(self.offset + ns / 1e9, 6) if self.offset is not None else 0
+
+    def _flush(self, tid, out):
+        call = self.pending.pop(tid, None)
+        if call:
+            argv = call["argv"] or [call["path"]]
+            out.append({
+                "type": "process", "action": "execute", "pid": str(call["pid"]),
+                "ppid": str(self.parents.get(call["pid"], "unknown")), "path": call["path"],
+                "cmdline": " ".join(argv)[:1000], "process_name": call["path"].rsplit("/", 1)[-1],
+                "timestamp": self._time(call["ns"]),
+            })  # fmt: skip
+
+    def feed(self, lines):
+        """Records in, events out ({type: process, action: fork | execute | exit, ...})."""
+        recs, lost = records(lines)
+        out: list[dict] = []
+        for kind, pid, tid, ns, nr, n1, _n2, _n3, text in recs:
+            if kind == "T":
+                try:
+                    self.offset = float(text) - n1 / 1e9
+                except ValueError:
+                    pass
+            elif kind == "C":
+                self.parents[n1] = pid
+                out.append({"type": "process", "action": "fork", "pid": str(n1), "ppid": str(pid),
+                            "timestamp": self._time(ns)})  # fmt: skip
+            elif kind == "E" and nr in (59, 322):
+                self._flush(tid, out)
+                self.pending[tid] = {"pid": pid, "ns": ns, "path": text[:400], "argv": []}
+            elif kind == "A" and tid in self.pending:
+                if len(self.pending[tid]["argv"]) < MAX_ARGS:
+                    self.pending[tid]["argv"].append(text[:400])
+            elif kind == "R" and tid in self.pending:
+                if n1 == 0:  # the program really started
+                    self._flush(tid, out)
+                else:
+                    self.pending.pop(tid)
+            elif kind == "X":
+                self._flush(tid, out)
+                out.append({"type": "process", "action": "exit", "pid": str(pid), "code": (n1 >> 8) & 0xFF,
+                            "timestamp": self._time(ns)})  # fmt: skip
+            elif tid in self.pending:  # another syscall: the execve returned without a record we saw
+                self._flush(tid, out)
+        return {"events": out, "lost": lost}

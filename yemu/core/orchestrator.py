@@ -26,6 +26,7 @@ from yemu.core import (
     heuristics,
     interactive,
     isolate,
+    live,
     memory_forensics,
     screenshots,
     similarity,
@@ -261,6 +262,7 @@ class _Run:
         self.guest_now = ""  # the guest's local time when that was measured (ISO, with its UTC offset)
         self.memory_task = None  # Volatility on the guest's memory dump, running while the run goes on
         self.pipeline_started = 0.0  # loop time the pipeline began: [analysis].timeout counts from here
+        self.live_task = None  # live.follow: the eBPF trace read while the run goes on
 
 
 class Orchestrator:
@@ -396,6 +398,7 @@ class Orchestrator:
             if status != "manual":
                 await self._score_and_save(run, status)
         finally:
+            await live.stop(run)
             if not run.keep_vm:
                 # always power off, whatever happened above; the next run reverts anyway
                 self._notify_ui("Cleaning up VM...")
@@ -687,6 +690,7 @@ class Orchestrator:
         await self._start_tracer(run)
         started = f"Execution started (traced with {self._tracer_name(run)})"
         await self.bus.publish(run.analysis_id, [("process", 0.1, "INFO", {"msg": started})])
+        live.start(self, run)
         if run.run_gui:
             if run.tracer != "ebpf":
                 self._notify_ui(
@@ -1276,6 +1280,7 @@ class Orchestrator:
             # one archive through the file channel: cat-ing big logs overflows the agent's reply
             w, ebpf = q(run.workdir), run.tracer == "ebpf"
             if ebpf:
+                await live.stop(run)
                 await self._stop_ebpf(run)
                 await self._cmd(run, f"cd {w} && tar -czf trace.tgz trace.json bpftrace.log 2>/dev/null")
             else:

@@ -5,7 +5,8 @@ subscribe to it.
 
 An event keeps the row shape the database has always stored, (type, timestamp, severity, details), so reports,
 exports and the test corpus read the same data. Stage messages (the progress log) and screenshots are published
-too, but not stored as events: stages go to the log file, screenshots to their own folder.
+too, but not stored as events: stages go to the log file, screenshots to their own folder, and live events
+(the eBPF trace while it's written) are replaced by the full parse at the end.
 """
 
 import asyncio
@@ -14,7 +15,8 @@ import logging
 from dataclasses import dataclass, field
 
 KINDS = ("process", "file", "registry", "network", "yara", "stage", "screenshot")
-NOT_STORED = frozenset({"stage", "screenshot"})
+# live: the eBPF trace read while the run goes on (yemu/core/live.py), a preview the final parse replaces
+NOT_STORED = frozenset({"stage", "screenshot", "live"})
 
 log = logging.getLogger(__name__)
 
@@ -30,8 +32,9 @@ class Event:
 
     @property
     def kind(self):
-        """One of KINDS, or "other" (errors, syscalls and the like)."""
-        return self.type if self.type in KINDS else "other"
+        """One of KINDS, or "other" (errors, syscalls and the like). A live event is the kind of what it shows."""
+        kind = self.data.get("type") if self.type == "live" else self.type
+        return kind if kind in KINDS else "other"
 
     @property
     def row(self):
