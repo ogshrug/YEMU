@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Volatility 3 now comes with YEMU: the Windows installer, the portable zip and the Linux bundle include it, and it's a regular dependency of the Python package (`yemu[memory]` still works but adds nothing). Its license (VSL 1.0) ships with it; see NOTICE.
+
 ## 0.9.35 (2026-12-12)
 
 - A parser worker that runs past its time limit is now stopped with every process it started, and its timeout error is reported. On Windows, in a pip or source install (where a venv's `python.exe` is a launcher for the real interpreter), only the launcher was killed: the worker kept running and holding its files, and deleting its temp folder then failed with a `PermissionError` that hid the timeout.

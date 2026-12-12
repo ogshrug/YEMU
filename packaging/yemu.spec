@@ -4,7 +4,7 @@ import re
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).parent
 ICON = str(ROOT / "yemu" / "gui" / "assets" / ("yemu.ico" if sys.platform == "win32" else "yemu.png"))
@@ -27,6 +27,11 @@ for pkg in ("capa", "vivisect", "envi", "viv_utils", "vstruct", "PE", "Elf"):
         part in name for part in (".ida", ".ghidra", ".binja", ".tests", "vivisect.qt", "vqt", "vdb.qt")
     ))
 datas += collect_data_files("capa") + collect_data_files("vivisect") + collect_data_files("envi")
+# Volatility finds its plugins and symbol tables by walking its folders, so they go in as files too
+hiddenimports += collect_submodules("volatility3")
+datas += collect_data_files("volatility3", include_py_files=True)
+# its license (VSL 1.0) travels with it, in volatility3-<version>.dist-info/LICENSE.txt
+datas += copy_metadata("volatility3")
 # Qt modules YEMU never uses; keeps the bundle a lot smaller
 excludes = [
     "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick", "PySide6.Qt3DCore",

@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -92,6 +93,7 @@ def build_bundle(py, ver):
         sys.exit(f"smoke test: no YARA match from the isolated static scan\n{out}")
     print(f"  static scan matched {rules}")
     smoke_capa(bundle / f"yemu{exe}")
+    smoke_volatility(bundle / f"yemu{exe}")
     run(bundle / f"yemu-gui{exe}", env=env)
 
     if IS_WIN:
@@ -141,6 +143,20 @@ def smoke_capa(yemu):
     if not reply.get("ok") or names != ["smoke test executable"]:
         sys.exit(f"smoke test: capa in the frozen worker failed: {reply}")
     print(f"  capa matched {names} (lockdown: {', '.join(reply.get('lockdown', []))})")
+
+
+def smoke_volatility(yemu):
+    """The bundled Volatility must find its plugins: it walks its own folders for them, which PyInstaller doesn't."""
+    print("+ Volatility 3 in the bundle", flush=True)
+    # --help lists every plugin it loaded, by full name
+    done = subprocess.run([str(yemu), "--yemu-volatility", "--help"], capture_output=True, text=True, timeout=300)
+    names = set(re.findall(r"[\w.]+", done.stdout))
+    # the plugins YEMU runs (memory_forensics.PLUGINS), read from the source: this script doesn't import yemu
+    source = (ROOT / "yemu" / "core" / "memory_forensics.py").read_text(encoding="utf-8")
+    wanted = set(re.findall(r'^\s+"\w+": "((?:linux|windows)\.[\w.]+)"', source, re.M))
+    if done.returncode or not wanted <= names:
+        sys.exit(f"smoke test: the bundled Volatility misses {sorted(wanted - names)}\n{done.stderr[-2000:]}")
+    print(f"  Volatility has its {len(wanted)} plugins")
 
 
 def zip_bundle(ver):
