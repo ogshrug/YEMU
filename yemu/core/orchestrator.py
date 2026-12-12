@@ -8,7 +8,6 @@ import random
 import re
 import secrets
 import shlex
-import shutil
 import tempfile
 import time
 from collections import Counter
@@ -415,7 +414,7 @@ class Orchestrator:
                     # QEMU on Windows holds the dump open until its process is gone, a moment after it stops
                     folder = paths.captures_dir() / f"{run.analysis_id}-memory"
                     for _ in range(20):
-                        shutil.rmtree(folder, ignore_errors=True)
+                        memory_forensics.remove(folder)
                         if not folder.exists():
                             break
                         await asyncio.sleep(1)
@@ -1099,11 +1098,11 @@ class Orchestrator:
             start = time.monotonic()
             if not await self.vm_manager.dump_memory(run.guest_os, str(dump)):
                 self._notify_ui(f"The {self.vm_manager.name} backend can't dump guest memory; skipping it.", "WARN")
-                shutil.rmtree(folder, ignore_errors=True)
+                memory_forensics.remove(folder)
                 return
         except (MemoryDumpError, GuestCommandError) as e:
             self._notify_ui(f"Memory dump failed: {e}", "WARN")
-            shutil.rmtree(folder, ignore_errors=True)
+            memory_forensics.remove(folder)
             return
         size = dump.stat().st_size if dump.exists() else 0
         self._notify_ui(f"Guest memory dumped ({size >> 20} MB in {time.monotonic() - start:.0f} s)")
@@ -1123,9 +1122,9 @@ class Orchestrator:
         finally:
             folder = dump.parent
             if mcfg["keep_dump"]:
-                shutil.rmtree(folder / "work", ignore_errors=True)
+                memory_forensics.remove(folder / "work")
             else:
-                shutil.rmtree(folder, ignore_errors=True)
+                memory_forensics.remove(folder)
 
     async def _add_memory(self, run, findings):
         """Volatility's view of the guest's memory, and what in it counts against the sample."""

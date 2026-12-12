@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: on Windows hosts, the guest memory dump wasn't deleted after Volatility read it. QEMU creates the dump read-only, and the cleanup skipped what it couldn't delete, so each run with memory forensics (on by default since 0.9.33) left the guest's RAM, 3 to 6 GB, in `<data>/captures/<id>-memory`. Dumps are deleted now. To free the space from earlier runs, delete those folders (clear the read-only attribute first, e.g. `attrib -r` on the `memory.elf` inside).
+
 ## 0.9.45 (2026-12-13)
 
 - Every behaviour finding now carries its MITRE ATT&CK technique IDs, or an explicit none. The report has an ATT&CK tab, grouped by tactic, that keeps techniques seen in the run apart from those capa says the code could use. The HTML and PDF reports have the same table. STIX attack patterns cover both, with `x_yemu_evidence` (`observed`, `possible`), and MISP events get `yemu:attack-observed` / `yemu:attack-possible` tags as well as the galaxy tags.
