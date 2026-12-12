@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from yemu.core.report_model import build_report, static_rows
+from yemu.core.report_model import archive_text, build_report, static_rows
 from yemu.gui import theme
 from yemu.gui.widgets import (
     MessageBox,
@@ -229,8 +229,10 @@ class ReportPage(QWidget):
         meta.setHorizontalSpacing(16)
         meta.setVerticalSpacing(4)
         self.meta = {}
-        for i, key in enumerate(("SHA-256", "MD5", "Size", "Started", "Finished")):
-            meta.addWidget(label(key, "Muted"), i, 0)
+        self.meta_names = {}
+        for i, key in enumerate(("SHA-256", "MD5", "Size", "Started", "Finished", "Unpacked from")):
+            self.meta_names[key] = label(key, "Muted")
+            meta.addWidget(self.meta_names[key], i, 0)
             val = label("", selectable=True)
             if key in ("SHA-256", "MD5"):
                 val.setProperty("mono", True)
@@ -428,6 +430,10 @@ class ReportPage(QWidget):
         self.meta["Size"].setText(human_size(r["size_bytes"]))
         self.meta["Started"].setText(human_time(r["started_at"]))
         self.meta["Finished"].setText(human_time(r["finished_at"]))
+        from_archive = archive_text(r.get("archive"))
+        self.meta["Unpacked from"].setText(from_archive)
+        for widget in (self.meta["Unpacked from"], self.meta_names["Unpacked from"]):
+            widget.setVisible(bool(from_archive))
         # memory matches are recorded per process; like the score, count each rule once
         self.s_yara.set_value(len({m.get("rule") for m in r["yara_matches"]}))
         self.s_proc.set_value(len(r["processes"]))
@@ -539,7 +545,7 @@ class ReportPage(QWidget):
             self.static_tree.addTopLevelItem(top)
             return top
 
-        group("File", static_rows(static))
+        group("File", static_rows(static, (self.report or {}).get("archive")))
         strong = static.get("strong", [])
         signals = group("Signals", [("scored" if s in strong else "note", s) for s in static.get("signals", [])])
         for i in range(signals.childCount()):

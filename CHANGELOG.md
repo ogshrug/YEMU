@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Password-protected archives
+- Give YEMU a zip or 7z as malware is usually shared, and it opens it for you. The passwords in the new `[analysis].archive_passwords` (`infected`, `malware`, `virus`) are tried in order; if none fits, the Analyze page asks for the password, and `yemu analyze` takes `--password`.
+- Zip (ZipCrypto and WinZip AES, as MalwareBazaar uses) and 7z (also with encrypted file names) work, through the new dependencies pyzipper and py7zr.
+- The Analyze page lists the files inside, largest first, and you pick the one to run. On the command line, `--member` picks it when the archive holds more than one file, and `--no-unpack` runs the archive itself.
+- Listing and unpacking run in the locked-down parser process. Only the chosen file is unpacked, when the analysis starts: into a private folder under the data directory, with a safe name and a 256 MB cap, and it's deleted when the analysis ends.
+- The report says where the sample came from ("Unpacked from: run.exe from sample.zip (zip, SHA-256 ...)"): in the header, the Static tab, and the HTML and PDF reports.
+- Office documents, JARs and APKs are zips too, so a zip is only unpacked when its name ends in `.zip`.
+
 ## 0.9.27 (2026-12-12)
 
 ### Documentation

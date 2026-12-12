@@ -94,6 +94,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # sample; both off by default so it can't remove the sample before it runs
         "windows_defender": False,
         "windows_defender_scan": False,
+        # passwords tried, in order, on a password-protected zip or 7z sample (the usual ones for shared malware)
+        "archive_passwords": ["infected", "malware", "virus"],
     },
     "scoring": {
         # weights calibrated against tests/corpus (yemu calibrate run); bump SCORING_VERSION when defaults change
@@ -219,6 +221,7 @@ tracer = "auto"             # auto, ebpf or strace: eBPF (bpftrace) is invisible
 run_as_root = false         # true: run samples as root in the guest (they can then tamper with the monitoring)
 windows_defender = false    # Windows guests: Defender's real-time protection on during the run
 windows_defender_scan = false  # Windows guests: Defender may scan (and quarantine) the sample
+archive_passwords = ["infected", "malware", "virus"]  # tried on a password-protected zip or 7z sample
 
 [scoring]
 weights_version = 2         # YEMU upgrades weights still at an older version's defaults, then sets this
@@ -350,6 +353,8 @@ def _validate(cfg, path):
             raise ConfigError(f"{path}: [{section}].{key} = {cfg[section][key]!r} is not one of {', '.join(choices)}")
     if not 1 <= cfg["analysis"]["parallel"] <= 16:
         raise ConfigError(f"{path}: [analysis].parallel must be 1 to 16, got {cfg['analysis']['parallel']}")
+    if not all(isinstance(p, str) and p for p in cfg["analysis"]["archive_passwords"]):
+        raise ConfigError(f"{path}: [analysis].archive_passwords must be a list of non-empty strings")
     if not 1 <= cfg["enrichment"]["virustotal_min_detections"] <= 100:
         raise ConfigError(f"{path}: [enrichment].virustotal_min_detections must be 1 to 100")
     if not 1 <= cfg["enrichment"]["timeout"] <= 120:

@@ -10,3 +10,8 @@ Apache License, Version 2.0. MITRE ATT&CK is a registered trademark of The MITRE
 The desktop app bundles the Inter typeface (https://github.com/rsms/inter, Copyright The Inter Project
 Authors) and JetBrains Mono (https://github.com/JetBrains/JetBrainsMono, Copyright The JetBrains Mono
 Project Authors), both licensed under the SIL Open Font License 1.1 (see yemu/gui/assets/fonts/).
+
+Zip and 7z samples are unpacked with pyzipper (https://github.com/danifus/pyzipper, MIT License) and py7zr
+(https://github.com/miurahr/py7zr) with its codecs pyppmd, pybcj, inflate64 and multivolumefile, which are
+licensed under the GNU Lesser General Public License 2.1 or later. The release bundles ship them unmodified, as
+separate Python modules that can be replaced.

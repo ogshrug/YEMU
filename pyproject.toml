@@ -29,6 +29,8 @@ dependencies = [
     "PyYAML>=6.0",
     "cryptography>=42",
     "pycdlib>=1.14",
+    "pyzipper>=0.3.6",
+    "py7zr>=1.0",
     "tomli>=2.0; python_version < '3.11'",
 ]
 

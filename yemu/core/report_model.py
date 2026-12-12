@@ -99,9 +99,18 @@ def _changed_files(parsed):
     return out
 
 
-def static_rows(static):
+def archive_text(archive):
+    """'run.exe from sample.zip (zip, SHA-256 ...)' for a sample unpacked from an archive, else ''."""
+    if not archive:
+        return ""
+    sha = f", SHA-256 {archive['sha256']}" if archive.get("sha256") else ""
+    return f"{archive.get('member', '?')} from {archive.get('archive', '?')} ({archive.get('kind', 'archive')}{sha})"
+
+
+def static_rows(static, archive=None):
     """(label, value) rows describing the file, for the report page and the PDF."""
-    rows = [("Type", static.get("type", "?"))]
+    rows = [("Unpacked from", archive_text(archive))] if archive else []
+    rows.append(("Type", static.get("type", "?")))
     if static.get("arch"):
         rows.append(("Architecture", f"{static['arch']}, {static.get('bits', '?')}-bit"))
     entropy = static.get("entropy", 0)
@@ -210,6 +219,8 @@ def build_report(details, events):
         "guest_os": details.get("guest_os") or "",
         "findings": (scoring.get("findings") or {}).get("reasons", []),
         "static": (scoring.get("findings") or {}).get("static") or {},
+        # the archive the sample was taken out of: {archive, sha256, member, kind}
+        "archive": (scoring.get("findings") or {}).get("archive") or {},
         # capa: {"capabilities": [{name, namespace, attack, mbc, matches}], "techniques": [...], "total", "version"}
         "capa": (scoring.get("findings") or {}).get("capa") or {},
         "score": details.get("threat_score") or 0,

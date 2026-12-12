@@ -12,12 +12,14 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGridLayout,
     QHBoxLayout,
+    QLineEdit,
     QProgressBar,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
+from yemu.core import archives
 from yemu.core.orchestrator import ASK_CHOICES, Orchestrator
 from yemu.gui.widgets import (
     DropZone,
@@ -66,6 +68,7 @@ class AnalyzePage(QWidget):
         self.setObjectName("Page")
         self.ctx = ctx
         self.sample_path = None
+        self.archive = None  # the listing of a zip or 7z sample, once it's open (password found or none needed)
         self.current_stage = None
         self.stage_had_warning = False
         self.last_analysis_id = None
@@ -99,6 +102,32 @@ class AnalyzePage(QWidget):
         self.file_meta.setWordWrap(True)
         fl.addWidget(self.file_name)
         fl.addWidget(self.file_meta)
+        # a zip or 7z sample: which file inside it runs, and its password when none of the usual ones fit
+        self.archive_box = QWidget()
+        ab = QFormLayout(self.archive_box)
+        ab.setContentsMargins(0, 4, 0, 0)
+        ab.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        ab.setHorizontalSpacing(16)
+        self.password = QLineEdit()
+        self.password.setPlaceholderText("the archive's password")
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password.returnPressed.connect(self._retry_password)
+        self.password_btn = button("Open", "check")
+        self.password_btn.clicked.connect(self._retry_password)
+        self.password_row = QWidget()
+        pr = QHBoxLayout(self.password_row)
+        pr.setContentsMargins(0, 0, 0, 0)
+        pr.addWidget(self.password, 1)
+        pr.addWidget(self.password_btn)
+        ab.addRow("Password", self.password_row)
+        self.archive_form = ab
+        self.member_combo = QComboBox()
+        self.member_combo.currentIndexChanged.connect(lambda _i: self._update_start())
+        ab.addRow("File to run", self.member_combo)
+        self.archive_note = label("", "Muted", wrap=True)
+        ab.addRow(self.archive_note)
+        self.archive_box.hide()
+        fl.addWidget(self.archive_box)
         self.file_card.hide()
         left.addWidget(self.file_card)
 
@@ -232,6 +261,8 @@ class AnalyzePage(QWidget):
     def set_sample(self, path):
         # a rejected sample clears sample_path, which keeps Start disabled; the card says why
         self.sample_path = None
+        self.archive = None
+        self.archive_box.hide()
         self.file_card.show()
         self.file_name.setText(os.path.basename(path) or path)
         try:
@@ -250,6 +281,8 @@ class AnalyzePage(QWidget):
             self._update_start()
             return
         self.sample_path = path
+        if archives.wants_unpack(path):
+            self._open_archive(path)
         self.file_meta.setText(f"{human_size(size)}  ·  sha256: computing...")
         self.ctx.bridge.call_sync(
             sha256_of,
@@ -262,6 +295,58 @@ class AnalyzePage(QWidget):
     def _set_hash(self, path, size, digest):
         if path == self.sample_path:
             self.file_meta.setText(f"{human_size(size)}  ·  sha256: {digest}")
+
+    # --- archives ---
+    def _open_archive(self, path, password=None):
+        self.archive_box.show()
+        self.archive_form.setRowVisible(self.password_row, False)
+        self.member_combo.clear()
+        self.member_combo.setEnabled(False)
+        self.archive_note.setText("Opening the archive...")
+        self.ctx.bridge.call_sync(
+            archives.list_members,
+            path,
+            self.ctx.config,
+            password,
+            on_result=lambda listing: self._set_archive(path, listing, password),
+            on_error=lambda e: self._archive_failed(path, e),
+        )
+
+    def _set_archive(self, path, listing, typed):
+        if path != self.sample_path:
+            return
+        files = listing["members"]
+        if listing["encrypted"] and not listing["password"]:
+            self.archive_form.setRowVisible(self.password_row, True)
+            self.password.setFocus()
+            self.archive_note.setText(
+                ("That password didn't open it. " if typed else "None of the usual passwords opened it. ")
+                + "Enter its password; the archive is only unpacked when the analysis starts."
+            )
+        else:
+            self.archive = listing
+            self.password.clear()
+            how = f"Password: {listing['password']}. " if listing["password"] else ""
+            self.archive_note.setText(
+                f"{how}{len(files)} file{'s' if len(files) != 1 else ''} inside. The chosen file is unpacked in the "
+                "locked-down parser process when the analysis starts, and deleted when it ends."
+            )
+        for m in files:
+            self.member_combo.addItem(f"{m['name']}  ({human_size(m['size'])})", m["name"])
+        if files:  # the largest first: usually the payload, not a readme
+            self.member_combo.setCurrentIndex(max(range(len(files)), key=lambda i: files[i]["size"]))
+        self.member_combo.setEnabled(self.archive is not None and len(files) > 1)
+        self._update_start()
+
+    def _archive_failed(self, path, error):
+        if path == self.sample_path:
+            self.sample_path = None
+            self.archive_note.setText(f"Cannot open the archive: {error}")
+            self._update_start()
+
+    def _retry_password(self):
+        if self.sample_path and self.password.text():
+            self._open_archive(self.sample_path, self.password.text())
 
     def _hash_failed(self, path, size, error):
         if path == self.sample_path:
@@ -319,8 +404,10 @@ class AnalyzePage(QWidget):
         self._update_start()
 
     def _update_start(self):
+        waiting = not self.archive_box.isHidden() and (self.archive is None or self.member_combo.currentData() is None)
         ok = bool(
             self.sample_path
+            and not waiting
             and self.vm_combo.currentText()
             and self.snap_combo.currentText()
             and not self.ctx.analysis_running
@@ -330,6 +417,8 @@ class AnalyzePage(QWidget):
             self.start_btn.setText("Analysis running...")
         elif not self.sample_path:
             self.start_btn.setText("Choose a sample to start")
+        elif waiting:
+            self.start_btn.setText("Open the archive first")
         elif not self.vm_combo.currentText():
             self.start_btn.setText("Create a VM first")
         else:
@@ -350,15 +439,32 @@ class AnalyzePage(QWidget):
         orch = Orchestrator(
             self.ctx.db, vm_manager=self.ctx.backend, ui_callback=self.ctx.log, config=self.ctx.config, ask=self._ask
         )
-        coro = orch.run_analysis(
-            self.sample_path,
-            guest_os=self.vm_combo.currentText(),
-            snapshot_name=self.snap_combo.currentText(),
-            run_gui=self.interactive.isChecked(),
-            run_pcap=self.pcap.isChecked(),
-            execution_wait=self.run_for.value(),
-        )
-        self.ctx.bridge.call(coro, self._finished, self._crashed)
+        options = {
+            "guest_os": self.vm_combo.currentText(),
+            "snapshot_name": self.snap_combo.currentText(),
+            "run_gui": self.interactive.isChecked(),
+            "run_pcap": self.pcap.isChecked(),
+            "execution_wait": self.run_for.value(),
+        }
+        archive, member, config = self.archive, self.member_combo.currentData(), self.ctx.config
+        sample = self.sample_path
+
+        async def run():
+            if archive is None:
+                return await orch.run_analysis(sample, **options)
+            self.ctx.log(f"Unpacking {member}...")
+            try:
+                path = await asyncio.to_thread(archives.extract, sample, member, archive["password"], config)
+                origin = await asyncio.to_thread(archives.origin, sample, member, archive)
+            except (archives.ArchiveError, OSError) as e:
+                self.ctx.log(f"Cannot unpack {member}: {e}", "CRITICAL")
+                return None
+            try:
+                return await orch.run_analysis(str(path), origin=origin, **options)
+            finally:
+                archives.discard(path)
+
+        self.ctx.bridge.call(run(), self._finished, self._crashed)
 
     async def _ask(self, question):
         """Runs on the analysis loop: show the question on the Qt thread and wait for the click."""

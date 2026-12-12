@@ -271,7 +271,9 @@ class DropZone(QFrame):
         self.title = label("Drop a sample here", "SectionTitle")
         self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint = label(
-            "or click to browse. Any file type; it is copied into the VM, never run on this host.", "Muted", wrap=True
+            "or click to browse. Any file, or a zip or 7z to unpack; it is copied into the VM, never run on this host.",
+            "Muted",
+            wrap=True,
         )
         self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         for w in (self.icon, self.title, self.hint):

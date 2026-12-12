@@ -127,6 +127,18 @@ def _procmon(args):
     return run
 
 
+def _archive_list(args):
+    from yemu.core import archives
+
+    return archives.prepare_list(args)
+
+
+def _archive_extract(args):
+    from yemu.core import archives
+
+    return archives.prepare_extract(args)
+
+
 def _capa(args):
     from yemu.core import capa_scan
 
@@ -135,7 +147,7 @@ def _capa(args):
 
 TASKS = {
     "yara_scan": _yara_scan, "static_info": _static_info, "pcap": _pcap, "strace": _strace, "procmon": _procmon,
-    "capa": _capa, "ebpf": _ebpf,
+    "capa": _capa, "ebpf": _ebpf, "archive_list": _archive_list, "archive_extract": _archive_extract,
 }  # fmt: skip
 
 
@@ -157,17 +169,16 @@ def run(task, args, *, timeout=300, memory_mb=2048):
     """Run a parser task in a locked-down worker; returns (result, lockdown applied). Raises ParserError."""
     if task not in TASKS:
         raise ValueError(task)
+    # the request goes over stdin, never to disk: it can hold an archive password the analyst typed
+    request = json.dumps({"task": task, "args": args, "memory_mb": memory_mb, "cpu_seconds": timeout}).encode()
     with tempfile.TemporaryDirectory(prefix="yemu-parse-") as d:
-        request, result = Path(d) / "request.json", Path(d) / "result.json"
-        request.write_text(
-            json.dumps({"task": task, "args": args, "memory_mb": memory_mb, "cpu_seconds": timeout}), encoding="utf-8"
-        )
+        result = Path(d) / "result.json"
         result.touch()
         try:
             proc = subprocess.run(
-                [*_worker_command(), str(request), str(result)],
+                [*_worker_command(), "-", str(result)],
                 cwd=d,  # `python -m` puts the working folder on sys.path: an empty one
-                stdin=subprocess.DEVNULL,
+                input=request,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=timeout,
@@ -331,8 +342,11 @@ def _windows_low_integrity():
 
 def worker_main(argv):
     request_path, result_path = argv
-    with open(request_path, encoding="utf-8") as f:
-        request = json.load(f)
+    if request_path == "-":  # the request on stdin (how run() sends it)
+        request = json.loads(sys.stdin.buffer.read())
+    else:
+        with open(request_path, encoding="utf-8") as f:
+            request = json.load(f)
     out = open(result_path, "w", encoding="utf-8")  # noqa: SIM115  (opened before the lockdown, kept to the end)
     try:
         # open the input first (imports, file handles, headers; a sample is mapped, not read), then limit, then
