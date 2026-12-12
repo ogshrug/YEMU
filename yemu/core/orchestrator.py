@@ -278,11 +278,12 @@ class Orchestrator:
         self.bus = events.for_run(db, ui_callback, subscribers)  # the database, the progress log, live views
         self.analysis_id = None
 
-    def _notify_ui(self, message, severity="INFO"):
+    def _notify_ui(self, message, severity="INFO", shown=None):
         # the progress stream goes to the log file via "yemu.analysis"; the UI/CLI shows it through ui_callback
+        # (`shown` instead of `message` where the analyst must see something the log file must not keep)
         level = {"CRITICAL": logging.ERROR, "WARN": logging.WARNING}.get(severity, logging.INFO)
         logging.getLogger("yemu.analysis").log(level, message)
-        self.bus.publish_nowait(self.analysis_id, [("stage", 0, severity, {"msg": message})])
+        self.bus.publish_nowait(self.analysis_id, [("stage", 0, severity, {"msg": shown or message})])
 
     async def _cmd(self, run, command):
         return await self.vm_manager.run_command(run.guest_os, command)

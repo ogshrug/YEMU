@@ -93,7 +93,9 @@ def test_a_dropper_started_by_hand_gets_the_automatic_runs_verdict_and_chain():
 
 
 @pytest.mark.asyncio
-async def test_a_mock_interactive_session_is_traced_and_scored(tmp_path):
+async def test_a_mock_interactive_session_is_traced_and_scored(tmp_path, caplog):
+    import logging
+
     from yemu.core.orchestrator import Orchestrator
     from yemu.core.vm_manager import MockVMManager
     from yemu.storage.db import Database
@@ -112,6 +114,7 @@ async def test_a_mock_interactive_session_is_traced_and_scored(tmp_path):
         return await real_open(name)
 
     backend.open_gui = open_gui
+    caplog.set_level(logging.INFO, logger="yemu")
     try:
         orch = Orchestrator(db, vm_manager=backend, ui_callback=lambda m, s="INFO": messages.append(m))
         aid = await orch.run_analysis(str(sample), guest_os="mock-ubuntu", run_gui=True, execution_wait=1)
@@ -119,7 +122,10 @@ async def test_a_mock_interactive_session_is_traced_and_scored(tmp_path):
     finally:
         await db.close()
     assert opened == ["mock-ubuntu"]
-    assert any(m.startswith("Interactive session: Log in as") for m in messages), messages
+    [(user, password)] = backend.passwords.items()  # set through the agent, never on a command line
+    assert any(m.startswith(f"Interactive session: Log in as {user} / {password};") for m in messages), messages
+    assert password not in caplog.text  # shown in the app, never written to the log file
+    assert f"Log in as {user} / (shown in the app)" in caplog.text
     assert any("Computing threat score" in m for m in messages)
     assert details["status"] == "completed" and details["verdict"] != "manual"
     assert json.loads(details["scoring"])  # scored like any run

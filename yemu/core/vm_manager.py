@@ -361,6 +361,13 @@ class VMManager(VMBackend):
                 self.logger.error(f"Injection failed: {e}")
                 return False
 
+    async def set_user_password(self, vm_name, user, password):
+        args = {"username": user, "password": base64.b64encode(password.encode()).decode(), "crypted": False}
+        try:
+            await self._agent(vm_name).execute("guest-set-user-password", args)
+        except (AgentError, KeyError) as e:
+            raise GuestCommandError(f"guest agent: {e}") from e
+
     async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         self.logger.info(f"Running command in {vm_name}: {command}")
         agent = self._agent(vm_name)
@@ -657,6 +664,9 @@ class MockVMManager(VMBackend):
         "deleted\t220\t/home/analyst/.bash_logout\n"
         "total\t3\t\n"
     )
+
+    async def set_user_password(self, vm_name, user, password):
+        self.passwords = {**getattr(self, "passwords", {}), user: password}
 
     async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         import shlex

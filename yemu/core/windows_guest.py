@@ -214,7 +214,7 @@ class WindowsGuest:
     async def manual(self):
         """The VM stays up for hands-on analysis: give the analyst account a fresh password."""
         password = secrets.token_urlsafe(9)
-        await self.ps(f"net user analyst {q(password)} | Out-Null")
+        await self.orch.vm_manager.set_user_password(self.run.guest_os, "analyst", password)
         return "analyst", password
 
     async def execute(self, start_sample=True):

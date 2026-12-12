@@ -71,10 +71,10 @@ async def open_console(orch, run):
         password = secrets.token_urlsafe(9)
         # VMs from the catalog have an analyst account; older ones only the image's default user
         user = "analyst" if (await orch._cmd(run, "id -u analyst 2>/dev/null")).strip() else "ubuntu"
-        await orch._cmd(run, f"echo {q(user + ':' + password)} | chpasswd")
+        await orch.vm_manager.set_user_password(run.guest_os, user, password)
         await orch._cmd(run, f"chmod 755 {q(run.workdir)} {q(run.guest_sample)}")
     await orch.vm_manager.open_gui(run.guest_os)
-    return f"Log in as {user} / {password}; the sample is at {run.guest_sample}"
+    return user, password
 
 
 async def session(orch, run, login):
@@ -82,9 +82,15 @@ async def session(orch, run, login):
     clock = start(orch, run)
     run.launched = asyncio.get_running_loop().time()
     minutes = max(1, round(clock.remaining() / 60))
+    user, password = login
+    text = (
+        "Interactive session: Log in as {user} / {password}; the sample is at {sample}. Start the sample yourself; "
+        f"it's traced and scored. About {minutes} min (Add time for more, Stop and report when done)."
+    )
+    # the password is shown, never written to the log file
     orch._notify_ui(
-        f"Interactive session: {login}. Start the sample yourself; it's traced and scored. "
-        f"About {minutes} min (Add time for more, Stop and report when done)."
+        text.format(user=user, password="(shown in the app)", sample=run.guest_sample),
+        shown=text.format(user=user, password=password, sample=run.guest_sample),
     )
     await clock.wait()
     orch._notify_ui(

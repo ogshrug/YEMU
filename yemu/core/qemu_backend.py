@@ -13,6 +13,7 @@ Snapshots are qcow2 internal disk snapshots taken with the VM powered off.
 """
 
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -689,6 +690,14 @@ class QemuBackend(VMBackend):
         return True
 
     # --- guest I/O ---
+    async def set_user_password(self, vm_name, user, password):
+        args = {"username": user, "password": base64.b64encode(password.encode()).decode(), "crypted": False}
+        try:
+            async with self._agent(vm_name, timeout=30) as qga:
+                await qga.execute("guest-set-user-password", args)
+        except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError, ValueError) as e:
+            raise GuestCommandError(f"guest agent failed: {e or type(e).__name__}") from e
+
     async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         self.logger.info(f"Running command in {vm_name}: {command}")
         try:
