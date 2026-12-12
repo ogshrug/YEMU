@@ -4,7 +4,7 @@
 
 ### Memory forensics
 - At the end of each run YEMU writes the guest's RAM to a file and reads it with Volatility 3: code injected into processes (executable memory no file backs), processes hidden from the kernel's list, system calls hooked outside the kernel (Linux), and the network sockets and processes in memory. The report has a new **Memory** tab, and the HTML and PDF reports a Memory section.
-- Injected code in the sample's own processes scores +35, a hidden process or hooked system call +60 (`[scoring].memory_injection`, `memory_rootkit`).
+- Injected code in the sample's own processes scores +35 (on Windows only a region holding a whole PE file, since .NET's JIT makes the rest in every PowerShell run), a hidden process or hooked system call +60 (`[scoring].memory_injection`, `memory_rootkit`).
 - Volatility is optional and not bundled (it has its own license): `pip install volatility3` or `pip install "yemu[memory]"`, or set `[memory].volatility`. `yemu doctor` shows whether it's found.
 - It runs on the host while the run collects its logs, each check in a separate process under the parser worker's limits (Low integrity on Windows, no network on Linux).
 - Linux kernel symbols are downloaded once per kernel from the Abyss-W4tcher/volatility3-symbols index; Windows symbols come from Microsoft's symbol server.

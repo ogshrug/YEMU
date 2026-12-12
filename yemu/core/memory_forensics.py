@@ -60,9 +60,11 @@ PLUGINS = {
         "processes": "windows.pslist.PsList",
         "scan": "windows.psscan.PsScan",
         "injected": "windows.malware.malfind.Malfind",
-        "sockets": "windows.netscan.NetScan",
+        "sockets": "windows.netstat.NetStat",  # netscan (pool scanning) found none on the Windows 11 VM
     },
 }
+# runtimes that compile code at run time into memory no file backs (JIT): only a whole PE or ELF there counts
+JIT_RUNTIMES = {"node", "java", "dotnet", "pwsh", "mono", "mono-sgen", "luajit", "qemu-x86_64", "electron"}
 MAX_ROWS = 300  # per list in the report: processes, sockets, injected regions
 
 
@@ -354,6 +356,11 @@ def summarise(kind, raw, sample_pids):
             "header": "MZ" if _starts_with(head, b"MZ") else "ELF" if _starts_with(head, b"\x7fELF") else "",
             "hexdump": head[:600], "sample": pid in sample,
         })  # fmt: skip
+    for i in injected:
+        # Windows is full of executable private memory that isn't malware (.NET and script engines' JIT, Defender,
+        # the search host), so there only a whole PE file in it counts; on Linux, anything outside a JIT runtime
+        jit = kind == "windows" or i["process"].lower().removesuffix(".exe") in JIT_RUNTIMES
+        i["scored"] = i["sample"] and (bool(i["header"]) or not jit)
 
     sockets = []
     for r in rows.get("sockets", []):
@@ -394,7 +401,7 @@ def summarise(kind, raw, sample_pids):
         "processes": processes,
         "process_count": len(listed),
         "hidden": hidden[:MAX_ROWS],
-        "injected": sorted(injected, key=lambda i: not i["sample"])[:MAX_ROWS],
+        "injected": sorted(injected, key=lambda i: (not i["scored"], not i["sample"]))[:MAX_ROWS],
         "sockets": sockets[:MAX_ROWS],
         "socket_count": len(sockets),
         "hooks": hooks[:MAX_ROWS],
@@ -416,7 +423,7 @@ def _starts_with(hexdump, magic):
 def findings(summary):
     """(score findings, reasons): what in memory counts against the sample."""
     found, reasons = {}, []
-    ours = [i for i in summary["injected"] if i["sample"]]
+    ours = [i for i in summary["injected"] if i.get("scored", i["sample"])]
     if ours:
         pe = [i for i in ours if i["header"]]
         found["memory_injected"] = len(ours)

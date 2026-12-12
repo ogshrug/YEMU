@@ -400,8 +400,13 @@ class Orchestrator:
                 except Exception as stop_err:
                     self._notify_ui(f"Failed to stop VM: {stop_err}", "CRITICAL")
                 if run.memory_task and not self.config["memory"]["keep_dump"]:
-                    # QEMU on Windows holds the dump open until it exits, so the first delete can fail
-                    shutil.rmtree(paths.captures_dir() / f"{run.analysis_id}-memory", ignore_errors=True)
+                    # QEMU on Windows holds the dump open until its process is gone, a moment after it stops
+                    folder = paths.captures_dir() / f"{run.analysis_id}-memory"
+                    for _ in range(20):
+                        shutil.rmtree(folder, ignore_errors=True)
+                        if not folder.exists():
+                            break
+                        await asyncio.sleep(1)
             await self.db.update_analysis(run.analysis_id, finished_at=datetime.now(), status=status, error=error)
         return run.analysis_id
 

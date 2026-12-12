@@ -126,6 +126,17 @@ def test_linux_summary_finds_hidden_processes_injected_code_and_hooks():
     assert score == 35 + 60
 
 
+def test_powershell_jit_code_alone_is_not_scored():
+    # PowerShell's .NET JIT leaves executable private memory in every run
+    raw = {"rows": {"processes": [{"PID": 5472, "PPID": 1, "ImageFileName": "powershell.exe"}], "injected": [
+        {"PID": 5472, "Process": "powershell.exe", "Start VPN": 0x22363A40000, "End VPN": 0x22363A4FFFF,
+         "Protection": "PAGE_EXECUTE_READWRITE", "Hexdump": "00 00 00 00"}]}}  # fmt: skip
+    s = summarise("windows", raw, ["5472"])
+    assert s["injected"][0]["sample"] and findings(s) == ({}, [])
+    linux = summarise("linux", {"rows": {"injected": [{"PID": 9, "Process": "node", "Hexdump": "90 90"}]}}, ["9"])
+    assert findings(linux) == ({}, [])
+
+
 def test_injected_code_outside_the_sample_is_shown_but_not_scored():
     s = summarise("linux", LINUX, {"4242"})
     found, _ = findings({**s, "hidden": [], "hooks": []})
@@ -146,9 +157,14 @@ def test_windows_summary_and_a_pe_in_injected_memory():
                          "State": "SYN_SENT"}],
         }
     }  # fmt: skip
+    raw["rows"]["injected"].append(
+        {"PID": 700, "Process": "evil.exe", "Start VPN": 0x22360000, "End VPN": 0x22360FFF,
+         "Protection": "PAGE_EXECUTE_READWRITE", "Hexdump": "49 8b c4 48 89 58 08  I..H.X."}
+    )  # fmt: skip
     s = summarise("windows", raw, ["700"])
     assert s["hidden"] == []  # exited, not hidden
-    assert s["injected"][0]["header"] == "MZ"
+    assert s["injected"][0]["header"] == "MZ" and s["injected"][0]["scored"]
+    assert not s["injected"][1]["scored"]  # JIT-like code without a PE in it: shown, not scored
     assert s["sockets"][0]["public"] and s["sockets"][0]["remote"] == "45.33.32.156:4444"
     found, reasons = findings(s)
     assert found == {"memory_injected": 1} and "a whole MZ executable" in reasons[0]["text"]
