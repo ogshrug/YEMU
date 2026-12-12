@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.42 (2026-12-13)
 
 - The Analyze page shows the running analysis live: process tree, network connections, file and registry changes, detections and the score so far. Reads are hidden unless **Show reads** is ticked. Guest text is shown as plain text, and each table shows at most 5,000 rows.
 
