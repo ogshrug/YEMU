@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.31 (2026-12-12)
 
 ### Similar samples
 - Each report has a new **Similar** tab, and `yemu similar <id>` lists the same on the command line: earlier analyses that look like this one, closest first, with the reasons.
