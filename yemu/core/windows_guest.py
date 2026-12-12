@@ -1,23 +1,49 @@
 """
 The analysis pipeline for Windows guests: the sample runs as the logged-in `analyst` (through a scheduled
 task, so it gets the desktop session and a limited token) while Process Monitor records everything; the
-Procmon log is then reduced to the sample's process tree on the host. Guest commands are PowerShell, run
-by the guest agent as SYSTEM.
+Procmon log is then reduced to the sample's process tree on the host. Sysmon runs alongside: it feeds the live
+view and adds what Procmon doesn't show (yemu/core/sysmon.py). Guest commands are PowerShell, run by the guest
+agent as SYSTEM.
 """
 
 import asyncio
 import os
 import re
 import secrets
+import time
 from datetime import datetime
 
 from yemu import paths
+from yemu.core import sysmon
 from yemu.core.vm_backend import POWERSHELL, GuestCommandError
 
 CMD = r"C:\Windows\System32\cmd.exe"
 TOOLS = r"C:\yemu-tools"
 PROCMON = TOOLS + r"\Procmon64.exe"
 YARA = TOOLS + r"\yara64.exe"
+SYSMON = TOOLS + r"\Sysmon64.exe"
+SYSMON_CONFIG = TOOLS + r"\sysmon.xml"
+# Installs Sysmon (VMs provisioned before YEMU had it) or loads YEMU's configuration into it; then the newest record
+SYSMON_START = r"""
+if (Get-Service Sysmon64 -ErrorAction SilentlyContinue) { & "$env:windir\Sysmon64.exe" -c {config} 2>&1 | Out-Null }
+else { & {exe} -accepteula -i {config} 2>&1 | Out-Null }
+for ($n = 0; $n -lt 20 -and (Get-Service Sysmon64 -ErrorAction SilentlyContinue).Status -ne 'Running'; $n++) {
+    Start-Sleep -Milliseconds 500
+}
+"status=$((Get-Service Sysmon64 -ErrorAction SilentlyContinue).Status)"
+$log = 'Microsoft-Windows-Sysmon/Operational'
+"last=$((Get-WinEvent -LogName $log -MaxEvents 1 -ErrorAction SilentlyContinue).RecordId)"
+"""
+# Logging stopped or wiped during the run: Sysmon's service, and the System log's 104 and Security's 1102 (a log
+# was cleared) since the sample started
+LOGGING_CHECK = r"""
+$since = (Get-Date).AddSeconds(-{seconds})
+"status=$((Get-Service Sysmon64 -ErrorAction SilentlyContinue).Status)"
+foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='System'; Id=104; StartTime=$since} -EA SilentlyContinue)) {
+    "cleared=$($e.Properties[2].Value)" }
+if (@(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=1102; StartTime=$since} -EA SilentlyContinue)) {
+    'cleared=Security' }
+"""
 MAX_TRACE_MB = 512
 SCAN_TIMEOUT = 300  # per process: a browser-sized process against the full rule set takes minutes
 PRELUDE = "$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; "
@@ -217,9 +243,33 @@ class WindowsGuest:
         await self.orch.vm_manager.set_user_password(self.run.guest_os, "analyst", password)
         return "analyst", password
 
+    async def start_sysmon(self):
+        """Sysmon on, with YEMU's configuration; run.sysmon_from is the record to read from (None: no Sysmon)."""
+        run, vm = self.run, self.orch.vm_manager
+        run.sysmon_from = None
+        exe = await self.ps(f"Test-Path {q(SYSMON)}")
+        if exe.strip() != "True":
+            local = await sysmon.binary()
+            if not local or not await vm.inject_file_via_agent(run.guest_os, local, SYSMON):
+                self.orch._notify_ui("Sysmon isn't available; Process Monitor records the run on its own.", "WARN")
+                return
+        if not await vm.inject_file_via_agent(run.guest_os, str(sysmon.CONFIG), SYSMON_CONFIG):
+            self.orch._notify_ui("Could not copy Sysmon's configuration into the VM; skipping Sysmon.", "WARN")
+            return
+        script = SYSMON_START.replace("{exe}", q(SYSMON)).replace("{config}", q(SYSMON_CONFIG))
+        state = dict(p.split("=", 1) for p in (await self.ps(script, timeout=120)).split() if "=" in p)
+        if state.get("status") != "Running":
+            self.orch._notify_ui("Sysmon did not start; Process Monitor records the run on its own.", "WARN")
+            return
+        run.sysmon_from = int(state["last"]) if state.get("last", "").isdigit() else 0
+
     async def execute(self, start_sample=True):
         """Start Procmon, then the sample; start_sample=False (an interactive session) leaves that to the analyst."""
         run = self.run
+        try:
+            await self.start_sysmon()
+        except GuestCommandError as e:
+            self.orch._notify_ui(f"Sysmon could not be started: {e}", "WARN")
         self.orch._notify_ui("Executing sample with Procmon monitoring..." if start_sample else "Starting Procmon...")
         # the sample starts in the analyst's desktop session, so wait for the automatic logon to finish
         for _ in range(60):
@@ -244,12 +294,17 @@ class WindowsGuest:
         if capturing.strip() != "True":
             self.orch._notify_ui("Procmon's driver did not load; the sample's behaviour may be missing.", "WARN")
         await self.orch._disk_manifest(run)
+        # the live view starts at the newest Sysmon record now: what came before isn't the sample's
+        head = f"(Get-WinEvent -LogName '{sysmon.LOG}' -MaxEvents 1 -ErrorAction SilentlyContinue).RecordId; "
         if not start_sample:
+            if run.sysmon_from is not None:
+                self._live_from(await self.ps(head))
             return
         program, arguments = launch(run.guest_sample)
         task = q(f"yemu-{secrets.token_hex(4)}")
-        await self.ps(
-            f"$a = New-ScheduledTaskAction -Execute {q(program)} -WorkingDirectory {q(run.workdir)}"
+        out = await self.ps(
+            (head if run.sysmon_from is not None else "")
+            + f"$a = New-ScheduledTaskAction -Execute {q(program)} -WorkingDirectory {q(run.workdir)}"
             + (f" -Argument {q(arguments)}; " if arguments else "; ")
             + "$p = New-ScheduledTaskPrincipal -UserId 'analyst' -LogonType Interactive -RunLevel Limited; "
             "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
@@ -258,6 +313,12 @@ class WindowsGuest:
             f"Start-ScheduledTask -TaskName {task}"
         )
         run.launched = asyncio.get_running_loop().time()
+        self._live_from(out)
+
+    def _live_from(self, out):
+        words = out.split()
+        if words and words[0].isdigit():
+            self.run.sysmon_live_from = max(int(words[0]), self.run.sysmon_from or 0)
 
     async def wait_for_exit(self):
         loop, wait = asyncio.get_running_loop(), self.run.execution_wait
@@ -388,4 +449,44 @@ class WindowsGuest:
                 "skew": run.clock_skew,
             },
         )
+        await self.collect_sysmon()
         await orch._disk_diff(run)
+
+    async def collect_sysmon(self):
+        """What only Sysmon saw, merged into the events; and whether logging was stopped or wiped."""
+        run, orch = self.run, self.orch
+        if run.sysmon_from is None:
+            return
+        log = run.trace + ".sysmon.xml"
+        local = str(paths.captures_dir() / f"{run.analysis_id}-sysmon.xml")
+        found: list[dict] = []
+        try:
+            await self.ps(
+                f"{sysmon.query(run.sysmon_from, sysmon.MAX_EVENTS)} | Set-Content -Encoding utf8 {q(log)}", timeout=600
+            )
+            if await orch.vm_manager.pull_file(run.guest_os, log, local, max_bytes=MAX_TRACE_MB << 20):
+                found = (await orch._parse("sysmon", {"path": local, "sample": run.guest_sample,
+                                                      "skew": run.clock_skew}))["events"]  # fmt: skip
+            else:
+                orch._notify_ui("Could not copy Sysmon's log out of the VM.", "WARN")
+        except Exception as e:  # noqa: BLE001  (Procmon's events stand on their own)
+            orch._notify_ui(f"Sysmon's log could not be read: {e}", "WARN")
+        found += await self.logging_tampered()
+        run.events = sysmon.merge(run.events, found)
+
+    async def logging_tampered(self):
+        """Findings for Sysmon stopped, or an event log cleared, since the sample started."""
+        loop = asyncio.get_running_loop()
+        seconds = int(loop.time() - (self.run.launched or loop.time())) + 60
+        try:
+            out = await self.ps(LOGGING_CHECK.replace("{seconds}", str(seconds)))
+        except GuestCommandError:
+            return []
+        found = []
+        for line in out.splitlines():
+            key, _, value = line.strip().partition("=")
+            if key == "status" and value != "Running":
+                found.append({"action": "stopped", "path": sysmon.SERVICE, "detail": value or "removed"})
+            elif key == "cleared" and value:
+                found.append({"action": "cleared", "path": value[:80], "detail": "event log cleared"})
+        return [{"type": "logging", "pid": "", "timestamp": time.time(), "source": "windows", **f} for f in found]

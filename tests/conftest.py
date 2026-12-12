@@ -28,6 +28,20 @@ def no_volatility(request, monkeypatch):
         monkeypatch.setattr(memory_forensics, "volatility_command", lambda mcfg: None)
 
 
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """Tests never reach the internet: a real HTTP request fails the test. Mock requests.get where one is meant."""
+    try:
+        import requests
+    except ImportError:
+        return
+
+    def refuse(self, method, url, *args, **kwargs):
+        raise AssertionError(f"a test tried to reach the network: {method} {url}")
+
+    monkeypatch.setattr(requests.Session, "request", refuse)
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "capa: the test uses capa (rules from the test, never downloaded)")
     config.addinivalue_line("markers", "volatility: the test runs memory forensics (Volatility stubbed or real)")

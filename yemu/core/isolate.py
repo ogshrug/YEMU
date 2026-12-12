@@ -135,6 +135,21 @@ def _procmon(args):
     return run
 
 
+def _sysmon(args):
+    from yemu.core.sysmon import Parser, warm
+
+    warm()
+    f = open(args["path"], "rb")  # noqa: SIM115  (closed by run)
+
+    def run():
+        with f:
+            text = f.read(MAX_RESULT_MB << 20).decode("utf-8", "replace")
+        parser = Parser(args["sample"], args.get("skew", 0))
+        return {"events": parser.feed(text), "last": parser.last}
+
+    return run
+
+
 def _archive_list(args):
     from yemu.core import archives
 
@@ -156,6 +171,7 @@ def _capa(args):
 TASKS = {
     "yara_scan": _yara_scan, "static_info": _static_info, "pcap": _pcap, "strace": _strace, "procmon": _procmon,
     "capa": _capa, "ebpf": _ebpf, "archive_list": _archive_list, "archive_extract": _archive_extract,
+    "sysmon": _sysmon,
 }  # fmt: skip
 
 
@@ -166,7 +182,22 @@ def _ebpf_live():
     return lambda request: parser.feed(request["lines"])
 
 
-STREAMS = {"ebpf_live": _ebpf_live}
+def _sysmon_live():
+    from yemu.core.sysmon import Parser, warm
+
+    warm()
+    state: dict = {}
+
+    def handle(request):
+        if "parser" not in state:  # the first request names the sample
+            state["parser"] = Parser(request["sample"], request.get("skew", 0))
+        parser = state["parser"]
+        return {"events": parser.feed(request["xml"]), "last": parser.last}
+
+    return handle
+
+
+STREAMS = {"ebpf_live": _ebpf_live, "sysmon_live": _sysmon_live}
 
 
 def run_inline(task, args):

@@ -13,6 +13,7 @@ import os
 import zipfile
 
 from yemu import paths
+from yemu.core import sysmon
 from yemu.core.vm_backend import POWERSHELL, PROVISION_NETWORK, VM_NAME_RULE, GuestCommandError, VMSpec, valid_vm_name
 from yemu.core.vm_catalog import CATALOG, DONE_MARKER
 from yemu.core.vm_provisioner import VMProvisioner
@@ -44,6 +45,8 @@ Remove-Item C:\yemu-tools\python-embed.zip
 New-NetFirewallRule -DisplayName 'YEMU fake internet' -Direction Inbound -Action Allow `
     -Program C:\yemu-tools\python\python.exe | Out-Null
 & C:\yemu-tools\python\python.exe -c 'import asyncio'; $python = $LASTEXITCODE
+# Sysmon (yemu/core/sysmon.py): each run loads YEMU's configuration again, and installs it if it's missing
+& C:\yemu-tools\Sysmon64.exe -accepteula -i C:\yemu-tools\sysmon.xml 2>&1 | Out-Null
 if ((Test-Path C:\yemu-tools\Procmon64.exe) -and $yara -eq 0 -and $python -eq 0) { 'YEMU_TOOLS_OK' }
 if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'DEFENDER_STILL_ON' }
 """
@@ -72,7 +75,7 @@ def _extract(zip_path, member, dest_dir):
 
 
 async def _setup_windows(backend, vm_name, tools, report, debloat=True):
-    report("Installing Process Monitor and YARA in the Windows guest...")
+    report("Installing Process Monitor, Sysmon and YARA in the Windows guest...")
     await _guest(backend, vm_name, f"New-Item -ItemType Directory -Force {WINDOWS_TOOLS} | Out-Null", POWERSHELL)
     for path in tools:
         if not await backend.inject_file_via_agent(vm_name, path, f"{WINDOWS_TOOLS}\\{os.path.basename(path)}"):
@@ -170,11 +173,14 @@ async def provision_vm(
             provisioner.create_windows_auto_iso, vm_name, backend.name == "libvirt"
         )
         procmon_zip = await asyncio.to_thread(provisioner.download_procmon)
+        sysmon_zip = await asyncio.to_thread(provisioner.download_sysmon)
         yara_zip = await asyncio.to_thread(provisioner.download_yara_windows)
         tools_dir = os.path.join(provisioner.download_dir, "windows-tools")
         os.makedirs(tools_dir, exist_ok=True)
         windows_tools = [
             _extract(procmon_zip, "Procmon64.exe", tools_dir),
+            _extract(sysmon_zip, "Sysmon64.exe", tools_dir),
+            str(sysmon.CONFIG),
             _extract(yara_zip, "yara64.exe", tools_dir),
             await asyncio.to_thread(provisioner.download_vc_redist),
             await asyncio.to_thread(provisioner.download_python_embed),

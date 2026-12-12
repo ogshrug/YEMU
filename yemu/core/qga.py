@@ -144,7 +144,8 @@ class GuestAgent:
     async def exec(self, path, args, poll_interval=1.0, timeout=60):
         """Run a program in the guest; returns (exitcode, stdout, stderr). exitcode is None on timeout."""
         pid = (await self.execute("guest-exec", {"path": path, "arg": list(args), "capture-output": True}))["pid"]
-        waited = 0.0
+        # most commands end in well under a second: ask soon, then less and less often, up to poll_interval
+        waited, delay = 0.0, 0.05
         while waited < timeout:
             status = await self.execute("guest-exec-status", {"pid": pid})
             if status.get("exited"):
@@ -152,8 +153,9 @@ class GuestAgent:
                 err = base64.b64decode(status.get("err-data", "")).decode(errors="replace")
                 # no exitcode: ended by a signal (POSIX) or killed (Windows); not a timeout
                 return status.get("exitcode", -1), out, err
-            await asyncio.sleep(poll_interval)
-            waited += poll_interval
+            await asyncio.sleep(min(delay, poll_interval))
+            waited += min(delay, poll_interval)
+            delay *= 2
         return None, "", ""
 
     async def write_file(self, guest_path, local_path, chunk_size=48 * 1024):

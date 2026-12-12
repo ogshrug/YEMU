@@ -262,7 +262,9 @@ class _Run:
         self.guest_now = ""  # the guest's local time when that was measured (ISO, with its UTC offset)
         self.memory_task = None  # Volatility on the guest's memory dump, running while the run goes on
         self.pipeline_started = 0.0  # loop time the pipeline began: [analysis].timeout counts from here
-        self.live_task = None  # live.follow: the eBPF trace read while the run goes on
+        self.live_task = None  # live.follow: the eBPF trace or the Sysmon log read while the run goes on
+        self.sysmon_from = None  # Windows: the Sysmon record the run starts after (None: no Sysmon)
+        self.sysmon_live_from = None  # ... and the one the live view starts after: the newest at the launch
 
 
 class Orchestrator:
@@ -534,6 +536,7 @@ class Orchestrator:
                 await self._start_fakenet(run)
             await self.bus.publish(run.analysis_id, [("process", 0.1, "INFO", {"msg": "Execution started"})])
             await run.windows.execute(start_sample=not run.run_gui)
+            live.start(self, run)
             watcher = asyncio.create_task(self._watch_connections(run)) if run.fakenet else None
             # no mouse moved for them while the analyst uses the VM
             user = None if run.run_gui else asyncio.create_task(self._simulate_user(run))
@@ -541,6 +544,7 @@ class Orchestrator:
             try:
                 await (interactive.session(self, run, login) if run.run_gui else run.windows.wait_for_exit())
             finally:
+                await live.stop(run)  # the agent is needed for collecting now
                 for task in (watcher, run.relay_task, user, screens):
                     if task:
                         task.cancel()

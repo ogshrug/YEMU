@@ -1,28 +1,36 @@
 """
-Live events from a Linux guest traced with eBPF: about once a second, what the trace gained since the last read
-goes through the guest agent to a long-lived locked-down worker (isolate.Stream), and the processes it shows
-are published on the run's event bus as "live" events while the sample runs.
+Live events while the sample runs: about once a second, what the guest logged since the last read goes through the
+guest agent to a long-lived locked-down worker (isolate.Stream), and the sample's processes, files, registry and
+connections it shows are published on the run's event bus as "live" events.
 
-Live events are a preview: they aren't stored, scored or reported. At the end of the run the whole trace is
-parsed as before, and that is the record. strace guests have no live view (strace's logs are read at the end).
+- Linux guests traced with eBPF: the trace file, by byte offset.
+- Windows guests with Sysmon: the Sysmon event log, by record ID (yemu/core/sysmon.py).
+
+Live events are a preview: they aren't stored, scored or reported. At the end of the run the logs are parsed in
+full as before, and that is the record. strace guests have no live view (strace's logs are read at the end).
 """
 
 import asyncio
 import base64
 import shlex
 
-from yemu.core import isolate
+from yemu.core import isolate, sysmon
 
-POLL = 1.0  # seconds between reads of the trace
-MAX_CHUNK = 256 << 10  # bytes per read; a faster trace is read again at once
+POLL = 1.0  # seconds between reads
+MAX_CHUNK = 256 << 10  # bytes of the eBPF trace per read; a faster trace is read again at once
+SYSMON_BATCH = 200  # Sysmon events per read: a busy guest takes long over each one (ToXml)
 MAX_SHOWN = 100  # processes named in the progress log per run; the live events go on regardless
 q = shlex.quote
 
 
 def start(orch, run):
-    """Follow the run's eBPF trace in the background, if it has one."""
-    if run.tracer == "ebpf" and run.analysis_id:
-        run.live_task = asyncio.create_task(follow(orch, run))
+    """Follow the run's eBPF trace or Sysmon log in the background, if it has one."""
+    if not run.analysis_id:
+        return
+    if run.tracer == "ebpf":
+        run.live_task = asyncio.create_task(follow(orch, run, Ebpf(orch, run)))
+    elif getattr(run, "sysmon_from", None) is not None:
+        run.live_task = asyncio.create_task(follow(orch, run, Sysmon(orch, run)))
 
 
 async def stop(run):
@@ -35,6 +43,45 @@ async def stop(run):
             pass
 
 
+class Ebpf:
+    kind = "ebpf_live"
+
+    def __init__(self, orch, run):
+        self.orch, self.run, self.offset = orch, run, 0
+
+    async def read(self):
+        """(request for the worker or None, whether there's more to read at once)."""
+        data = await read_chunk(self.orch, self.run, self.offset)
+        end = data.rfind(b"\n")
+        if end < 0:
+            return None, False
+        self.offset += end + 1  # a line cut off at the end of the chunk is read whole next time
+        return {"lines": data[: end + 1].decode("utf-8", "replace").splitlines()}, len(data) >= MAX_CHUNK
+
+    def done(self, result):
+        pass
+
+
+class Sysmon:
+    kind = "sysmon_live"
+
+    def __init__(self, orch, run):
+        self.orch, self.run = orch, run
+        self.last = run.sysmon_live_from if run.sysmon_live_from is not None else run.sysmon_from
+
+    async def read(self):
+        out = await self.run.windows.ps(sysmon.query(self.last, SYSMON_BATCH), timeout=30)
+        if "<Event" not in out:
+            return None, False
+        request = {"xml": out, "sample": self.run.guest_sample, "skew": self.run.clock_skew}
+        return request, out.count("</Event>") >= SYSMON_BATCH
+
+    def done(self, result):
+        last = result.get("last")
+        if isinstance(last, int) and last > self.last:
+            self.last = last
+
+
 async def read_chunk(orch, run, offset):
     """The trace's bytes from offset, at most MAX_CHUNK, exactly (base64 keeps the byte count right)."""
     out = await orch._cmd(
@@ -43,46 +90,44 @@ async def read_chunk(orch, run, offset):
     return base64.b64decode(out.strip() or b"", validate=False)
 
 
-async def follow(orch, run, poll=POLL):
+async def follow(orch, run, source, poll=POLL):
     acfg = orch.config["analysis"]
     stream = isolate.Stream(
-        "ebpf_live",
+        source.kind,
         memory_mb=acfg.get("parser_memory_mb", 1024),
         cpu_seconds=acfg["timeout"],
         confine=acfg.get("isolate_parsers", True),
     )
-    offset, shown, warned = 0, 0, False
+    shown, warned = 0, False
     try:
         while True:
             try:
-                data = await read_chunk(orch, run, offset)
+                request, more = await source.read()
             except Exception:  # noqa: BLE001  (a busy or restarting agent: try again next time)
-                data = b""
-            end = data.rfind(b"\n")
-            if end >= 0:
-                offset += end + 1  # a line cut off at the end of the chunk is read whole next time
-                lines = data[: end + 1].decode("utf-8", "replace").splitlines()
+                request, more = None, False
+            if request is not None:
                 try:
-                    result = await stream.feed({"lines": lines})
+                    result = await stream.feed(request)
                 except isolate.ParserError as error:
                     if not warned:
                         orch._notify_ui(f"Live view: {error}; the report will still have everything.", "WARN")
                         warned = True
                     if stream.started > stream.restarts:  # the worker keeps failing: no more live view
                         return
-                    await asyncio.sleep(poll)
-                    continue
-                events = result.get("events", [])
+                    result, more = {}, False
+                source.done(result)
+                events = [e for e in result.get("events", []) if isinstance(e, dict)]
                 await orch.bus.publish(run.analysis_id, [("live", e.get("timestamp", 0), "INFO", e) for e in events])
                 for e in events:
-                    if e.get("action") != "execute" or shown > MAX_SHOWN:
+                    if e.get("type") != "process" or e.get("action") != "execute" or shown > MAX_SHOWN:
                         continue
                     shown += 1
                     if shown > MAX_SHOWN:
                         orch._notify_ui("Live: more processes are starting; the report will list them all.")
                     else:
-                        orch._notify_ui(f"Live: {e['process_name']} started (PID {e['pid']}): {e['cmdline'][:200]}")
-            if len(data) < MAX_CHUNK:
+                        name, pid, cmdline = e.get("process_name", "?"), e.get("pid", "?"), str(e.get("cmdline", ""))
+                        orch._notify_ui(f"Live: {name} started (PID {pid}): {cmdline[:200]}")
+            if not more:
                 await asyncio.sleep(poll)
     finally:
         await stream.close()

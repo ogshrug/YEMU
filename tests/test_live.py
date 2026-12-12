@@ -127,6 +127,6 @@ async def test_the_live_view_stops_when_its_worker_keeps_failing(monkeypatch):
 
     guest._cmd = counting
     monkeypatch.setattr(isolate.Stream, "feed", failing_feed)
-    await asyncio.wait_for(live.follow(guest, run, poll=0.01), 5)  # returns: no endless loop
+    await asyncio.wait_for(live.follow(guest, run, live.Ebpf(guest, run), poll=0.01), 5)  # returns: no endless loop
     assert len(reads) == 4  # three restarts, then it gives up
     assert sum(m.startswith("Live view:") for m in guest.messages) == 1
