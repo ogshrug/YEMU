@@ -174,31 +174,69 @@ def run(task, args, *, timeout=300, memory_mb=2048):
         raise ValueError(task)
     # the request goes over stdin, never to disk: it can hold an archive password the analyst typed
     request = json.dumps({"task": task, "args": args, "memory_mb": memory_mb, "cpu_seconds": timeout}).encode()
-    with tempfile.TemporaryDirectory(prefix="yemu-parse-") as d:
+    d = tempfile.mkdtemp(prefix="yemu-parse-")
+    try:
         result = Path(d) / "result.json"
         result.touch()
+        worker = subprocess.Popen(
+            [*_worker_command(), "-", str(result)],
+            cwd=d,  # `python -m` puts the working folder on sys.path: an empty one
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=sys.platform != "win32",
+            **NO_WINDOW,
+        )
         try:
-            proc = subprocess.run(
-                [*_worker_command(), "-", str(result)],
-                cwd=d,  # `python -m` puts the working folder on sys.path: an empty one
-                input=request,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=timeout,
-                **NO_WINDOW,
-            )
+            worker.communicate(request, timeout=timeout)
         except subprocess.TimeoutExpired:
+            _kill_tree(worker)
             raise ParserError(f"{task}: the parser took longer than {timeout} s and was stopped") from None
         if result.stat().st_size > MAX_RESULT_MB << 20:
             raise ParserError(f"{task}: the parser's result is larger than {MAX_RESULT_MB} MB")
         try:
             reply = json.loads(result.read_text(encoding="utf-8"))
         except ValueError:
-            raise ParserError(f"{task}: the parser stopped (exit code {proc.returncode}) without a result") from None
+            raise ParserError(f"{task}: the parser stopped (exit code {worker.returncode}) without a result") from None
+    finally:
+        _remove(d)
     if not isinstance(reply, dict) or not reply.get("ok"):
         error = reply.get("error") if isinstance(reply, dict) else None
         raise ParserError(f"{task}: {error or 'the parser failed'}")
     return reply.get("result"), reply.get("lockdown", [])
+
+
+def _kill_tree(worker):
+    """Stop a timed-out worker and everything it started, and wait for it. On Windows a venv's python.exe is a
+    launcher that runs the real interpreter as its child: killing only the launcher left the worker running (and
+    holding its files open). On POSIX the worker leads its own session."""
+    if sys.platform == "win32":
+        subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(worker.pid)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, **NO_WINDOW,
+        )  # fmt: skip
+    else:
+        import signal
+
+        try:
+            os.killpg(worker.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    worker.kill()
+    worker.wait()
+
+
+def _remove(folder):
+    """Delete a worker's folder. Windows can hold a just-killed process's files for a moment; a folder that still
+    won't go is left in the temp folder rather than replacing the real error."""
+    import shutil
+    import time
+
+    for _ in range(20):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not os.path.exists(folder):
+            return
+        time.sleep(0.25)
 
 
 def label_low(path):
@@ -244,12 +282,7 @@ def run_program(argv, *, workdir, timeout, memory_mb=4096, env=None, network=Tru
     try:
         worker.communicate(request, timeout=timeout + 30)
     except subprocess.TimeoutExpired:
-        if sys.platform != "win32":
-            import signal
-
-            os.killpg(worker.pid, signal.SIGKILL)  # the program too: it shares the worker's session
-        worker.kill()  # on Windows the job takes the program with it
-        worker.wait()
+        _kill_tree(worker)  # the program too
         raise ParserError(f"{Path(argv[0]).name} took longer than {timeout} s and was stopped") from None
     try:
         reply = json.loads(result.read_text(encoding="utf-8"))
