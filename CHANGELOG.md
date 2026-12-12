@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.36 (2026-12-13)
 
 - Volatility 3 now comes with YEMU: the Windows installer, the portable zip and the Linux bundle include it, and it's a regular dependency of the Python package (`yemu[memory]` still works but adds nothing). Its license (VSL 1.0) ships with it; see NOTICE.
 
