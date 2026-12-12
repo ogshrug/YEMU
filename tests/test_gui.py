@@ -424,17 +424,26 @@ def test_create_vm_dialog_offers_debloat_only_for_windows(gui):
     dialog.deleteLater()
 
 
-def test_analyze_page_asks_about_a_hard_coded_address(gui):
+def test_a_hard_coded_address_is_asked_in_a_popup_on_any_page(gui):
     app, ctx, win = gui
     page = win.pages["analyze"]
+    win.show_page("history")  # the question still comes up
+    dialog = page.ask_dialog
     question = {"text": "x.exe is connecting to 45.33.32.156:4444.", "choices": ["fake", "fail"]}
     future = ctx.runner.submit(page._ask(question))
-    assert pump(app, lambda: not page.ask_card.isHidden())
-    assert "45.33.32.156:4444" in page.ask_text.text()
-    assert page.ask_buttons["real"].isHidden() and not page.ask_buttons["fake"].isHidden()
-    page.ask_buttons["fake"].click()
+    assert pump(app, dialog.isVisible)
+    assert dialog.isWindow() and "45.33.32.156:4444" in dialog.text.text()
+    assert "60 s" in dialog.countdown.text()
+    assert dialog.buttons["real"].isHidden() and not dialog.buttons["fake"].isHidden()
+    dialog.buttons["fake"].click()
     assert future.result(timeout=10) == "fake"
-    assert pump(app, lambda: page.ask_card.isHidden())
+    assert pump(app, lambda: not dialog.isVisible())
+    # closing the window lets the connection fail
+    future = ctx.runner.submit(page._ask(question))
+    assert pump(app, dialog.isVisible)
+    dialog.reject()
+    assert future.result(timeout=10) == "fail"
+    assert pump(app, lambda: not dialog.isVisible())
 
 
 def test_switching_pages_in_code_moves_the_sidebar_too(gui):

@@ -19,18 +19,20 @@ REG_DATA = re.compile(r"Data: (.*)$")
 HIDDEN_ATTR = re.compile(r"FileAttributes: ([A-Z]*[HS][A-Z]*)\b")
 
 
-def _epoch(time_of_day, day):
+def _epoch(time_of_day, day, skew=0.0):
     m = TIME.match(time_of_day or "")
     if not m:
         return 0.0
     h, mi, s, frac, ampm = m.groups()
     h = int(h) % 12 + (12 if (ampm or "").upper() == "PM" else 0) if ampm else int(h)
-    stamp = datetime(day.year, day.month, day.day, h, int(mi), int(s)).timestamp()
+    # the guest's local time (day carries its UTC offset when known), moved back by how far its clock is ahead
+    stamp = datetime(day.year, day.month, day.day, h, int(mi), int(s), tzinfo=day.tzinfo).timestamp() - skew
     return stamp + float(f"0.{frac}") if frac else stamp
 
 
-def parse_procmon_csv(lines, sample_path, day=None):
-    """lines: the CSV text, line by line; sample_path: the sample's path in the guest; day: the run's date."""
+def parse_procmon_csv(lines, sample_path, day=None, skew=0.0):
+    """lines: the CSV text, line by line; sample_path: the sample's path in the guest; day: the run's date in the
+    guest; skew: seconds the guest's clock is ahead of the host's."""
     day = day or datetime.now()
     needle = sample_path.lower()
     procs: dict[str, dict] = {}  # pid -> process_name, exe_path, cmdline, ppid (sample tree only)
@@ -53,7 +55,7 @@ def parse_procmon_csv(lines, sample_path, day=None):
             "process_name": name,
             "exe_path": image or "[unreadable]",
             "cmdline": proc["cmdline"],
-            "timestamp": _epoch(row.get("Time of Day", ""), day),
+            "timestamp": _epoch(row.get("Time of Day", ""), day, skew),
             "syscall": row.get("Operation", ""),
             "raw": f"{row.get('Operation', '')} {image}"[:400],
         }
@@ -84,7 +86,7 @@ def parse_procmon_csv(lines, sample_path, day=None):
             "process_name": proc.get("process_name") or row.get("Process Name", ""),
             "exe_path": proc.get("exe_path", "") or "[unreadable]",
             "cmdline": proc.get("cmdline", ""),
-            "timestamp": _epoch(row.get("Time of Day", ""), day),
+            "timestamp": _epoch(row.get("Time of Day", ""), day, skew),
             "syscall": op,
             "raw": f"{op} {path} {detail}"[:400],
         }

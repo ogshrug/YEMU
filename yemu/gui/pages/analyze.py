@@ -2,12 +2,13 @@ import asyncio
 import hashlib
 import os
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFormLayout,
     QGridLayout,
@@ -20,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from yemu.core import archives, url_fetch
-from yemu.core.orchestrator import ASK_CHOICES, Orchestrator
+from yemu.core.orchestrator import ASK_CHOICES, ASK_TIMEOUT, Orchestrator
 from yemu.gui.widgets import (
     DropZone,
     LogView,
@@ -35,6 +36,62 @@ from yemu.gui.widgets import (
     label,
     page_header,
 )
+
+
+class AskDialog(QDialog):
+    """What should a connection to a hard-coded address reach? Shown over every page; closing it lets it fail."""
+
+    answered = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("YEMU: connection from the sample")
+        self.setMinimumWidth(480)
+        self.setModal(False)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setSpacing(12)
+        lay.addWidget(label("The sample is reaching for the internet", "SectionTitle"))
+        self.text = label("", wrap=True, selectable=True)
+        lay.addWidget(self.text)
+        self.countdown = label("", "Muted")
+        lay.addWidget(self.countdown)
+        row = QHBoxLayout()
+        self.buttons = {}
+        for key, text in ASK_CHOICES.items():
+            b = button(text, "fakenet" if key == "fake" else None, "Primary" if key == "fake" else None)
+            b.clicked.connect(lambda _=False, k=key: self.answered.emit(k))
+            row.addWidget(b)
+            self.buttons[key] = b
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.timer = QTimer(self)
+        self.timer.setInterval(1000)
+        self.timer.timeout.connect(self._tick)
+        self.left = 0
+
+    def ask(self, question):
+        self.text.setText(question["text"] + " What should it reach?")
+        for key, b in self.buttons.items():
+            b.setVisible(key in question["choices"])
+        self.left = ASK_TIMEOUT
+        self._tick(step=0)
+        self.timer.start()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _tick(self, step=1):
+        self.left = max(0, self.left - step)
+        self.countdown.setText(f"Left to fail in {self.left} s if you don't answer.")
+
+    def close_quietly(self):
+        self.timer.stop()
+        self.hide()
+
+    def reject(self):  # Esc or the window's close button
+        self.answered.emit("fail")
+
 
 # (key, title, message prefixes that start the stage)
 STAGES = [
@@ -223,23 +280,11 @@ class AnalyzePage(QWidget):
         pl.addWidget(self.tracker)
         right.addWidget(prog)
 
-        # a question from the running analysis (a hard-coded address the sample is connecting to)
-        self.ask_card, al = card()
-        al.addWidget(label("The sample is reaching for the internet", "SectionTitle"))
-        self.ask_text = label("", wrap=True)
-        al.addWidget(self.ask_text)
-        ask_row = QHBoxLayout()
-        self.ask_buttons = {}
-        for key, text in ASK_CHOICES.items():
-            b = button(text, "fakenet" if key == "fake" else None, "Primary" if key == "fake" else None)
-            b.clicked.connect(lambda _=False, k=key: self._answer(k))
-            ask_row.addWidget(b)
-            self.ask_buttons[key] = b
-        ask_row.addStretch(1)
-        al.addLayout(ask_row)
-        self.ask_card.hide()
+        # a question from the running analysis (a hard-coded address the sample is connecting to): a window of its
+        # own, so it shows whichever page is open
+        self.ask_dialog = AskDialog(self)
+        self.ask_dialog.answered.connect(self._answer)
         self._reply = None
-        right.addWidget(self.ask_card)
 
         self.result_card, rl = card(horizontal=True)
         self.gauge = ScoreGauge(96)
@@ -555,15 +600,12 @@ class AnalyzePage(QWidget):
 
     def _show_question(self, question, reply):
         self._reply = reply
-        self.ask_text.setText(question["text"] + " What should it reach?")
-        for key, b in self.ask_buttons.items():
-            b.setVisible(key in question["choices"])
-        self.ask_card.show()
+        self.ask_dialog.ask(question)
         QApplication.alert(self.window())
 
     def _clear_question(self):
         self._reply = None
-        self.ask_card.hide()
+        self.ask_dialog.close_quietly()
 
     def _answer(self, choice):
         if self._reply:

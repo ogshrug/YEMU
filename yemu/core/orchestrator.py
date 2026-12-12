@@ -171,6 +171,7 @@ def _read_trace_archive(path):
 # what the desktop app can answer when a sample connects to an address it didn't look up
 ASK_CHOICES = {"fake": "Fake answer", "real": "Real internet via proxy", "fail": "Let it fail"}
 ASK_TIMEOUT = 60
+CLOCK_SLACK = 5  # seconds of guest clock drift that aren't corrected
 
 
 def fake_ips(fcfg):
@@ -251,6 +252,8 @@ class _Run:
         self.relay = None  # Windows on QEMU with [fakenet].relay_proxy: the host side of the real-internet relay
         self.relay_task = None
         self.asked_hint = False
+        self.clock_skew = 0.0  # seconds the guest's clock is ahead of the host's; its own log times are moved back
+        self.guest_now = ""  # the guest's local time when that was measured (ISO, with its UTC offset)
 
 
 class Orchestrator:
@@ -518,6 +521,7 @@ class Orchestrator:
             run.keep_vm = True
             await self.db.update_analysis(run.analysis_id, verdict="manual", yara_matches=run.static_matches)
             return
+        await self._guest_clock(run)
         if run.windows:
             if run.run_pcap and not run.host_pcap:
                 self._notify_ui("Packet capture on Windows guests needs the QEMU backend; skipping it.", "WARN")
@@ -590,6 +594,25 @@ class Orchestrator:
         # after the wait, so unpacked or injected code is in memory; long-lived processes are what's left
         await self._memory_scan(run)
         await self._collect(run)
+
+    async def _guest_clock(self, run):
+        """How far the guest's clock is off: the fake internet and Procmon log in guest time, and a Windows guest
+        reads the hardware clock as local time, hours off from the host's records (firewall, PCAP)."""
+        try:
+            before = time.time()
+            if run.windows:
+                out = await run.windows.ps("Get-Date -Format 'yyyy-MM-ddTHH:mm:ss.fffzzz'")
+                run.guest_now = out.strip().splitlines()[-1]
+                guest = datetime.fromisoformat(run.guest_now).timestamp()
+            else:
+                guest = float((await self._cmd(run, "date +%s.%N")).strip().splitlines()[-1])
+            skew = guest - (before + time.time()) / 2
+        except (GuestCommandError, ValueError, IndexError) as e:
+            self.logger.info(f"Could not read the guest's clock: {e}")
+            return
+        if abs(skew) > CLOCK_SLACK:  # less is the command's own round trip
+            run.clock_skew = skew
+            self.logger.info(f"The guest's clock is {skew:+.0f} s off the host's; its log times are corrected")
 
     async def _prepare_vm(self, run):
         vm = self.vm_manager
@@ -986,6 +1009,9 @@ class Orchestrator:
             return
         with open(local, encoding="utf-8", errors="replace") as f:
             rows = [json.loads(line) for line in f if line.startswith("{")]
+        for r in rows:
+            if isinstance(r, dict) and isinstance(r.get("time"), (int, float)) and r["time"]:
+                r["time"] -= run.clock_skew
         run.fakenet_rows = [dict(r) for r in rows if isinstance(r, dict)]
         events = [("network", r.pop("time", 0), "INFO", {"action": r.pop("kind", "tcp"), **r, "source": "fakenet"})
                   for r in rows]  # fmt: skip

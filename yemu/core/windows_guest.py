@@ -377,6 +377,12 @@ class WindowsGuest:
             raise RuntimeError("could not copy the Procmon log out of the guest")
 
         run.events = await orch._parse(
-            "procmon", {"zip": local, "sample": run.guest_sample, "day": datetime.now().isoformat()}
+            "procmon",
+            {
+                "zip": local,
+                "sample": run.guest_sample,
+                "day": run.guest_now or datetime.now().isoformat(),
+                "skew": run.clock_skew,
+            },
         )
         await orch._disk_diff(run)
