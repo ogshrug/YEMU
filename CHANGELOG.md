@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.43 (2026-12-13)
 
 - The report has a process graph: processes, the files they dropped and the hosts they reached, with arrows for spawn, injection, file drop, running a dropped file, and connections. Click a node to see that process's events, or the events that mention that file or host. Graphs over 400 nodes say how many aren't drawn.
 
