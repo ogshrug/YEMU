@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A parser worker that runs past its time limit is now stopped with every process it started, and its timeout error is reported. On Windows, in a pip or source install (where a venv's `python.exe` is a launcher for the real interpreter), only the launcher was killed: the worker kept running and holding its files, and deleting its temp folder then failed with a `PermissionError` that hid the timeout.
 - Tests: the capa worker test analyses a 129-byte ELF instead of the Python executable, which on Linux (an 8 MB binary) took capa over 10 minutes. It now takes seconds on both systems.
 
 ## 0.9.34 (2026-12-12)

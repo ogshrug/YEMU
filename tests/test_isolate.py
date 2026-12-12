@@ -122,6 +122,50 @@ def test_worker_failures_become_parser_errors(tmp_path, monkeypatch):
         isolate.run("pcap", {"path": "x"})
 
 
+HOLDER = textwrap.dedent(
+    """
+    import subprocess, sys, time
+    # like a venv's python.exe on Windows: the real worker is a child, and it holds the result file open
+    child = subprocess.Popen([sys.executable, "-c", HOLD, sys.argv[2], PIDS])
+    time.sleep(60)
+    """
+)
+HOLD = "import os, sys, time; f = open(sys.argv[1], 'a'); "
+HOLD += "open(sys.argv[2], 'w').write(str(os.getpid())); time.sleep(60)"
+
+
+def _alive(pid):
+    if sys.platform == "win32":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def test_a_timed_out_worker_is_stopped_with_everything_it_started(tmp_path, monkeypatch):
+    import tempfile
+    import time
+
+    pids = tmp_path / "pid"
+    script = f"HOLD = {HOLD!r}\nPIDS = {str(pids)!r}\n{HOLDER}"
+    monkeypatch.setattr(isolate, "_worker_command", lambda: [sys.executable, "-c", script])
+    folders = []
+    real_mkdtemp = tempfile.mkdtemp
+    monkeypatch.setattr(tempfile, "mkdtemp", lambda *a, **kw: folders.append(real_mkdtemp(*a, **kw)) or folders[-1])
+    deadline = time.time() + 30
+    with pytest.raises(isolate.ParserError, match="longer than 3 s"):  # not a PermissionError from the cleanup
+        isolate.run("pcap", {"path": "x"}, timeout=3)
+    assert pids.exists(), "the child never started"
+    child = int(pids.read_text())
+    while _alive(child) and time.time() < deadline:
+        time.sleep(0.2)
+    assert not _alive(child)
+    assert not os.path.exists(folders[0])
+
+
 def test_frozen_builds_run_the_console_executable(monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(
