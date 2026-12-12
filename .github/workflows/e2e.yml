@@ -60,8 +60,19 @@ jobs:
       - name: Detonate
         run: |
           $RUN ".venv/bin/yemu analyze tests/e2e/dropper.sh --backend ${{ matrix.backend }} --vm e2e --json" \
-            > result.json || [ $? -eq 3 ]  # 3: the malicious verdict this sample should get
+            > result.json 2> progress.log || [ $? -eq 3 ]  # 3: the malicious verdict this sample should get
+          cat progress.log
           .venv/bin/python tests/e2e/check.py < result.json
+      - name: Detonate with a cold boot (the time to compare)
+        if: matrix.backend == 'qemu'
+        run: |
+          # the same VM, its memory snapshot ignored: the disk is reverted and the guest boots, as before 0.9.41
+          printf '[qemu]\nmemory_snapshots = false\n' > "$(.venv/bin/python -c 'from yemu import paths; print(paths.config_file())')"
+          $RUN ".venv/bin/yemu analyze tests/e2e/dropper.sh --backend qemu --vm e2e --json" \
+            > cold.json 2> cold.log || [ $? -eq 3 ]
+          .venv/bin/python tests/e2e/check.py < cold.json
+          echo "memory snapshot: $(grep -o 'The sample started.*' progress.log)"
+          echo "cold boot:       $(grep -o 'The sample started.*' cold.log)"
       - name: Delete the VM
         if: always()
         run: $RUN ".venv/bin/yemu vm delete e2e --yes --backend ${{ matrix.backend }}" || true
