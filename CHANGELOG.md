@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.27 (2026-12-12)
 
 ### Documentation
 - README: the module table now covers Windows guests, the fake internet and relay, threat intelligence and hash lookups, and the locked-down parser. The Report and Settings pages are described as they are now (Why this verdict, Capabilities tab, Defender, threat intelligence, hash lookups). The Safety section no longer points at the removed `prepare_vm.sh`. The project layout lists `guest/`, the GUI assets and the Fake internet page.
