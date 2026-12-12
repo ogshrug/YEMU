@@ -1,5 +1,6 @@
 import io
 import json
+import struct
 import sys
 import zipfile
 
@@ -25,6 +26,19 @@ RULE = """rule:
       - format: pe
       - format: elf
 """
+
+
+def tiny_elf(path):
+    """A 129-byte x86-64 ELF that exits. capa takes seconds on it; on sys.executable it took over 9 minutes on
+    Linux, where python3 is an 8 MB binary with libpython built in and capa analyses every function."""
+    code = bytes.fromhex("b83c00000031ff0f05")  # mov eax, 60 (exit); xor edi, edi; syscall
+    base, ehdr, phdr = 0x400000, 64, 56
+    header = b"\x7fELF" + bytes([2, 1, 1, 0]) + bytes(8)
+    header += struct.pack("<HHIQQQIHHHHHH", 2, 0x3E, 1, base + ehdr + phdr, ehdr, 0, 0, ehdr, phdr, 1, 0, 0, 0)
+    size = ehdr + phdr + len(code)
+    path.write_bytes(header + struct.pack("<IIQQQQQQ", 1, 5, 0, base, base, size, size, 0x1000) + code)
+    return path
+
 
 CAPA = {
     "capabilities": [
@@ -118,8 +132,8 @@ def test_capa_runs_in_the_locked_down_worker(tmp_path):
     rules = tmp_path / "rules"
     rules.mkdir()
     (rules / "format.yml").write_text(RULE, encoding="utf-8")
-    args = {"rules": str(rules), "cache": str(tmp_path / "cache"), "target": sys.executable}
-    result, lockdown = isolate.run("capa", args, timeout=600, memory_mb=4096)
+    args = {"rules": str(rules), "cache": str(tmp_path / "cache"), "target": str(tiny_elf(tmp_path / "tiny"))}
+    result, lockdown = isolate.run("capa", args, timeout=120, memory_mb=4096)
     assert lockdown  # the worker really was locked down (on Linux: no new files after loading)
     assert [c["name"] for c in result["capabilities"]] == ["test executable format"]
     assert capa_scan.techniques(result)[0]["id"] == "T1129"

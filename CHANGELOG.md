@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Tests: the capa worker test analyses a 129-byte ELF instead of the Python executable, which on Linux (an 8 MB binary) took capa over 10 minutes. It now takes seconds on both systems.
+
 ## 0.9.34 (2026-12-12)
 
 ### Memory forensics
