@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.39 (2026-12-13)
 
 - Live events from Linux guests traced with eBPF: about once a second YEMU reads what the trace gained and shows each new process in the progress log as it starts (`Live: curl started (PID 1234): ...`), within a second or two. They're published on the event bus as `live` events for live views. They're a preview: not stored, scored or reported. The full trace is still parsed at the end, and that's what the report and score use, so they're unchanged. strace guests stay end-of-run only.
 - The chunks are parsed by one long-lived worker per run, with the parser worker's limits and lockdown. If it crashes, a new one starts, up to three times; after that the live view stops and the run goes on.
