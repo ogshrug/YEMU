@@ -237,3 +237,17 @@ async def test_memory_forensics_reach_the_report(tmp_path, monkeypatch):
     assert any("Memory forensics: 2 processes" in m for m in messages)
     assert any("outside the kernel" in f["text"] for f in report["findings"])
     assert report["score"] >= 60
+
+
+def test_a_read_only_dump_is_still_deleted(tmp_path):
+    import os
+    import stat
+
+    folder = tmp_path / "7-memory"
+    (folder / "work").mkdir(parents=True)
+    dump = folder / memory_forensics.DUMP_NAME
+    dump.write_bytes(b"\0" * 4096)
+    os.chmod(dump, stat.S_IREAD)  # what QEMU's dump-guest-memory creates; read-only attribute on Windows
+    memory_forensics.remove(folder)
+    assert not folder.exists()
+    memory_forensics.remove(folder)  # gone already: no error

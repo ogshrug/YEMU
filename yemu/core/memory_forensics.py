@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -70,6 +71,23 @@ MAX_ROWS = 300  # per list in the report: processes, sockets, injected regions
 
 class ForensicsError(RuntimeError):
     pass
+
+
+def remove(folder):
+    """Deletes a dump folder. QEMU creates the dump owner-read-only, which on Windows is the read-only attribute:
+    plain rmtree can't delete it there, and each run would leave the guest's RAM on disk."""
+
+    def writable(func, path, _):
+        try:
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+            func(path)
+        except OSError:
+            pass
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(folder, onexc=writable)
+    else:
+        shutil.rmtree(folder, onerror=writable)  # onexc is 3.12+
 
 
 def volatility_command(mcfg):
