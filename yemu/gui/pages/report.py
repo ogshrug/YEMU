@@ -28,9 +28,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from yemu.core import similarity
+from yemu.core import process_graph, similarity
 from yemu.core.report_model import archive_text, build_report, static_rows, url_text
 from yemu.gui import theme
+from yemu.gui.graph_view import ProcessGraphView
 from yemu.gui.widgets import (
     MessageBox,
     PathLabel,
@@ -54,17 +55,21 @@ class _EventFilter(QSortFilterProxyModel):
         super().__init__()
         self.text = ""
         self.type = ""
+        self.pid = ""  # the Behaviour tab: only this process's events (a click in the graph)
 
-    def set_filter(self, text, event_type):
+    def set_filter(self, text, event_type, pid=""):
         def apply():
             self.text = text.lower()
             self.type = event_type
+            self.pid = pid
 
         change_filter(self, apply)
 
     def filterAcceptsRow(self, row, parent):
         m = self.sourceModel()
         if self.type and m.index(row, 1, parent).data() != self.type:
+            return False
+        if self.pid and m.index(row, 2, parent).data() != self.pid:
             return False
         if not self.text:
             return True
@@ -358,6 +363,25 @@ class ReportPage(QWidget):
         ovl.addWidget(self.errors)
         self.tabs.addTab(ov, "Overview")
 
+        # Graph: processes, what they dropped and reached; a click shows that node's events
+        gw = QWidget()
+        gl = QVBoxLayout(gw)
+        gl.setContentsMargins(12, 12, 12, 12)
+        gl.addWidget(
+            label(
+                "Arrows: grey spawned, red injected or ran a dropped file, amber (dashed) dropped a file, blue "
+                "(dashed) connected. Click a node to see its events; drag to move around.",
+                "Muted",
+                wrap=True,
+            )
+        )
+        self.graph = ProcessGraphView(theme.colors(ctx.config["ui"]["theme"]))
+        self.graph.node_clicked.connect(self._graph_clicked)
+        gl.addWidget(self.graph, 1)
+        self.graph_note = label("", "Muted")
+        gl.addWidget(self.graph_note)
+        self.tabs.addTab(gw, "Graph")
+
         # YARA
         self.yara_tree = QTreeWidget()
         self.yara_tree.setHeaderLabels(["Rule / string", "Source", "Details"])
@@ -398,6 +422,11 @@ class ReportPage(QWidget):
         self.b_type = QComboBox()
         self.b_type.addItems(["All types", "process", "file", "registry", "network"])
         bar.addWidget(self.b_search, 1)
+        self.b_pid = button("")
+        self.b_pid.setToolTip("Show every process's events again")
+        self.b_pid.clicked.connect(lambda: self._show_pid(""))
+        self.b_pid.hide()
+        bar.addWidget(self.b_pid)
         bar.addWidget(self.b_type)
         bl.addLayout(bar)
         self.b_model, self.b_proxy, self.b_view = _table(["Time", "Type", "PID", "Process", "Event"], 4)
@@ -501,6 +530,9 @@ class ReportPage(QWidget):
         self.yara_tree.clear()
         self.static_tree.clear()
         self.b_model.set_rows([])
+        self._show_pid("")
+        self.graph.set_graph({"nodes": [], "edges": [], "truncated": 0})
+        self.graph_note.setText("")
         self.f_model.set_rows([])
         self.n_model.set_rows([])
         self.s_model.set_rows([])
@@ -547,6 +579,14 @@ class ReportPage(QWidget):
         self.s_net.set_value(len(r["iocs"]))
 
         self._fill_process_tree(r["processes"])
+        graph = process_graph.build([{**e["details"], "type": e["type"]} for e in r["behaviour"]])
+        self.graph.colors = theme.colors(self.ctx.config["ui"]["theme"])
+        self.graph.set_graph(graph)
+        self.graph_note.setText(
+            f"{graph['truncated']:,} more processes, files and hosts aren't drawn; the tabs list them."
+            if graph["truncated"]
+            else ""
+        )
         self._fill_findings(r)
         self._fill_static(r["static"])
         self._fill_capa(r["capa"])
@@ -842,7 +882,23 @@ class ReportPage(QWidget):
 
     def _filter_behaviour(self):
         t = self.b_type.currentText()
-        self.b_proxy.set_filter(self.b_search.text(), "" if t.startswith("All") else t)
+        self.b_proxy.set_filter(self.b_search.text(), "" if t.startswith("All") else t, self.b_proxy.pid)
+
+    def _show_pid(self, pid):
+        self.b_pid.setText(f"PID {pid} only" if pid else "")
+        self.b_pid.setVisible(bool(pid))
+        t = self.b_type.currentText()
+        self.b_proxy.set_filter(self.b_search.text(), "" if t.startswith("All") else t, pid)
+
+    def _graph_clicked(self, kind, value):
+        """A process: its events only; a file or host: events that mention it."""
+        if kind == "process":
+            self.b_search.clear()
+            self._show_pid(value)
+        else:
+            self._show_pid("")
+            self.b_search.setText(value)
+        self.tabs.setCurrentIndex(self.tabs.indexOf(self.b_view.parentWidget()))
 
     # --- export ---
     def _export_action(self, action):

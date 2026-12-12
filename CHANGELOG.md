@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The report has a process graph: processes, the files they dropped and the hosts they reached, with arrows for spawn, injection, file drop, running a dropped file, and connections. Click a node to see that process's events, or the events that mention that file or host. Graphs over 400 nodes say how many aren't drawn.
+
 ## 0.9.42 (2026-12-13)
 
 - The Analyze page shows the running analysis live: process tree, network connections, file and registry changes, detections and the score so far. Reads are hidden unless **Show reads** is ticked. Guest text is shown as plain text, and each table shows at most 5,000 rows.
