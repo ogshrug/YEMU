@@ -121,6 +121,10 @@ def _qemu_alive(pid):
         return True
 
 
+# QEMU's own console window; see build_command
+CONSOLE_WINDOW = "sdl" if os.name == "nt" else "gtk"
+
+
 def _free_vnc_display():
     for display in range(100, 1000):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -376,8 +380,10 @@ class QemuBackend(VMBackend):
         # an absolute pointer, so the mouse lines up with the guest desktop in a window or a VNC viewer
         cmd += ["-device", "qemu-xhci", "-device", "usb-tablet"]
         if state.get("display"):
-            # a window of QEMU's own: works without a VNC viewer, and closing it powers the VM off
-            cmd += ["-display", "gtk"]
+            # a window of QEMU's own: works without a VNC viewer, and closing it powers the VM off. SDL on Windows:
+            # with the GTK window, an interactive session's Ubuntu guest froze about a minute after boot under WHPX
+            # (QMP and the agent stopped answering) in three runs of three; with SDL, or none, it never did.
+            cmd += ["-display", CONSOLE_WINDOW]
         return cmd + self.extra_args
 
     # --- inventory ---

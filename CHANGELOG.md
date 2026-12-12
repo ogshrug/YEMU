@@ -6,6 +6,7 @@
 - The Analyze page shows the time left, **Add time** (two more minutes) and **Stop and report**. `[analysis].timeout` stays the ceiling. The mouse isn't moved for you during a session.
 - On Linux the eBPF tracer follows every process started during the session. Scored: the processes that run or open the sample, or a file it dropped, and what they start. Your other activity is kept in the report as manual activity, unscored. On Windows, the processes whose command line names the sample, as in an automatic run.
 - The VM is powered off when the session ends, like after any run.
+- On Windows hosts the VM's console window is QEMU's SDL window instead of its GTK one. With the GTK window, an interactive session's Ubuntu guest froze about a minute after boot under WHPX, in each of three runs; with SDL it didn't.
 
 ## 0.9.37 (2026-12-13)
 
