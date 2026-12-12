@@ -18,7 +18,7 @@ Run these before opening a PR. CI runs the same checks on Ubuntu and Windows.
 ```bash
 ruff check yemu tests
 ruff format --check yemu tests
-mypy
+mypy --platform linux && mypy --platform win32   # CI type-checks for both
 pytest -q            # GUI tests run off-screen; set QT_QPA_PLATFORM=offscreen if you have no display
 PYTHONPATH=. python scripts/benchmark.py [--rules DIR]   # timings for rule loading, a mock analysis and a large report
 ```

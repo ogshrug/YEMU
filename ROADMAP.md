@@ -1,6 +1,6 @@
 # YEMU roadmap
 
-Planned work after 0.6.0, in priority order. Tick items off as they land and move them to the [changelog](CHANGELOG.md).
+Planned work, in priority order (sections 1–4 date from 0.6.0; section 5 is the next round, from 0.9.26). Tick items off as they land and move them to the [changelog](CHANGELOG.md).
 
 ## 1. Close verification gaps
 
@@ -36,3 +36,12 @@ Planned work after 0.6.0, in priority order. Tick items off as they land and mov
 - [x] **Parallel analyses.** A job queue plus linked-clone VMs (qcow2 overlays on one baseline), so several samples run at once. (QEMU: clones per slot, `[analysis].parallel`, `yemu analyze --jobs`)
 - [x] **Export and sharing.** HTML reports, plus STIX 2.1 and MISP export of IOCs and findings. (0.9.12: `yemu export`, report page Export menu)
 - [x] **Optional online enrichment.** VirusTotal and MalwareBazaar hash lookups, off by default, with API keys stored in config. (abuse.ch's network lists are already matched offline, see section 3.) (0.9.20: `[enrichment]`, Settings → Online hash lookups)
+
+## 5. Next round
+
+- [ ] **Password-protected archives.** Submit a zip (or 7z) the way malware is usually shared, with the password `infected` tried by default. It's unpacked on the host inside the locked-down parser process, with limits on size, file count and nesting, and you pick which file inside it to run, so a sample never has to be unpacked by hand on the analyst's machine.
+- [ ] **Screenshots of the guest.** A frame of the guest's screen every few seconds while the sample runs (QEMU's `screendump`), shown in the report as a filmstrip. Ransom notes, fake error boxes and installer windows show up there even when the logs say little.
+- [ ] **Decrypt HTTPS in the fake internet.** A per-VM YEMU certificate authority trusted inside the guest lets the fake internet finish TLS handshakes and log the real requests (method, host, path, headers) instead of only the server name.
+- [ ] **Similar samples.** A fuzzy hash (TLSH) for each sample plus shared IOCs and YARA rules, so a report lists earlier analyses that look like it.
+- [ ] **Analyze a URL.** Open a link in the guest's browser (or fetch it), follow redirects and downloads, and run what it delivers.
+- [ ] **Memory forensics.** Dump the guest's memory at the end of the run and run Volatility 3 on it (processes, injected code, sockets). The largest of these: dumps are gigabytes and Volatility needs symbols per guest kernel.
