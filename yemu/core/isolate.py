@@ -127,6 +127,18 @@ def _procmon(args):
     return run
 
 
+def _archive_list(args):
+    from yemu.core import archives
+
+    return archives.prepare_list(args)
+
+
+def _archive_extract(args):
+    from yemu.core import archives
+
+    return archives.prepare_extract(args)
+
+
 def _capa(args):
     from yemu.core import capa_scan
 
@@ -135,7 +147,7 @@ def _capa(args):
 
 TASKS = {
     "yara_scan": _yara_scan, "static_info": _static_info, "pcap": _pcap, "strace": _strace, "procmon": _procmon,
-    "capa": _capa, "ebpf": _ebpf,
+    "capa": _capa, "ebpf": _ebpf, "archive_list": _archive_list, "archive_extract": _archive_extract,
 }  # fmt: skip
 
 

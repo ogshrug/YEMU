@@ -22,6 +22,7 @@ from pathlib import Path
 
 from yemu import __version__, paths
 from yemu import config as yemu_config
+from yemu.core import archives
 from yemu.core.vm_backend import BACKENDS, create_backend
 from yemu.core.vm_catalog import CATALOG
 
@@ -72,6 +73,34 @@ def _exit_code(details):
     return 3 if details.get("verdict") == "malicious" else 0
 
 
+def _unpack_samples(args, cfg):
+    """{sample: (unpacked file, origin)} for the zip and 7z samples; the caller discards the files."""
+    out = {}
+    try:
+        for sample in args.sample:
+            if args.no_unpack or not archives.wants_unpack(sample):
+                continue
+            listing = archives.list_members(sample, cfg, args.password)
+            if listing["encrypted"] and not listing["password"]:
+                raise archives.ArchiveError(
+                    f"{sample}: none of the passwords opened it; give one with --password "
+                    "(or add it to [analysis].archive_passwords)"
+                )
+            try:
+                member = archives.pick(listing, args.member)
+            except archives.ArchiveError as e:
+                inside = "\n".join(f"  {m['name']}  ({m['size']:,} bytes)" for m in listing["members"][:50])
+                raise archives.ArchiveError(f"{sample}: {e}. Choose with --member:\n{inside}") from None
+            path = archives.extract(sample, member, listing["password"], cfg)
+            out[sample] = (path, archives.origin(sample, member, listing))
+            print(f"{sample}: running {member}", file=sys.stderr)
+    except BaseException:
+        for path, _origin in out.values():
+            archives.discard(path)
+        raise
+    return out
+
+
 def cmd_analyze(args, cfg):
     from yemu.core.orchestrator import Orchestrator
 
@@ -98,6 +127,11 @@ def cmd_analyze(args, cfg):
         print(f"--jobs needs a backend that can clone VMs (qemu); {backend.name} runs one at a time.", file=sys.stderr)
         return 2
     many = len(args.sample) > 1
+    try:
+        unpacked = _unpack_samples(args, cfg)
+    except archives.ArchiveError as e:
+        print(e, file=sys.stderr)
+        return 2
 
     async def run(db):
         slots = asyncio.Semaphore(args.jobs)
@@ -111,18 +145,24 @@ def cmd_analyze(args, cfg):
             async with slots:
                 # one orchestrator per run: it keeps per-run state (the YARA engine, the backend's callback)
                 orch = Orchestrator(db, vm_manager=backend, ui_callback=tagged, config=cfg)
+                path, origin = unpacked.get(sample, (os.path.abspath(sample), None))
                 analysis_id = await orch.run_analysis(
-                    os.path.abspath(sample),
+                    str(path),
                     guest_os=args.vm or cfg["vm"]["default_vm"],
                     snapshot_name=args.snapshot or cfg["vm"]["default_snapshot"],
                     run_pcap=args.pcap,
                     execution_wait=args.wait,
+                    origin=origin,
                 )
                 return sample, analysis_id, await db.get_analysis_details(analysis_id) if analysis_id else None
 
         return await asyncio.gather(*(one(s) for s in args.sample))
 
-    results = asyncio.run(_with_db(run, cfg))
+    try:
+        results = asyncio.run(_with_db(run, cfg))
+    finally:
+        for path, _origin in unpacked.values():
+            archives.discard(path)
     if args.json:
         records = [details for _s, _id, details in results]
         print(json.dumps(records if many else records[0], indent=2, default=_json_default))
@@ -674,6 +714,9 @@ def build_parser():
     p.add_argument("--json", action="store_true", help="print the analysis record as JSON")
     p.add_argument("--defender", choices=("on", "off"), help="Windows guests: Defender real-time protection")
     p.add_argument("--defender-scan", choices=("on", "off"), help="Windows guests: Defender may scan the sample")
+    p.add_argument("--member", help="the file to run from a zip or 7z sample (needed when it holds several)")
+    p.add_argument("--password", help="the archive's password (tried before [analysis].archive_passwords)")
+    p.add_argument("--no-unpack", action="store_true", help="run a zip or 7z sample as it is, without unpacking it")
     p.set_defaults(func=cmd_analyze)
 
     p = sub.add_parser("reports", help="list recent analyses")

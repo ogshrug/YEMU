@@ -50,6 +50,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | Fake internet in the guest (DNS, HTTP, TLS, banners), and the real-internet relay on the host | `yemu/guest/fakenet.py`, `yemu/core/relay.py` |
 | Threat intelligence (abuse.ch lists, matched locally) and online hash lookups | `yemu/core/threat_intel.py`, `yemu/core/enrichment.py` |
 | Locked-down parser process for everything the sample controls | `yemu/core/isolate.py` |
+| Zip and 7z samples: listing, passwords and unpacking one file (in the locked-down process) | `yemu/core/archives.py` |
 | Disk diff and dropped programs | `yemu/core/disk_diff.py` |
 | Static analysis: ELF and PE headers, sections, imports, packers, embedded URLs and IPs | `yemu/core/static_info.py` |
 | Capabilities of the code ([capa](https://github.com/mandiant/capa)), mapped to MITRE ATT&CK and MBC | `yemu/core/capa_scan.py` |
@@ -227,7 +228,7 @@ yemu config           # shows the effective settings
 | `[qemu]` | `bin_dir` (where QEMU is installed, if not on PATH), `accel` (`auto`/`whpx`/`kvm`/`hvf`/`tcg`), `extra_args`, `disguise` (default `true`: the guest sees an ordinary PC's firmware, board and disk names instead of QEMU's; see [Anti-evasion](#anti-evasion)) |
 | `[network]` | `name`, `allow_internet` (lets samples run on a libvirt NAT network; QEMU's NAT is always refused), `fake_internet` (default `true`: every DNS name resolves to `203.0.113.1` and every TCP connection is answered inside the guest, so the report shows the domains, HTTP requests, TLS server names and raw connections the sample tried; needs `python3` and `nft` in the guest) |
 | `[fakenet]` | What the fake internet answers; the desktop app's **Fake internet** page edits all of it. `answer_ip` and `unknown_names` (`fake`, or `nxdomain` so only listed names resolve), `dns_ttl`, `[[fakenet.dns_overrides]]` (`name` with wildcards, `ip`; an empty `ip` answers NXDOMAIN), `tcp_ports` (empty = every port), the default HTTP response (`http_status`, `http_content_type`, `http_headers`, `http_body`) and `[[fakenet.http_rules]]` (`host`/`path` wildcards, `status`, `content_type`, `body`; first match wins), `tls` (`close` or `hold`), `[[fakenet.banners]]` (`port`, `text` sent on connect, for SMTP/FTP-style protocols), `read_timeout`, `capture_bytes` (request payload kept in the log) and `max_log_mb`. Connections to any answer address count as the sample reaching out. Windows guests also have `unknown_ips` (a connection to a hard-coded address: `ask` in the desktop app, `answer` with the fake internet, or `fail`) and `relay_proxy` (`socks5://host:port`, `http://host:port` or `direct`: when set, the question also offers to send that one connection to the real internet through it; qemu backend only) |
-| `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits; per sample with `yemu analyze --wait` or the Analyze page's **Run for**), `simulate_user` (default `true`: move the guest's mouse while the sample runs), `timeout`, `parallel` (default 1: analyses of one VM at a time; see [Parallel analyses](#parallel-analyses)), `max_sample_mb`, `max_events`, `max_pcap_mb`, `disk_diff` (default `true`: compare the guest's files before and after the run; see [Disk changes](#disk-changes)), `isolate_parsers` (default `true`: the sample, guest logs and captures are parsed in a separate locked-down process; see the [threat model](docs/threat-model.md)), `parser_timeout` and `parser_memory_mb` (its limits), `run_as_root` (default `false`: samples run as the unprivileged `analyst`), `windows_defender` and `windows_defender_scan` (Windows guests: Defender's real-time protection, and whether it may scan the sample; both `false`, also on the Settings page and as `yemu analyze --defender on --defender-scan on`) |
+| `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits; per sample with `yemu analyze --wait` or the Analyze page's **Run for**), `simulate_user` (default `true`: move the guest's mouse while the sample runs), `timeout`, `parallel` (default 1: analyses of one VM at a time; see [Parallel analyses](#parallel-analyses)), `max_sample_mb`, `max_events`, `max_pcap_mb`, `disk_diff` (default `true`: compare the guest's files before and after the run; see [Disk changes](#disk-changes)), `isolate_parsers` (default `true`: the sample, guest logs and captures are parsed in a separate locked-down process; see the [threat model](docs/threat-model.md)), `parser_timeout` and `parser_memory_mb` (its limits), `run_as_root` (default `false`: samples run as the unprivileged `analyst`), `windows_defender` and `windows_defender_scan` (Windows guests: Defender's real-time protection, and whether it may scan the sample; both `false`, also on the Settings page and as `yemu analyze --defender on --defender-scan on`), `archive_passwords` (tried in order on a password-protected zip or 7z sample; default `infected`, `malware`, `virus`; see [Archives](#archives)) |
 | `[scoring]` | score weights and verdict thresholds |
 | `[rules]` | `sources` (one `[[rules.sources]]` table per rule set, see [YARA rules](#yara-rules)), `auto_update`, `update_interval_days`, `max_download_mb` (per source) |
 | `[enrichment]` | `malwarebazaar`, `virustotal` (both off by default), `virustotal_key` (`YEMU_VIRUSTOTAL_KEY` overrides it), `virustotal_min_detections`, `timeout`. See [Online hash lookups](#online-hash-lookups-virustotal-malwarebazaar) |
@@ -416,7 +417,7 @@ yemu gui              # or: python main.py, or the yemu-gui launcher
 
 | Page | What it does |
 |---|---|
-| **Analyze** | Drag a file onto the drop zone (or click to browse), pick the VM and snapshot, set how long it may run, and optionally turn on PCAP or an interactive console session. While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress next to a live log. When it finishes, a result card shows the score and verdict. |
+| **Analyze** | Drag a file onto the drop zone (or click to browse; a zip or 7z is opened and you pick the file inside it to run, see [Archives](#archives)), pick the VM and snapshot, set how long it may run, and optionally turn on PCAP or an interactive console session. While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress next to a live log. When it finishes, a result card shows the score and verdict. |
 | **History** | Every analysis, with verdict counts, search by file name or ID, and a verdict filter. Double-click a row to open its report. |
 | **Report** | Score gauge and verdict. Hashes and times. Counts of YARA hits, processes, file operations and network IOCs. **Why this verdict** lists every finding that added to the score. Tabs for the **process tree**, **YARA** matches (with matched strings), the **static** analysis of the file, its **capabilities** (capa, mapped to MITRE ATT&CK), a filterable **behaviour** timeline (files, processes, network and, for Windows samples, registry), the **files** the sample and the disk diff changed, **network** IOCs, and raw JSON. Export to PDF, JSON, a one-file HTML report, a STIX 2.1 bundle or a MISP event. |
 | **VMs** | Shows the backend and its acceleration, and each VM's state and snapshots. Create a VM (with live progress), start, stop, open its console, or delete it. |
@@ -447,6 +448,8 @@ yemu analyze sample.bin --vm ubuntu-clean --snapshot clean-baseline --pcap
 yemu analyze sample.bin --backend mock --json
 yemu analyze a.exe b.exe c.exe --jobs 2         # two at a time (QEMU: the second runs on a clone)
 yemu analyze slow.exe --wait 600                # let one sample run up to 10 minutes
+yemu analyze sample.zip --member payload.exe    # one file from a zip or 7z ("infected" and co. are tried)
+yemu analyze sample.7z --password s3cret        # a password that isn't in [analysis].archive_passwords
 yemu reports                                  # recent analyses
 yemu report 12                                # one analysis + events, as JSON
 yemu export 12 --format html|stix|misp|json|pdf [-o FILE | -o -]   # default: the reports folder
@@ -466,6 +469,18 @@ yemu paths | yemu config [--init] | yemu doctor
 | 3 | Done; verdict is `malicious` |
 | 4 | The analysis `failed` or hit its `timeout`; the verdict is based on partial results |
 | 1 / 2 | It couldn't start (bad sample, no backend, database error) |
+
+#### Archives
+
+Malware is usually shared in password-protected archives, so you never have to unpack a sample on your own machine. Give YEMU the zip or 7z as it is:
+
+- The passwords in `[analysis].archive_passwords` (`infected`, `malware`, `virus`) are tried in order. If none fits, the Analyze page asks for the password, and the CLI takes `--password`.
+- Zip (including WinZip AES, which MalwareBazaar uses) and 7z (including encrypted file names) are supported.
+- You pick the file to run: the Analyze page lists what's inside, largest first, and the CLI needs `--member` when there's more than one file.
+- Only that file is unpacked, when the analysis starts. Listing and unpacking run in the locked-down parser process, like every other parser of the sample. The file goes into a private folder under `<data>/unpacked/` with a cleaned-up name (its extension kept, since Windows needs it), at most 256 MB, and it's deleted when the analysis ends.
+- The report says where the sample came from: "Unpacked from: payload.exe from sample.zip (zip, SHA-256 ...)", in the header, the Static tab, and the HTML and PDF reports.
+
+Office documents, JARs and APKs are zip files too. YEMU only unpacks a zip whose name ends in `.zip` (and any 7z), so those run as they are. `yemu analyze --no-unpack` runs an archive itself.
 
 #### Parallel analyses
 

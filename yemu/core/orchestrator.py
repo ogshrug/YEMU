@@ -200,6 +200,7 @@ class _Run:
         self.kind = sample_kind(sample_path) if os.path.isfile(sample_path) else "unknown"
         self.sha256 = self.md5 = ""
         self.size = 0
+        self.origin: dict | None = None  # the archive the sample came out of
         self.size = 0
         self.static_matches = []
         self.static_info: dict = {}  # static_info.analyse of the sample
@@ -271,12 +272,17 @@ class Orchestrator:
         run_gui=False,
         run_pcap=False,
         execution_wait=None,
+        origin=None,
     ):
-        """execution_wait: the most seconds this sample runs; default [analysis].execution_wait."""
+        """execution_wait: the most seconds this sample runs; default [analysis].execution_wait.
+        origin: the archive the sample was taken out of ({archive, sha256, member, kind}), shown in the report."""
         acfg = self.config["analysis"]
         run = _Run(sample_path, guest_os, snapshot_name, run_gui, run_pcap)
         run.execution_wait = int(execution_wait or acfg["execution_wait"])
+        run.origin = origin
         self._notify_ui(f"Starting analysis on {guest_os} (Snapshot: {snapshot_name})...")
+        if origin:
+            self._notify_ui(f"Sample {origin['member']} unpacked from {origin['archive']}")
 
         try:
             size = os.path.getsize(sample_path)
@@ -1297,6 +1303,8 @@ class Orchestrator:
                 heuristics.analyse, run.events, kind=run.kind, fake_ips=fake_ips(self.config["fakenet"])
             )
             static_info.add_findings(findings, run.static_info)
+            if run.origin:
+                findings["archive"] = run.origin
             await self._add_capa(run, findings)
             await self._threat_intel(run, findings)
             await self._add_lookups(run, findings)
