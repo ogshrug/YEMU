@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.32 (2026-12-12)
 
 ### Analyze a URL
 - `yemu analyze https://...` and the new URL field on the Analyze page fetch a URL and analyze what it delivers. YEMU follows HTTP redirects, the `Refresh` header, and on a page a meta refresh, a script that sets `location`, or a download link. A zip or 7z it delivers is opened as usual; a page that leads to no download is analyzed itself.
