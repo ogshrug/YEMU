@@ -30,6 +30,7 @@ Planned work, in priority order (sections 1–4 date from 0.6.0; section 5 is th
 - [x] **Scoring calibration.** Build a labelled benign and malicious corpus. Tune the weights in `[scoring]` and `core/heuristics.py` against it, then keep the corpus as a regression test so score changes are measured. (0.9.9: 57 real traces in `tests/corpus`, `yemu calibrate`)
 - [x] **Network signatures (Suricata).** ET Open over each run's capture, and over the fake internet's decrypted HTTPS in a pass of its own; shown, not scored yet. (`yemu/core/suricata.py`; Suricata is the user's install, run with the parser worker's limits)
 - [x] **Sigma rules.** SigmaHQ's core rules over each run's events, laid out as Sysmon's log sources; shown with name and author, not scored yet. (`yemu/core/sigma.py`, pySigma's SQLite backend, the queries run in the locked-down worker)
+- [x] **Malware configurations.** Cobalt Strike, Metasploit stagers, Mirai, XorDDoS and AsyncRAT/DcRat configurations decoded from the sample, dropped files and dumps; C2s join the IOCs. (`yemu/core/configs/`, one module per family, in the locked-down worker)
 
 ## 4. Bigger features
 

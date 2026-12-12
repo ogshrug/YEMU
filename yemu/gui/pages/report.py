@@ -435,6 +435,13 @@ class ReportPage(QWidget):
             self.sigma_tree.setColumnWidth(col, width)
         self.tabs.addTab(self.sigma_tree, "Sigma")
 
+        # Config: malware configurations decoded from the sample, its dropped files or memory (hidden when none)
+        self.config_tree = QTreeWidget()
+        self.config_tree.setHeaderLabels(["Configuration", "Value"])
+        self.config_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.config_tree.setColumnWidth(0, 320)
+        self.tabs.addTab(self.config_tree, "Config")
+
         # Behaviour
         bw = QWidget()
         bl = QVBoxLayout(bw)
@@ -556,6 +563,7 @@ class ReportPage(QWidget):
         self.attack_tree.clear()
         self.alerts_tree.clear()
         self.sigma_tree.clear()
+        self.config_tree.clear()
         self.b_model.set_rows([])
         self._show_pid("")
         self.graph.set_graph({"nodes": [], "edges": [], "truncated": 0})
@@ -625,6 +633,8 @@ class ReportPage(QWidget):
         self.tabs.setTabVisible(self.tabs.indexOf(self.alerts_tree), bool(r["suricata"]))
         self._fill_sigma(r["sigma"])
         self.tabs.setTabVisible(self.tabs.indexOf(self.sigma_tree), bool(r["sigma"]))
+        self._fill_configs(r["configs"])
+        self.tabs.setTabVisible(self.tabs.indexOf(self.config_tree), bool(r["configs"]))
         self.filmstrip.set_frames(r["screenshots"])
         self.tabs.setTabVisible(self.tabs.indexOf(self.filmstrip), bool(r["screenshots"]))
         if r["status"] in ("failed", "timeout", "interrupted", "running"):
@@ -801,6 +811,21 @@ class ReportPage(QWidget):
             top.addChild(item)
         self.memory_tree.addTopLevelItem(top)
         top.setExpanded(True)
+
+    def _fill_configs(self, found):
+        self.config_tree.clear()
+        for c in found:
+            top = QTreeWidgetItem([c["family"] + (f" {c['version']}" if c["version"] else ""), f"from {c['source']}"])
+            rows = [("C2", f"{x['host']}:{x['port']}" if x["port"] else x["host"]) for x in c["c2"]]
+            rows += [(f"Key ({k['kind']})", k["value"]) for k in c["keys"]]
+            rows += [(name, c[key]) for name, key in (("Campaign", "campaign_id"), ("Mutex", "mutex")) if c[key]]
+            rows += [(k.replace("_", " ").capitalize(), v) for k, v in c["other"].items() if v]
+            for name, value in rows:
+                item = QTreeWidgetItem([name, value])
+                item.setToolTip(1, value)
+                top.addChild(item)
+            self.config_tree.addTopLevelItem(top)
+            top.setExpanded(True)
 
     def _fill_memory(self, memory):
         tree = self.memory_tree

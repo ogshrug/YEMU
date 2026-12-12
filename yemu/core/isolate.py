@@ -193,10 +193,16 @@ def _sigma(args):
     return run
 
 
+def _configs(args):
+    from yemu.core import configs
+
+    return configs.prepare(args)
+
+
 TASKS = {
     "yara_scan": _yara_scan, "static_info": _static_info, "pcap": _pcap, "strace": _strace, "procmon": _procmon,
     "capa": _capa, "ebpf": _ebpf, "archive_list": _archive_list, "archive_extract": _archive_extract,
-    "sysmon": _sysmon, "suricata_eve": _suricata_eve, "sigma": _sigma,
+    "sysmon": _sysmon, "suricata_eve": _suricata_eve, "sigma": _sigma, "configs": _configs,
 }  # fmt: skip
 
 

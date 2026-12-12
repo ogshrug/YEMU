@@ -42,7 +42,7 @@ def describe_event(event_type, det):
         return f"{action} {det.get('path', '')}".strip()
     failed = f" (failed: {det['result']})" if det.get("result") else ""
     if event_type == "network":
-        if det.get("source") == "pcap":
+        if det.get("source") in ("pcap", "config"):
             return f"{det.get('type', 'ioc')}: {det.get('value', '')}"
         if det.get("action") == "dns":
             return f"DNS lookup {det.get('query', '?')}"
@@ -218,7 +218,7 @@ def build_report(details, events):
         det = e["details"]
         if e["type"] != "network":
             continue
-        if det.get("source") == "pcap":
+        if det.get("source") in ("pcap", "config"):
             key = (det.get("type", "ioc"), det.get("value", ""))
         elif det.get("action") == "dns":
             key = ("domain", det.get("query", ""))
@@ -290,6 +290,8 @@ def build_report(details, events):
         "sigma": (scoring.get("findings") or {}).get("sigma") or {},
         # the suspicious memory regions copied out of the sample's processes (Linux): process_dumps.describe's rows
         "process_dumps": (scoring.get("findings") or {}).get("process_dumps") or [],
+        # malware configurations decoded from the sample, dropped files or memory dumps (yemu/core/configs)
+        "configs": (scoring.get("findings") or {}).get("configs") or [],
         "score": details.get("threat_score") or 0,
         "yara_matches": yara_matches if isinstance(yara_matches, list) else [],
         "events": parsed,

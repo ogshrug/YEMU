@@ -205,6 +205,25 @@ class PDFGenerator:
                 elements.append(Paragraph(escape(text), self.styles['Normal']))
             elements.append(Spacer(1, 24))
 
+        # malware configurations
+        try:
+            found = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('configs') or []
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            found = []
+        for c in found[:10]:
+            elements.append(
+                Paragraph(escape(f"Configuration: {c.get('family')} {c.get('version') or ''}"), self.styles['Heading2'])
+            )
+            lines = [f"Decoded from {c.get('source')}"]
+            lines += [
+                f"C2: {x.get('host')}" + (f":{x.get('port')}" if x.get('port') else "") for x in c.get('c2', [])[:20]
+            ]
+            lines += [f"Key ({k.get('kind')}): {k.get('value')}" for k in c.get('keys', [])[:5]]
+            lines += [f"Campaign: {c['campaign_id']}"] if c.get('campaign_id') else []
+            for line in lines:
+                elements.append(Paragraph(escape(line[:300]), self.styles['Normal']))
+            elements.append(Spacer(1, 24))
+
         # YARA Matches
         elements.append(Paragraph("YARA Matches", self.styles['Heading2']))
         try:
