@@ -23,6 +23,7 @@ from pathlib import Path
 from yemu import __version__, paths
 from yemu import config as yemu_config
 from yemu.core import archives
+from yemu.core.report_model import hop_text
 from yemu.core.vm_backend import BACKENDS, create_backend
 from yemu.core.vm_catalog import CATALOG
 
@@ -73,11 +74,32 @@ def _exit_code(details):
     return 3 if details.get("verdict") == "malicious" else 0
 
 
-def _unpack_samples(args, cfg):
-    """{sample: (unpacked file, origin)} for the zip and 7z samples; the caller discards the files."""
+def _fetch_urls(args, cfg):
+    """{url: url_fetch.fetch result} for the samples given as URLs; the caller discards the files."""
+    from yemu.core import url_fetch
+
     out = {}
     try:
         for sample in args.sample:
+            if url_fetch.looks_like_url(sample):
+                print(f"Fetching {sample} from this computer...", file=sys.stderr)
+                got = out[sample] = url_fetch.fetch(sample, cfg["url"])
+                for i, hop in enumerate(got["chain"], 1):
+                    print(f"  {i}. {hop_text(hop)}", file=sys.stderr)
+                print(f"  -> {got['filename']} ({got['size']:,} bytes, SHA-256 {got['sha256']})", file=sys.stderr)
+    except BaseException:
+        for got in out.values():
+            url_fetch.discard(got["path"])
+        raise
+    return out
+
+
+def _unpack_samples(args, cfg, fetched=None):
+    """{sample: (unpacked file, origin)} for the zip and 7z samples; the caller discards the files."""
+    out = {}
+    try:
+        for given in args.sample:
+            sample = (fetched or {}).get(given, {}).get("path", given)
             if args.no_unpack or not archives.wants_unpack(sample):
                 continue
             listing = archives.list_members(sample, cfg, args.password)
@@ -92,8 +114,8 @@ def _unpack_samples(args, cfg):
                 inside = "\n".join(f"  {m['name']}  ({m['size']:,} bytes)" for m in listing["members"][:50])
                 raise archives.ArchiveError(f"{sample}: {e}. Choose with --member:\n{inside}") from None
             path = archives.extract(sample, member, listing["password"], cfg)
-            out[sample] = (path, archives.origin(sample, member, listing))
-            print(f"{sample}: running {member}", file=sys.stderr)
+            out[given] = (path, archives.origin(sample, member, listing))
+            print(f"{given}: running {member}", file=sys.stderr)
     except BaseException:
         for path, _origin in out.values():
             archives.discard(path)
@@ -102,10 +124,15 @@ def _unpack_samples(args, cfg):
 
 
 def cmd_analyze(args, cfg):
+    from yemu.core import url_fetch
     from yemu.core.orchestrator import Orchestrator
 
     for sample in args.sample:
-        if not os.path.isfile(sample):
+        if url_fetch.looks_like_url(sample):
+            if problem := url_fetch.url_problem(sample):
+                print(f"Can't analyze {sample}: {problem}", file=sys.stderr)
+                return 2
+        elif not os.path.isfile(sample):
             problem = "is a folder, not a file" if os.path.isdir(sample) else "not found"
             print(f"Sample {problem}: {sample}", file=sys.stderr)
             return 2
@@ -128,8 +155,15 @@ def cmd_analyze(args, cfg):
         return 2
     many = len(args.sample) > 1
     try:
-        unpacked = _unpack_samples(args, cfg)
+        fetched = _fetch_urls(args, cfg)
+    except url_fetch.FetchError as e:
+        print(e, file=sys.stderr)
+        return 2
+    try:
+        unpacked = _unpack_samples(args, cfg, fetched)
     except archives.ArchiveError as e:
+        for got in fetched.values():
+            url_fetch.discard(got["path"])
         print(e, file=sys.stderr)
         return 2
 
@@ -137,7 +171,7 @@ def cmd_analyze(args, cfg):
         slots = asyncio.Semaphore(args.jobs)
 
         async def one(sample):
-            name = os.path.basename(sample)
+            name = fetched[sample]["filename"] if sample in fetched else os.path.basename(sample)
 
             def tagged(msg, severity="INFO"):
                 callback(f"[{name}] {msg}" if many else msg, severity)
@@ -145,7 +179,8 @@ def cmd_analyze(args, cfg):
             async with slots:
                 # one orchestrator per run: it keeps per-run state (the YARA engine, the backend's callback)
                 orch = Orchestrator(db, vm_manager=backend, ui_callback=tagged, config=cfg)
-                path, origin = unpacked.get(sample, (os.path.abspath(sample), None))
+                local = fetched[sample]["path"] if sample in fetched else os.path.abspath(sample)
+                path, origin = unpacked.get(sample, (local, None))
                 analysis_id = await orch.run_analysis(
                     str(path),
                     guest_os=args.vm or cfg["vm"]["default_vm"],
@@ -153,6 +188,7 @@ def cmd_analyze(args, cfg):
                     run_pcap=args.pcap,
                     execution_wait=args.wait,
                     origin=origin,
+                    source_url=url_fetch.summary(fetched[sample]) if sample in fetched else None,
                 )
                 return sample, analysis_id, await db.get_analysis_details(analysis_id) if analysis_id else None
 
@@ -163,6 +199,8 @@ def cmd_analyze(args, cfg):
     finally:
         for path, _origin in unpacked.values():
             archives.discard(path)
+        for got in fetched.values():
+            url_fetch.discard(got["path"])
     if args.json:
         records = [details for _s, _id, details in results]
         print(json.dumps(records if many else records[0], indent=2, default=_json_default))
@@ -727,7 +765,7 @@ def build_parser():
     sub.add_parser("gui", help="launch the desktop app").set_defaults(func=cmd_gui)
 
     p = sub.add_parser("analyze", help="detonate a sample and print the verdict")
-    p.add_argument("sample", nargs="+", help="one or more files")
+    p.add_argument("sample", nargs="+", help="one or more files, or http(s):// URLs to fetch and analyze")
     p.add_argument("--jobs", "-j", type=int, default=1, help="analyses at a time (past the first, on VM clones)")
     p.add_argument("--vm", help="VM name (default from config)")
     p.add_argument("--snapshot", help="snapshot to revert to (default from config)")

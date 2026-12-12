@@ -138,6 +138,15 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "virustotal_min_detections": 5,  # engines that must flag the sample for it to count as known malware
         "timeout": 20,  # seconds per lookup
     },
+    "url": {
+        # analyzing a URL fetches it from this computer (yemu/core/url_fetch.py), never from a private address
+        "proxy": "",  # socks5://host:port or http://host:port to fetch through; empty or "direct": this computer
+        "user_agent": "",  # empty: a current Chrome on Windows
+        "max_redirects": 10,  # HTTP redirects plus pages that send the browser on
+        "max_mb": 100,
+        "timeout": 30,  # seconds per request
+        "follow_downloads": True,  # a page's meta refresh, script redirect or download link is followed
+    },
     "rules": {
         # every source is synced into its own set and loaded; entries are
         # {source = "yara-forge", package = core | extended | full, ref} (curated weekly bundle) or
@@ -266,6 +275,15 @@ virustotal_key = ""         # or YEMU_VIRUSTOTAL_KEY
 virustotal_min_detections = 5
 timeout = 20
 
+[url]
+# analyzing a URL fetches it from this computer, never from a private address
+proxy = ""                  # socks5://host:port or http://host:port; empty or "direct": this computer
+user_agent = ""             # empty: a current Chrome on Windows
+max_redirects = 10
+max_mb = 100
+timeout = 30
+follow_downloads = true     # follow a page's meta refresh, script redirect or download link
+
 [rules]
 max_download_mb = 100       # per source
 auto_update = true          # re-sync in the background when older than the interval
@@ -367,6 +385,11 @@ def _validate(cfg, path):
         raise ConfigError(f"{path}: [enrichment].virustotal_min_detections must be 1 to 100")
     if not 1 <= cfg["enrichment"]["timeout"] <= 120:
         raise ConfigError(f"{path}: [enrichment].timeout must be 1 to 120 seconds")
+    u = cfg["url"]
+    if not 0 <= u["max_redirects"] <= 30 or not 1 <= u["max_mb"] <= 2048 or not 1 <= u["timeout"] <= 300:
+        raise ConfigError(f"{path}: [url].max_redirects must be 0 to 30, max_mb 1 to 2048, timeout 1 to 300")
+    if problem := proxy_problem(u["proxy"]):
+        raise ConfigError(f"{path}: [url].proxy: {problem}")
     problem = fakenet_problem(cfg["fakenet"])
     if problem:
         raise ConfigError(f"{path}: [fakenet] {problem}")
@@ -573,6 +596,8 @@ def redacted(cfg):
     out = copy.deepcopy(cfg)
     if out.get("intel", {}).get("auth_key"):
         out["intel"]["auth_key"] = "***"
+    if out.get("url", {}).get("proxy"):
+        out["url"]["proxy"] = redact_proxy(out["url"]["proxy"])
     if out.get("enrichment", {}).get("virustotal_key"):
         out["enrichment"]["virustotal_key"] = "***"
     if out.get("fakenet", {}).get("relay_proxy"):

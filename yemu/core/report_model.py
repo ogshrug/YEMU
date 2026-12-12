@@ -115,9 +115,48 @@ def archive_text(archive):
     return f"{archive.get('member', '?')} from {archive.get('archive', '?')} ({archive.get('kind', 'archive')}{sha})"
 
 
-def static_rows(static, archive=None):
+def url_text(url):
+    """One line for a sample fetched from a URL: where it was asked for and where the file came from."""
+    if not url:
+        return ""
+    hops = len(url.get("chain") or []) - 1
+    end = url.get("final_url") or url.get("url", "?")
+    if end == url.get("url"):
+        return end
+    return f"{url.get('url', '?')} -> {end} ({hops} step{'s' if hops != 1 else ''})"
+
+
+def hop_text(hop):
+    """One step of a URL's redirect chain."""
+    if hop.get("error"):
+        return f"{hop.get('url', '?')}: {hop['error']}"
+    parts = [f"{hop.get('url', '?')}: HTTP {hop.get('status', '?')}"]
+    if hop.get("via"):
+        parts.append(f"reached by {hop['via']}")
+    if hop.get("ip"):
+        parts.append(hop["ip"])
+    if hop.get("tls"):
+        parts.append(hop["tls"])
+    if hop.get("title"):
+        parts.append(f"page \"{hop['title']}\"")
+    return ", ".join(parts)
+
+
+def static_rows(static, archive=None, url=None):
     """(label, value) rows describing the file, for the report page and the PDF."""
-    rows = [("Unpacked from", archive_text(archive))] if archive else []
+    rows = []
+    if url:
+        rows.append(("Fetched from", url_text(url)))
+        rows += [(f"Step {i}", hop_text(hop)) for i, hop in enumerate(url.get("chain") or [], 1)]
+        page = url.get("page") or {}
+        if page.get("forms_with_password"):
+            rows.append(("Password form", "the page asks for a password"))
+        if page.get("downloads"):
+            rows.append(("Page links to", ", ".join(page["downloads"][:5])))
+        if url.get("proxy") and url["proxy"] != "direct":
+            rows.append(("Fetched through", url["proxy"]))
+    if archive:
+        rows.append(("Unpacked from", archive_text(archive)))
     rows.append(("Type", static.get("type", "?")))
     if static.get("tlsh"):
         rows.append(("TLSH", static["tlsh"]))
@@ -232,6 +271,7 @@ def build_report(details, events):
         "static": (scoring.get("findings") or {}).get("static") or {},
         # the archive the sample was taken out of: {archive, sha256, member, kind}
         "archive": (scoring.get("findings") or {}).get("archive") or {},
+        "url": (scoring.get("findings") or {}).get("url") or {},
         # the guest's screen while the sample ran: [{path (a PNG), t (seconds after it started)}]
         "screenshots": screenshots.frames(details.get("id") or 0, (scoring.get("findings") or {}).get("screenshots")),
         # capa: {"capabilities": [{name, namespace, attack, mbc, matches}], "techniques": [...], "total", "version"}

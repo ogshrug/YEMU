@@ -258,3 +258,17 @@ def test_indicators_written_in_the_sample_are_looked_up(feeds):
     seen = {(m["kind"], m["indicator"]): m["seen_as"] for m in found}
     assert seen[("domain", "evil-c2.example")] == "contains the domain evil-c2.example"
     assert seen[("ip", "50.16.16.211")] == "connected to 50.16.16.211:443"  # what it did wins over what it holds
+
+
+def test_a_fetched_urls_redirect_chain_is_matched(feeds):
+    threat_intel.update(_icfg())
+    index = threat_intel.IntelIndex(_icfg())
+    chain = [
+        {"url": "http://evil-c2.example/start", "ip": "203.0.113.5"},
+        {"url": "http://hop.example/r", "ip": "50.16.16.211"},
+        {"url": "https://github.com/someone/evil/raw/main/x.exe", "ip": "140.82.112.3"},
+    ]
+    seen = {m["indicator"]: m["seen_as"] for m in index.match_run([], fetched=chain)}
+    assert seen["evil-c2.example"] == "served a step of the URL's redirect chain (evil-c2.example)"
+    assert seen["50.16.16.211"] == "served a step of the URL's redirect chain (50.16.16.211)"
+    assert seen["https://github.com/someone/evil/raw/main/x.exe"].startswith("delivered the sample")

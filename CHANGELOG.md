@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Analyze a URL
+- `yemu analyze https://...` and the new URL field on the Analyze page fetch a URL and analyze what it delivers. YEMU follows HTTP redirects, the `Refresh` header, and on a page a meta refresh, a script that sets `location`, or a download link. A zip or 7z it delivers is opened as usual; a page that leads to no download is analyzed itself.
+- The fetch runs from this computer, or through the new `[url].proxy` (SOCKS5 or HTTP). Every step's address is checked first: URLs and redirects to private or local addresses are refused, so a URL can't reach the host or its network.
+- The report shows where the sample came from in its header, and every step (address, status, how it was reached, certificate, page title) on the Static tab and in the HTML and PDF reports. A page with a password field is noted as a possible phishing page. Every URL, domain and address in the chain is checked against the abuse.ch lists.
+- The downloaded copy is deleted after the analysis; anything left over is removed after a day.
+- New `[url]` settings: `proxy`, `user_agent`, `max_redirects`, `max_mb`, `timeout`, `follow_downloads`.
+
+### Changed
+- The Analyze page's sample and options column scrolls when the window is short, instead of squeezing its fields.
+
 ## 0.9.31 (2026-12-12)
 
 ### Similar samples
