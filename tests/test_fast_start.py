@@ -101,9 +101,11 @@ async def test_a_run_restored_from_memory_sets_the_guest_clock_and_reports_the_s
     try:
         vm = Resumed()
         orch = Orchestrator(db, vm_manager=vm, ui_callback=lambda m, s="INFO": notes.append(m))
-        await orch.run_analysis(str(sample), guest_os="mock-ubuntu", execution_wait=1)
+        aid = await orch.run_analysis(str(sample), guest_os="mock-ubuntu", execution_wait=1)
+        timings = json.loads((await db.get_analysis_details(aid))["scoring"])["timings"]
     finally:
         await db.close()
     assert vm.synced == ["mock-ubuntu"]
     started = [n for n in notes if n.startswith("The sample started ")]
     assert len(started) == 1 and "s after it was submitted (the VM was ready after " in started[0]
+    assert 0 < timings["vm_ready"] <= timings["sample_started"]  # kept with the analysis, for comparing runs

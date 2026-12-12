@@ -608,6 +608,12 @@ class Orchestrator:
         await self._memory_scan(run)
         await self._collect(run)
 
+    @staticmethod
+    def _timings(run):
+        """Seconds from submission to the VM being ready and to the sample starting (0: didn't get there)."""
+        since = lambda t: round(t - run.submitted, 1) if t else 0  # noqa: E731
+        return {"vm_ready": since(run.vm_ready), "sample_started": since(run.launched)}
+
     def _launched(self, run):
         run.launched = now = asyncio.get_running_loop().time()
         self._notify_ui(
@@ -1599,7 +1605,7 @@ class Orchestrator:
                 threat_score=score,
                 verdict=verdict,
                 yara_matches=yara_matches,
-                scoring={"weights": scorer.weights, "findings": findings},
+                scoring={"weights": scorer.weights, "findings": findings, "timings": self._timings(run)},
             )
         except Exception as e:
             self._notify_ui(f"Threat scoring failed: {e}", "WARN")
