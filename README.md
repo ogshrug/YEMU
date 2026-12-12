@@ -52,6 +52,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | Locked-down parser process for everything the sample controls | `yemu/core/isolate.py` |
 | Zip and 7z samples: listing, passwords and unpacking one file (in the locked-down process) | `yemu/core/archives.py` |
 | Screenshots of the guest while the sample runs | `yemu/core/screenshots.py` |
+| Similar samples: TLSH and shared features | `yemu/core/similarity.py`, `yemu/core/tlsh_hash.py` |
 | Disk diff and dropped programs | `yemu/core/disk_diff.py` |
 | Static analysis: ELF and PE headers, sections, imports, packers, embedded URLs and IPs | `yemu/core/static_info.py` |
 | Capabilities of the code ([capa](https://github.com/mandiant/capa)), mapped to MITRE ATT&CK and MBC | `yemu/core/capa_scan.py` |
@@ -420,7 +421,7 @@ yemu gui              # or: python main.py, or the yemu-gui launcher
 |---|---|
 | **Analyze** | Drag a file onto the drop zone (or click to browse; a zip or 7z is opened and you pick the file inside it to run, see [Archives](#archives)), pick the VM and snapshot, set how long it may run, and optionally turn on PCAP or an interactive console session. While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress next to a live log. When it finishes, a result card shows the score and verdict. |
 | **History** | Every analysis, with verdict counts, search by file name or ID, and a verdict filter. Double-click a row to open its report. |
-| **Report** | Score gauge and verdict. Hashes and times. Counts of YARA hits, processes, file operations and network IOCs. **Why this verdict** lists every finding that added to the score. Tabs for the **process tree**, **YARA** matches (with matched strings), the **static** analysis of the file, its **capabilities** (capa, mapped to MITRE ATT&CK), a filterable **behaviour** timeline (files, processes, network and, for Windows samples, registry), the **files** the sample and the disk diff changed, **network** IOCs, **screenshots** of the guest's screen while the sample ran, and raw JSON. Export to PDF, JSON, a one-file HTML report, a STIX 2.1 bundle or a MISP event. |
+| **Report** | Score gauge and verdict. Hashes and times. Counts of YARA hits, processes, file operations and network IOCs. **Why this verdict** lists every finding that added to the score. Tabs for the **process tree**, **YARA** matches (with matched strings), the **static** analysis of the file, its **capabilities** (capa, mapped to MITRE ATT&CK), a filterable **behaviour** timeline (files, processes, network and, for Windows samples, registry), the **files** the sample and the disk diff changed, **network** IOCs, **similar** earlier analyses, **screenshots** of the guest's screen while the sample ran, and raw JSON. Export to PDF, JSON, a one-file HTML report, a STIX 2.1 bundle or a MISP event. |
 | **VMs** | Shows the backend and its acceleration, and each VM's state and snapshots. Create a VM (with live progress), start, stop, open its console, or delete it. |
 | **YARA rules** | Built-in rules (read-only), your own rules and synced rule sets, in an editor with syntax highlighting. **Validate** compiles the rule, and saving also checks it. Synced sets are read-only, because each update replaces them. **Update now** re-syncs every configured source, and the panel shows each source's synced version and date. |
 | **Fake internet** | Everything the in-guest fake internet answers: the answer address or NXDOMAIN, per-domain DNS answers, which ports to answer, the default HTTP response and host/path rules, TLS behaviour (decrypt HTTPS, or log the server name and close or hold), per-port banners (with SMTP, FTP, POP3, IMAP, SSH and IRC presets), timeouts and log limits. **Save** checks the settings first. |
@@ -454,6 +455,7 @@ yemu analyze sample.7z --password s3cret        # a password that isn't in [anal
 yemu reports                                  # recent analyses
 yemu report 12                                # one analysis + events, as JSON
 yemu export 12 --format html|stix|misp|json|pdf [-o FILE | -o -]   # default: the reports folder
+yemu similar 12 [--limit N] [--json]          # earlier analyses like this one
 yemu list-vms
 yemu update [check | rules [--force] | app]  # app + rule updates
 yemu sync-rules [--package core|extended|full | --repo URL --branch BRANCH] [--ref TAG_OR_SHA]
@@ -493,6 +495,16 @@ While the sample runs, YEMU takes a screenshot of the guest's screen every `[ana
 - Interactive sessions take none, since you're watching the screen yourself. Set `screenshot_interval = 0` to turn them off.
 
 ![The Screenshots tab of a report: a harmless test script's window on the Ubuntu guest, in six frames](docs/screenshots/screenshots.png)
+
+#### Similar samples
+
+Each report has a **Similar** tab (and `yemu similar <id>` on the command line) with the earlier analyses that look like this one, closest first, and why:
+
+- **TLSH**, a fuzzy hash of the file (shown on the Static tab, in the same `T1...` form VirusTotal and MalwareBazaar show). A distance up to 30 means very close, up to 100 related. The same file run before is listed as such.
+- **What they share:** YARA rules, domains, URLs and IP addresses contacted, indicators embedded in the file, the set of imported functions, and dropped files (by SHA-256).
+- The guest OS's own traffic doesn't count: PCAP-only indicators, the distros' and Windows' update and time servers, and any value that most of your analyses have.
+
+TLSH is computed in Python, about a second per MB (files over 32 MB get none), or by the `py-tlsh` module when it's installed (`pip install py-tlsh`, which needs a C++ compiler). Analyses from before this version are indexed the first time a report is compared with them; they have no TLSH, so they match on shared features only.
 
 #### HTTPS decryption
 

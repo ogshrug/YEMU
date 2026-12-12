@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from yemu.core import similarity
 from yemu.core.report_model import archive_text, build_report, static_rows
 from yemu.gui import theme
 from yemu.gui.widgets import (
@@ -420,6 +421,22 @@ class ReportPage(QWidget):
         self.n_model, _, self.n_view = _table(["Type", "Value", "Source", "Process"], 1)
         self.tabs.addTab(self.n_view, "Network")
 
+        # Similar: earlier analyses with a close TLSH or shared indicators, YARA rules or dropped files
+        sw = QWidget()
+        sl = QVBoxLayout(sw)
+        sl.setContentsMargins(12, 12, 12, 12)
+        self.similar_note = label("", "Muted")
+        self.similar_note.setWordWrap(True)
+        sl.addWidget(self.similar_note)
+        self.s_model, _, self.s_view = _table(["Analysis", "Verdict", "Score", "File", "Why"], 4)
+        self.s_view.setSortingEnabled(False)  # ranked: closest first
+        self.s_view.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.s_view.doubleClicked.connect(self._open_similar)
+        sl.addWidget(self.s_view, 1)
+        self._similar_ids: list[int] = []
+        self.similar_tab = sw
+        self.tabs.addTab(sw, "Similar")
+
         # Screenshots of the guest while the sample ran (hidden when a run has none)
         self.filmstrip = Filmstrip()
         self.tabs.addTab(self.filmstrip, "Screenshots")
@@ -476,6 +493,10 @@ class ReportPage(QWidget):
         self.b_model.set_rows([])
         self.f_model.set_rows([])
         self.n_model.set_rows([])
+        self.s_model.set_rows([])
+        self._similar_ids = []
+        self.similar_note.setText("Looking for similar analyses...")
+        self.tabs.setTabText(self.tabs.indexOf(self.similar_tab), "Similar")
         self.raw_view.clear()
         self.tabs.setCurrentIndex(0)
         self.tabs.setEnabled(False)
@@ -547,6 +568,33 @@ class ReportPage(QWidget):
         self.raw_view.clear()
         self._raw_pending = raw_text
         self.tabs.setCurrentIndex(0)
+        self._load_similar(r["id"])
+
+    def _load_similar(self, analysis_id):
+        def show(rows):
+            if self._requested != analysis_id:
+                return
+            self._similar_ids = [row["id"] for row in rows]
+            self.s_model.set_rows(
+                [[f"#{x['id']}", x["verdict"], str(x["score"]), x["filename"], "; ".join(x["reasons"])] for x in rows]
+            )
+            self.tabs.setTabText(self.tabs.indexOf(self.similar_tab), f"Similar ({len(rows)})" if rows else "Similar")
+            self.similar_note.setText(
+                "Earlier analyses like this one, closest first: by TLSH (the file's bytes) and by the YARA rules, "
+                "indicators and dropped files they share. Double-click one to open it."
+                if rows
+                else "No earlier analysis shares this file's TLSH, YARA rules, indicators or dropped files."
+            )
+
+        def failed(e):
+            if self._requested == analysis_id:
+                self.similar_note.setText(f"Could not look for similar analyses: {e}")
+
+        self.ctx.bridge.call(similarity.similar(self.ctx.db, analysis_id), show, failed)
+
+    def _open_similar(self, index):
+        if 0 <= index.row() < len(self._similar_ids):
+            self.load(self._similar_ids[index.row()])
 
     def _on_tab(self, index):
         if self.tabs.widget(index) is self.raw_view and self._raw_pending is not None:

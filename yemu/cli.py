@@ -248,6 +248,29 @@ def cmd_report(args, cfg):
     return 0
 
 
+def cmd_similar(args, cfg):
+    from yemu.core import similarity
+
+    async def fetch(db):
+        if not await db.get_analysis_details(args.id):
+            return None
+        return await similarity.similar(db, args.id, limit=args.limit)
+
+    found = asyncio.run(_with_db(fetch, cfg))
+    if found is None:
+        print(f"Analysis #{args.id} not found.", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(found, indent=2, default=_json_default))
+    elif not found:
+        print(f"No earlier analysis looks like #{args.id}.")
+    for row in [] if args.json else found:
+        print(f"#{row['id']:<5} {row['verdict']:<10} {row['score']:>3}/100  {row['filename']}")
+        for reason in row["reasons"]:
+            print(f"       {reason}")
+    return 0
+
+
 def _backend(args, cfg):
     return create_backend(getattr(args, "backend", None) or cfg["vm"]["backend"], ui_callback=_printer(), config=cfg)
 
@@ -727,6 +750,12 @@ def build_parser():
     p = sub.add_parser("report", help="print one analysis with its events as JSON")
     p.add_argument("id", type=int)
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("similar", help="list earlier analyses like this one (TLSH, shared indicators and YARA rules)")
+    p.add_argument("id", type=int)
+    p.add_argument("--limit", type=int, default=10)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_similar)
 
     p = sub.add_parser("export", help="export one analysis as HTML, STIX 2.1, a MISP event, JSON or PDF")
     p.add_argument("id", type=int)

@@ -15,3 +15,6 @@ Zip and 7z samples are unpacked with pyzipper (https://github.com/danifus/pyzipp
 (https://github.com/miurahr/py7zr) with its codecs pyppmd, pybcj, inflate64 and multivolumefile, which are
 licensed under the GNU Lesser General Public License 2.1 or later. The release bundles ship them unmodified, as
 separate Python modules that can be replaced.
+
+The TLSH similarity hash (yemu/core/tlsh_hash.py) is a Python port of TLSH (https://github.com/trendmicro/tlsh),
+Copyright Trend Micro Incorporated, licensed under the Apache License, Version 2.0.

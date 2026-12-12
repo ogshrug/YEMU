@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Similar samples
+- Each report has a new **Similar** tab, and `yemu similar <id>` lists the same on the command line: earlier analyses that look like this one, closest first, with the reasons.
+- The file's TLSH (the fuzzy hash VirusTotal and MalwareBazaar show) is computed for every sample and shown on the Static tab. A distance up to 30 is very close, up to 100 related. It's a pure-Python port checked against Trend Micro's own code; the `py-tlsh` module is used instead when installed, for speed.
+- Analyses also match on what they share: YARA rules, domains, URLs and IP addresses contacted, indicators embedded in the file, the set of imported functions, and dropped files. PCAP-only indicators, the guest OSes' update and time servers, and values most of your analyses have don't count.
+- When an analysis ends, the log names the closest earlier one.
+- Database schema version 3 (a `tlsh` column and a `features` table). Older analyses are indexed the first time a report is compared with them.
+
 ## 0.9.30 (2026-12-12)
 
 ### HTTPS decryption in the fake internet

@@ -119,6 +119,8 @@ def static_rows(static, archive=None):
     """(label, value) rows describing the file, for the report page and the PDF."""
     rows = [("Unpacked from", archive_text(archive))] if archive else []
     rows.append(("Type", static.get("type", "?")))
+    if static.get("tlsh"):
+        rows.append(("TLSH", static["tlsh"]))
     if static.get("arch"):
         rows.append(("Architecture", f"{static['arch']}, {static.get('bits', '?')}-bit"))
     entropy = static.get("entropy", 0)
