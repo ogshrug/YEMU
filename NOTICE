@@ -18,3 +18,8 @@ separate Python modules that can be replaced.
 
 The TLSH similarity hash (yemu/core/tlsh_hash.py) is a Python port of TLSH (https://github.com/trendmicro/tlsh),
 Copyright Trend Micro Incorporated, licensed under the Apache License, Version 2.0.
+
+Memory forensics uses Volatility 3 (https://github.com/volatilityfoundation/volatility3), Copyright the
+Volatility Foundation, licensed under the Volatility Software License 1.0
+(https://www.volatilityfoundation.org/license/vsl-v1.0). The release bundles ship it unmodified, with its license
+in volatility3-<version>.dist-info/LICENSE.txt, and run it as a separate process.

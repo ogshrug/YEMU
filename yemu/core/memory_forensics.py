@@ -7,7 +7,7 @@ the processes, walked from the kernel's list and found by scanning memory (a pro
 scan only), code injected into processes (memory that is executable and writable, or executable with no file
 behind it), the open sockets, and on Linux the system call table (a rootkit's hook points outside the kernel).
 
-Volatility is an optional install (`pip install volatility3`; its own license, the VSL) and runs as a separate
+Volatility comes with YEMU (a dependency, and in the release builds; its own license, the VSL) and runs as a separate
 program in the locked-down worker (isolate.run_program), one plugin per run, on a copy of the symbols it needs.
 Linux needs the guest kernel's symbols (an ISF file): YEMU downloads them once per kernel from the
 Abyss-W4tcher/volatility3-symbols index, matched on the guest's /proc/version. Volatility gets Windows symbols
@@ -73,12 +73,15 @@ class ForensicsError(RuntimeError):
 
 
 def volatility_command(mcfg):
-    """How to start Volatility: [memory].volatility, then this Python's volatility3 module, then `vol` on PATH."""
+    """How to start Volatility: [memory].volatility, then the bundled or installed volatility3, then `vol` on PATH."""
     configured = (mcfg.get("volatility") or "").strip()
     if configured:
         found = shutil.which(configured) or (configured if os.path.isfile(configured) else None)
         return [found] if found else None
-    if not getattr(sys, "frozen", False) and importlib.util.find_spec("volatility3") is not None:
+    if getattr(sys, "frozen", False):
+        # the release builds carry it: their console executable runs it (packaging/entry_cli.py)
+        return [str(Path(sys.executable).with_name("yemu.exe" if os.name == "nt" else "yemu")), "--yemu-volatility"]
+    if importlib.util.find_spec("volatility3") is not None:
         return [sys.executable, "-c", "import sys; sys.argv[0] = 'vol'; from volatility3.cli import main; main()"]
     found = shutil.which("vol") or shutil.which("vol3")
     return [found] if found else None

@@ -678,7 +678,7 @@ def cmd_doctor(args, cfg):
         _check(
             "Volatility 3 (memory forensics)",
             bool(command),
-            " ".join(command[:1]) if command else "not installed: pip install volatility3 (optional)",
+            " ".join(command[:1]) if command else "not found: pip install volatility3, or set [memory].volatility",
         )
 
     print("\nDesktop app:")
