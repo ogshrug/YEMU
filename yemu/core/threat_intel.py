@@ -328,8 +328,9 @@ class IntelIndex:
                 see(f"domain:{name}", f"looked up {name}")
             host = norm_domain((row.get("host") or "").split(":")[0]) if kind == "http" else ""
             if host:
-                see(f"domain:{host}", f"sent an HTTP request to {host}")
-                if url := norm_url(f"http://{row['host']}{row.get('path') or '/'}"):
+                scheme = "https" if row.get("tls") else "http"
+                see(f"domain:{host}", f"sent an {scheme.upper()} request to {host}")
+                if url := norm_url(f"{scheme}://{row['host']}{row.get('path') or '/'}"):
                     see(f"url:{url}", f"requested {url}")
             if kind == "tls" and (sni := norm_domain(row.get("sni"))):
                 see(f"domain:{sni}", f"opened a TLS connection to {sni}")

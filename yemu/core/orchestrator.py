@@ -16,7 +16,17 @@ from typing import Any
 
 from yemu import config as yemu_config
 from yemu import paths
-from yemu.core import capa_scan, disk_diff, ebpf_trace, enrichment, heuristics, isolate, screenshots, static_info
+from yemu.core import (
+    capa_scan,
+    disk_diff,
+    ebpf_trace,
+    enrichment,
+    heuristics,
+    isolate,
+    screenshots,
+    static_info,
+    tls_ca,
+)
 from yemu.core.qemu_backend import RELAY_GUEST_PORT
 from yemu.core.relay import Relay, relayable
 from yemu.core.vm_backend import GuestCommandError, create_backend, lock_vm
@@ -776,6 +786,14 @@ class Orchestrator:
                 run.relay_task = asyncio.create_task(run.relay.run())
             elif fcfg["relay_proxy"]:
                 self._notify_ui("The real-internet relay needs the QEMU backend; it is off for this run.", "WARN")
+        ca = None
+        if fcfg["tls"] == "decrypt":
+            try:  # a CA for this run only: the guest trusts it, and the fake internet signs with it
+                ca = await asyncio.to_thread(tls_ca.make)
+                settings_json.update(ca["settings"])
+            except Exception as e:  # noqa: BLE001  (decryption is a bonus: the fake internet still runs)
+                self._notify_ui(f"Could not make a CA for HTTPS decryption ({e}); TLS is only logged.", "WARN")
+                settings_json["tls"] = "close"
         fd, local = tempfile.mkstemp(prefix="yemu-fakenet-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(settings_json, f)
@@ -788,6 +806,8 @@ class Orchestrator:
         if not copied:
             self._notify_ui("Could not copy the fake internet into the guest; the sample runs offline.", "WARN")
             return
+        if ca:
+            await self._trust_ca(run, ca)
         ports = fcfg["tcp_ports"]
         if run.windows:
             ips = sorted({fcfg["answer_ip"]} | {o["ip"] for o in fcfg["dns_overrides"] if o.get("ip")})
@@ -821,6 +841,38 @@ class Orchestrator:
         else:
             self._notify_ui(
                 f"The fake internet did not start ({ready.strip()[:200]}); the sample runs offline.", "WARN"
+            )
+
+    async def _trust_ca(self, run, ca):
+        """Make the guest trust this run's CA, so programs that use the system's certificates accept the fake
+        internet's; the snapshot revert removes it again."""
+        sep = "\\" if run.windows else "/"
+        guest = f"{run.workdir}{sep}yemu-ca.{'cer' if run.windows else 'pem'}"
+        fd, local = tempfile.mkstemp(prefix="yemu-ca-")
+        with os.fdopen(fd, "wb") as f:
+            f.write(ca["ca_der"] if run.windows else ca["ca_pem"].encode("ascii"))
+        try:
+            if not await self.vm_manager.inject_file_via_agent(run.guest_os, local, guest):
+                raise GuestCommandError("could not copy the CA into the guest")
+            if run.windows:
+                from yemu.core.windows_guest import q as ps_quote
+
+                out = await run.windows.ps(tls_ca.WINDOWS_TRUST.replace("{ca}", ps_quote(guest)))
+            else:
+                out = await self.vm_manager.run_command(
+                    run.guest_os, tls_ca.LINUX_TRUST.replace("{ca}", q(guest)), timeout=120
+                )
+        except (GuestCommandError, OSError) as e:
+            out = str(e)
+        finally:
+            os.remove(local)
+        if "trusted" in out:
+            self._notify_ui("HTTPS is decrypted: the guest trusts a CA made for this run.")
+        else:
+            self._notify_ui(
+                f"The guest didn't take this run's CA ({out.strip()[:120] or 'no store found'}); HTTPS connections "
+                "are refused by most programs and logged by name.",
+                "WARN",
             )
 
     def _defender_wanted(self):
