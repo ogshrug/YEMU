@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.28 (2026-12-12)
 
 ### Password-protected archives
 - Give YEMU a zip or 7z as malware is usually shared, and it opens it for you. The passwords in the new `[analysis].archive_passwords` (`infected`, `malware`, `virus`) are tried in order; if none fits, the Analyze page asks for the password, and `yemu analyze` takes `--password`.
