@@ -136,10 +136,9 @@ def _procmon(args):
 
 
 def _sysmon(args):
-    import xml.etree.ElementTree  # noqa: F401
+    from yemu.core.sysmon import Parser, warm
 
-    from yemu.core.sysmon import Parser
-
+    warm()
     f = open(args["path"], "rb")  # noqa: SIM115  (closed by run)
 
     def run():
@@ -184,8 +183,9 @@ def _ebpf_live():
 
 
 def _sysmon_live():
-    from yemu.core.sysmon import Parser
+    from yemu.core.sysmon import Parser, warm
 
+    warm()
     state: dict = {}
 
     def handle(request):

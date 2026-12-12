@@ -73,6 +73,13 @@ def started(guid):
         return 0
 
 
+def warm():
+    """Load what parsing loads on first use (strptime's module, expat), before the worker locks down: after that
+    it can't open a file, a module's included."""
+    _epoch("2026-01-01 00:00:00.000", 0)
+    ET.fromstring("<a/>")
+
+
 def _name(image):
     return (image or "").replace("/", "\\").rsplit("\\", 1)[-1]
 
