@@ -312,7 +312,7 @@ class WindowsGuest:
             f"Register-ScheduledTask -TaskName {task} -Action $a -Principal $p -Settings $s -Force | Out-Null; "
             f"Start-ScheduledTask -TaskName {task}"
         )
-        run.launched = asyncio.get_running_loop().time()
+        self.orch._launched(run)
         self._live_from(out)
 
     def _live_from(self, out):

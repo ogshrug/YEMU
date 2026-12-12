@@ -249,6 +249,8 @@ class _Run:
         self.guest_pcap = f"{self.workdir}/capture.pcap"
         self.guest_rules = f"{self.workdir}/rules.yarc"
         self.launched = 0.0  # loop time the sample (or the package's programs) started
+        self.submitted = 0.0  # loop time the analysis was asked for
+        self.vm_ready = 0.0  # ... and the guest agent answered
         self.host_pcap = None  # set when the backend captures traffic outside the guest
         self.fakenet = False  # the fake internet is answering in the guest
         self.fakenet_log = f"{self.workdir}/fakenet.log"
@@ -308,6 +310,7 @@ class Orchestrator:
         origin: the archive the sample was taken out of ({archive, sha256, member, kind}), shown in the report."""
         acfg = self.config["analysis"]
         run = _Run(sample_path, guest_os, snapshot_name, run_gui, run_pcap)
+        run.submitted = asyncio.get_running_loop().time()
         run.execution_wait = int(execution_wait or acfg["execution_wait"])
         run.origin = origin
         run.source_url = source_url
@@ -605,6 +608,19 @@ class Orchestrator:
         await self._memory_scan(run)
         await self._collect(run)
 
+    @staticmethod
+    def _timings(run):
+        """Seconds from submission to the VM being ready and to the sample starting (0: didn't get there)."""
+        since = lambda t: round(t - run.submitted, 1) if t else 0  # noqa: E731
+        return {"vm_ready": since(run.vm_ready), "sample_started": since(run.launched)}
+
+    def _launched(self, run):
+        run.launched = now = asyncio.get_running_loop().time()
+        self._notify_ui(
+            f"The sample started {now - run.submitted:.0f} s after it was submitted "
+            f"(the VM was ready after {run.vm_ready - run.submitted:.0f} s)."
+        )
+
     async def _guest_clock(self, run):
         """How far the guest's clock is off: the fake internet and Procmon log in guest time, and a Windows guest
         reads the hardware clock as local time, hours off from the host's records (firewall, PCAP)."""
@@ -658,6 +674,11 @@ class Orchestrator:
         self._notify_ui("Waiting for guest agent...")
         if not await vm.wait_for_guest_agent(run.guest_os, timeout=self.config["vm"]["agent_timeout"]):
             raise AnalysisAborted("The guest agent did not respond; cannot control the VM.")
+        run.vm_ready = asyncio.get_running_loop().time()
+        if vm.resumed(run.guest_os):
+            # restored from a memory snapshot: the guest's clock is where it was then (and this run's HTTPS CA
+            # would not be valid yet)
+            await vm.sync_clock(run.guest_os)
 
         self._notify_ui("Injecting sample into VM...")
         if vm.guest_os(run.guest_os) == "windows":
@@ -714,7 +735,7 @@ class Orchestrator:
                 run,
                 f"{user}chmod 755 {w} {s} && cd {w} && ({self._traced(run, s)} </dev/null >/dev/null 2>&1 &)",
             )
-            run.launched = asyncio.get_running_loop().time()
+            self._launched(run)
             return
         # a package: install it (its maintainer scripts run as root, which is where packaged malware acts),
         # then start every program it put on the PATH. Dependencies can't be fetched on the isolated network,
@@ -738,7 +759,7 @@ class Orchestrator:
         await self._cmd(run, f"nohup sh -c {q(script)} >/dev/null 2>&1 &")
         while not (await self._cmd(run, f"[ -f {w}/done ] && echo done")).strip():
             await asyncio.sleep(3)  # the analysis timeout bounds this
-        run.launched = asyncio.get_running_loop().time()
+        self._launched(run)
         rc = (await self._cmd(run, f"cat {w}/install.rc")).strip()
         log_tail = (await self._cmd(run, f"tail -c 4000 {w}/install.log")).strip()
         programs = (await self._cmd(run, f"cat {w}/launched 2>/dev/null")).split()
@@ -1584,7 +1605,7 @@ class Orchestrator:
                 threat_score=score,
                 verdict=verdict,
                 yara_matches=yara_matches,
-                scoring={"weights": scorer.weights, "findings": findings},
+                scoring={"weights": scorer.weights, "findings": findings, "timings": self._timings(run)},
             )
         except Exception as e:
             self._notify_ui(f"Threat scoring failed: {e}", "WARN")

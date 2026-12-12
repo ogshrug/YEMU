@@ -157,7 +157,7 @@ YEMU has three VM backends. `[vm].backend = "auto"` (the default) picks the firs
 | Backend | Hosts | How it works |
 |---|---|---|
 | `libvirt` | Linux | libvirt/QEMU-KVM domains, the guest agent through libvirt, isolated libvirt networks, and live memory snapshots. Needs libvirt installed (`scripts/setup_linux.sh` sets it up); the Linux bundle and source installs both support it |
-| `qemu` | Windows, Linux | Runs `qemu-system-x86_64` directly and talks to the guest agent over a local socket. Uses WHPX, KVM or TCG acceleration. Uses QEMU user-mode networking (`restrict=on` for analysis). Snapshots are qcow2 disk snapshots |
+| `qemu` | Windows, Linux | Runs `qemu-system-x86_64` directly and talks to the guest agent over a local socket. Uses WHPX, KVM or TCG acceleration. Uses QEMU user-mode networking (`restrict=on` for analysis). Snapshots are qcow2 snapshots; on KVM they keep the running guest's memory too, so a run starts it in seconds instead of booting it (`[qemu].memory_snapshots`). WHPX can't save a running guest, so on Windows hosts every run boots |
 | `mock` | any | Canned responses, so you can explore the UI and CLI without a hypervisor |
 
 Guests can be Linux (traced with eBPF, or strace where the guest has no bpftrace) or Windows 11 (traced with Process Monitor). See "Preparing an analysis VM".

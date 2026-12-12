@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 
 from yemu.core import screenshots
 from yemu.core.qga import AgentError, GuestAgent
@@ -261,6 +262,8 @@ class VMManager(VMBackend):
         dom = self._get_domain(vm_name)
         if not dom:
             return False
+        if not dom.isActive():
+            self.logger.warning(f"{vm_name} is off: its snapshot holds the disk only, so every run boots it")
         xml = f"""
         <domainsnapshot>
           <name>{snapshot_name}</name>
@@ -319,7 +322,7 @@ class VMManager(VMBackend):
             if loop.time() >= deadline:
                 self.logger.warning(f"Guest agent timeout for VM {vm_name}.")
                 return False
-            await asyncio.sleep(5)
+            await asyncio.sleep(1)
 
     async def stop_vm(self, vm_name):
         self.logger.info(f"Stopping VM: {vm_name}")
@@ -477,10 +480,23 @@ class VMManager(VMBackend):
         try:
             snap = dom.snapshotLookupByName(snapshot_name)
             dom.revertToSnapshot(snap)
+            # a snapshot of the running VM (provisioning takes it so) comes back running: no boot to wait for
+            self._resumed = {*getattr(self, "_resumed", set()) - {vm_name}, *([vm_name] if dom.isActive() else [])}
             return True
         except libvirt.libvirtError as e:
             self.logger.error(f"Failed to revert to snapshot {snapshot_name}: {e}")
             raise RuntimeError(f"Failed to revert to snapshot: {e}") from e
+
+    def resumed(self, vm_name):
+        return vm_name in getattr(self, "_resumed", set())
+
+    async def sync_clock(self, vm_name):
+        try:
+            await self._agent(vm_name, timeout=10).execute("guest-set-time", {"time": time.time_ns()})
+            return True
+        except (AgentError, GuestCommandError) as e:
+            self.logger.info(f"Could not set {vm_name}'s clock: {e}")
+            return False
 
     async def screenshot(self, vm_name, path):
         dom = self._get_domain(vm_name, quiet=True)

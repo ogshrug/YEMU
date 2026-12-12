@@ -41,6 +41,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "accel": "auto",  # auto | whpx | kvm | hvf | tcg
         "extra_args": [],
         "disguise": True,  # report a real PC's firmware, board and disk instead of QEMU's names
+        "memory_snapshots": True,  # KVM/TCG: snapshot the running guest, so runs start it in seconds, not a boot
     },
     "network": {
         "name": "malware-analysis",
@@ -191,6 +192,7 @@ bin_dir = ""                # e.g. 'C:\Program Files\qemu'; empty = PATH + usual
 accel = "auto"              # auto | whpx | kvm | hvf | tcg
 extra_args = []
 disguise = true             # the guest sees a real PC's firmware, board and disk names, not QEMU's
+memory_snapshots = true     # KVM/TCG: the snapshot keeps the running guest's RAM, so a run starts without a boot
 
 [network]
 name = "malware-analysis"

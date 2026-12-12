@@ -16,6 +16,8 @@ checks = {
     "suspicious syscalls from strace": findings["syscall_alerts"] >= 1,
 }
 print(f"verdict {d['verdict']} ({d['threat_score']}), YARA {rules}")
+timings = json.loads(d["scoring"]).get("timings", {})
+print(f"submitted -> VM ready {timings.get('vm_ready')} s, -> sample started {timings.get('sample_started')} s")
 for reason in findings["reasons"]:
     print(f"  {reason['kind']}: {reason['text']}")
 for name, ok in checks.items():

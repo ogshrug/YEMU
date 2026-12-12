@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fast start on KVM: the baseline snapshot now keeps the running guest's memory (QEMU's `savevm`), and a run restores it (`-loadvm`) instead of booting, then sets the guest's clock. WHPX can't save a running guest, so Windows hosts keep the cold boot. `[qemu].memory_snapshots = false` turns it off. VMs made before this keep booting until they're made again. libvirt already restored a running snapshot; its guest clock is now set after the revert too.
+- Each run reports how long after submission the sample started, and when the VM was ready.
+- The guest agent is asked every second while a VM boots, instead of every 5 s.
+- The e2e job compares a run from the memory snapshot with a cold boot on KVM.
+
 ## 0.9.40 (2026-12-13)
 
 - Windows guests run Sysmon alongside Process Monitor. The progress log shows the sample's processes live, usually within a few seconds. The report and the score gain what Procmon doesn't see: threads started in processes that were running before the sample (injection), lsass.exe opened (decisive on its own), process images replaced in memory, DNS queries, and unsigned modules loaded. Procmon stays the record for processes, files and the registry, so existing verdicts don't change.

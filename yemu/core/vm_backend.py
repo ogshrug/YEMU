@@ -177,6 +177,14 @@ class VMBackend(ABC):
     async def inject_file(self, vm_name, local_path, guest_path):
         """Copy a file into a (possibly stopped) guest."""
 
+    def resumed(self, vm_name):
+        """True when the VM's current run started from a memory snapshot (the guest was already up)."""
+        return False
+
+    async def sync_clock(self, vm_name):
+        """Set the guest's clock to the host's through the guest agent; False when that failed."""
+        return True
+
     @abstractmethod
     async def set_user_password(self, vm_name, user, password):
         """Give a guest account a new password through the guest agent (guest-set-user-password): no command line,

@@ -24,6 +24,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -153,10 +154,13 @@ class QemuBackend(VMBackend):
         self.accel_pref = qcfg.get("accel", "auto")
         self.extra_args = list(qcfg.get("extra_args", []))
         self.disguise = bool(qcfg.get("disguise", True))
+        self.memory_snapshots = bool(qcfg.get("memory_snapshots", True))
         self.qemu_system = find_binary("qemu-system-x86_64", self.bin_dir)
         self.qemu_img = find_binary("qemu-img", self.bin_dir)
         self._accel = None
         self._export_lock = asyncio.Lock()  # one snapshot export at a time in this process
+        self._loadvm: dict[str, str] = {}  # vm -> the memory snapshot its next start restores (revert_to_snapshot)
+        self._resumed: set[str] = set()  # VMs whose current run started from a memory snapshot
 
     # --- helpers ---
     def available(self):
@@ -385,6 +389,8 @@ class QemuBackend(VMBackend):
             # with the GTK window, an interactive session's Ubuntu guest froze about a minute after boot under WHPX
             # (QMP and the agent stopped answering) in three runs of three; with SDL, or none, it never did.
             cmd += ["-display", CONSOLE_WINDOW]
+        if state.get("loadvm"):
+            cmd += ["-loadvm", state["loadvm"]]  # disk and RAM as they were: the guest is up at once
         return cmd + self.extra_args
 
     # --- inventory ---
@@ -448,6 +454,10 @@ class QemuBackend(VMBackend):
         else:
             state["qmp_port"], state["qga_port"] = _free_port(), _free_port()
         state["relay_port"] = _free_port()
+        loadvm = self._loadvm.pop(vm_name, None)
+        if loadvm:
+            state["loadvm"] = loadvm
+        self._resumed.discard(vm_name)
         cmd = self.build_command(vm, state)
         self.logger.info(f"Starting QEMU ({self.accel}): {' '.join(cmd)}")
         log = open(vm_dir / "qemu.log", "ab")
@@ -470,12 +480,18 @@ class QemuBackend(VMBackend):
         for _ in range(30):
             if proc.poll() is not None:
                 tail = (vm_dir / "qemu.log").read_text(encoding="utf-8", errors="replace")[-800:]
-                self._notify_ui(f"QEMU exited during start: {tail.strip()}", "CRITICAL")
                 self._clear_run(vm_name, state)
+                if loadvm:  # the memory snapshot doesn't fit this QEMU or VM any more: revert the disk, cold boot
+                    self.logger.warning(f"Restoring {vm_name}'s memory snapshot failed: {tail.strip()[-300:]}")
+                    await self._run_tool(self.qemu_img, "snapshot", "-a", loadvm, vm["disk_path"])
+                    return await self.start_vm(vm_name, display=display, capture=capture)
+                self._notify_ui(f"QEMU exited during start: {tail.strip()}", "CRITICAL")
                 return False
             try:
                 # probe directly: is_running would drop run.json while QEMU is still opening the socket
                 await QMP(*_endpoint(state, "qmp"), timeout=2).command("query-status")
+                if loadvm:
+                    self._resumed.add(vm_name)
                 return True
             except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError):
                 await asyncio.sleep(1)
@@ -572,9 +588,37 @@ class QemuBackend(VMBackend):
         await self.stop_vm(clone_name)
         shutil.rmtree(self._vm_dir(clone_name), ignore_errors=True)
 
+    def resumed(self, vm_name):
+        return vm_name in self._resumed
+
+    async def sync_clock(self, vm_name):
+        try:
+            async with self._agent(vm_name, timeout=10) as qga:
+                await qga.execute("guest-set-time", {"time": time.time_ns()})
+            return True
+        except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError) as e:
+            self.logger.info(f"Could not set {vm_name}'s clock: {e}")
+            return False
+
+    def saves_memory(self, vm):
+        """WHPX can't save a running guest's RAM (no migration); KVM and TCG can."""
+        return self.memory_snapshots and self.accel in ("kvm", "tcg") and not vm.get("clone_of")
+
+    async def _memory_snapshot(self, disk, snapshot_name):
+        """True when the disk's snapshot holds the guest's RAM too (taken with savevm)."""
+        try:
+            info = json.loads(await self._run_tool(self.qemu_img, "info", "-U", "--output=json", disk))
+        except (RuntimeError, ValueError):
+            return False
+        return any(s.get("name") == snapshot_name and s.get("vm-state-size", 0) > 0 for s in info.get("snapshots", []))
+
     async def revert_to_snapshot(self, vm_name, snapshot_name="clean-baseline"):
         vm = self._require(vm_name)
         await self.stop_vm(vm_name)
+        self._loadvm.pop(vm_name, None)
+        if self.saves_memory(vm) and await self._memory_snapshot(vm["disk_path"], snapshot_name):
+            self._loadvm[vm_name] = snapshot_name  # start_vm restores disk and RAM together (-loadvm)
+            return True
         if vm.get("clone_of"):  # a fresh disk on the snapshot's export
             try:
                 await self._new_overlay(vm, await self._base_image(self._require(vm["clone_of"]), snapshot_name))
@@ -589,6 +633,13 @@ class QemuBackend(VMBackend):
 
     async def create_snapshot(self, vm_name, snapshot_name="clean-baseline", description="Clean state"):
         vm = self._require(vm_name)
+        if (
+            self.saves_memory(vm)
+            and await self.is_running(vm_name)
+            and await self._save_running(vm_name, snapshot_name)
+        ):
+            await self._graceful_stop(vm_name)
+            return True
         # Disk snapshots need a quiesced, powered-off guest
         await self._graceful_stop(vm_name)
         try:
@@ -600,6 +651,20 @@ class QemuBackend(VMBackend):
             self.logger.error(f"Failed to create snapshot: {e}")
             return False
 
+    async def _save_running(self, vm_name, snapshot_name):
+        """savevm: the disk and the running guest's RAM under one name, so a run starts the guest already up."""
+        state = self._run_state(vm_name) or {}
+        try:
+            qmp = QMP(*_endpoint(state, "qmp"), timeout=600)
+            out = await qmp.command("human-monitor-command", {"command-line": f"savevm {snapshot_name}"})
+        except (OSError, asyncio.TimeoutError, AgentError, KeyError, json.JSONDecodeError) as e:
+            self.logger.warning(f"savevm failed on {vm_name}: {e}")
+            return False
+        if isinstance(out, str) and out.strip():  # HMP reports errors as text
+            self.logger.warning(f"savevm failed on {vm_name}: {out.strip()}")
+            return False
+        return await self._memory_snapshot(self._require(vm_name)["disk_path"], snapshot_name)
+
     def restarts_on_reboot(self, vm):
         """WHPX crashes ("Unexpected VP exit code 4") when a Windows guest reboots itself, so those VMs run with
         -no-reboot: QEMU exits instead, and the agent wait cold-starts them again."""
@@ -608,7 +673,9 @@ class QemuBackend(VMBackend):
     async def wait_for_guest_agent(self, vm_name, timeout=300):
         self.logger.info(f"Waiting for guest agent on {vm_name} (timeout {timeout}s)...")
         state = self._run_state(vm_name) or {}
-        for _ in range(max(1, timeout // 5)):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while loop.time() < deadline:
             if not await self.is_running(vm_name):
                 if self.restarts_on_reboot(self._load(vm_name) or {}):
                     self.logger.info(f"{vm_name} rebooted; starting it again")
@@ -621,7 +688,7 @@ class QemuBackend(VMBackend):
                     await qga.ping()
                 return True
             except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, AgentError, json.JSONDecodeError):
-                await asyncio.sleep(5)
+                await asyncio.sleep(1)
         self.logger.warning(f"Guest agent timeout for VM {vm_name}.")
         return False
 
