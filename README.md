@@ -142,6 +142,7 @@ Linux samples are traced with an eBPF program ([bpftrace](https://github.com/bpf
 - It needs bpftrace 0.20 or newer, an x86-64 guest whose kernel has BTF (`/sys/kernel/btf/vmlinux`), and `setpriv`. VMs made with `yemu vm create` from 0.9.19 on have bpftrace. Older VMs keep using strace until they're rebuilt, or until bpftrace is installed in the guest and the snapshot is retaken.
 - `[analysis].tracer`: `auto` (default) uses eBPF where the guest can run it and strace elsewhere, `ebpf` does the same but warns when it falls back, and `strace` always uses strace.
 - Strings (file names, arguments) are cut at 200 bytes; strace keeps 256. If the sample makes syscalls faster than the tracer can hand them over, some are lost, and the run says how many.
+- **Live**: while the sample runs, YEMU reads what the trace gained about once a second and shows each new process in the progress log as it starts. The live view is a preview. The full trace is parsed again at the end, and that's what the report and the score use. strace guests show their processes at the end only.
 
 ## Platform support
 

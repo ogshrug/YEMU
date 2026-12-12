@@ -8,6 +8,9 @@ has taken over can lie about its results but can't run code in YEMU. The caller 
 
 Run inline (in-process) with the same task code when [analysis].isolate_parsers is off.
 
+Stream keeps one worker running for data that arrives in pieces (the live eBPF trace): it locks down the same way,
+then answers one JSON line per request line, and the caller starts a new one if it dies.
+
 run_program() confines a program that isn't YEMU's own code (Volatility) the same way, except that it may read files
 and write in its own folder: the worker limits and lowers itself, then starts the program, which inherits all of it.
 """
@@ -18,8 +21,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 WORKER_FLAG = "--yemu-isolated-worker"
+STREAM_FLAG = "-stream"  # after WORKER_FLAG: a Stream's worker
 MAX_RESULT_MB = 256
 NO_WINDOW: dict = {"creationflags": 0x08000000} if os.name == "nt" else {}
 _HELD: list = []
@@ -154,6 +159,16 @@ TASKS = {
 }  # fmt: skip
 
 
+def _ebpf_live():
+    from yemu.core.ebpf_trace import LiveParser
+
+    parser = LiveParser()
+    return lambda request: parser.feed(request["lines"])
+
+
+STREAMS = {"ebpf_live": _ebpf_live}
+
+
 def run_inline(task, args):
     return TASKS[task](args)()
 
@@ -237,6 +252,72 @@ def _remove(folder):
         if not os.path.exists(folder):
             return
         time.sleep(0.25)
+
+
+class Stream:
+    """A long-lived worker for one kind of stream: await feed(request) returns its reply. If the worker dies or
+    takes longer than `timeout` seconds on a request, it's killed and a new one takes the next request (at most
+    `restarts` times); that request's reply is lost (ParserError)."""
+
+    def __init__(self, kind, *, memory_mb=1024, cpu_seconds=3600, timeout=30, restarts=3, confine=True):
+        if kind not in STREAMS:
+            raise ValueError(kind)
+        self.kind, self.memory_mb, self.cpu_seconds = kind, memory_mb, cpu_seconds
+        self.timeout, self.restarts, self.confine = timeout, restarts, confine
+        self.worker: Any = None
+        self.inline = None if confine else STREAMS[kind]()
+        self.started = 0
+
+    async def _start(self):
+        import asyncio
+
+        if self.started > self.restarts:
+            raise ParserError(f"{self.kind}: the worker failed {self.started} times; giving up")
+        self.started += 1
+        self.worker = await asyncio.create_subprocess_exec(
+            *_worker_command(), STREAM_FLAG, self.kind, str(self.memory_mb), str(self.cpu_seconds),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, limit=MAX_RESULT_MB << 20,
+            cwd=tempfile.gettempdir(), start_new_session=sys.platform != "win32", **NO_WINDOW,
+        )  # fmt: skip
+
+    async def feed(self, request):
+        import asyncio
+
+        if self.inline:
+            return self.inline(request)
+        if self.worker is None or self.worker.returncode is not None:
+            await self._start()
+        try:
+            self.worker.stdin.write(json.dumps(request).encode() + b"\n")
+            await self.worker.stdin.drain()
+            line = await asyncio.wait_for(self.worker.stdout.readline(), self.timeout)
+            reply = json.loads(line)
+        except (OSError, ValueError, asyncio.TimeoutError, ConnectionError) as e:
+            await self.close()
+            raise ParserError(f"{self.kind}: the worker stopped ({type(e).__name__})") from None
+        if not isinstance(reply, dict) or not reply.get("ok"):
+            raise ParserError(f"{self.kind}: {reply.get('error') if isinstance(reply, dict) else 'bad reply'}")
+        return reply.get("result")
+
+    async def close(self):
+        worker, self.worker = self.worker, None
+        if worker is None or worker.returncode is not None:
+            return
+        try:
+            worker.stdin.close()
+        except OSError:
+            pass
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(worker.pid)], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=False, **NO_WINDOW)  # fmt: skip
+        else:
+            import signal
+
+            try:
+                os.killpg(worker.pid, signal.SIGKILL)
+            except OSError:
+                pass
+        await worker.wait()
 
 
 def label_low(path):
@@ -464,7 +545,26 @@ def _windows_low_integrity():
     return bool(adv.SetTokenInformation(token, 25, ctypes.byref(label), size))  # TokenIntegrityLevel
 
 
+def stream_main(argv):
+    """The worker's side of Stream: set up, lock down, then a JSON line in, a JSON line out, until stdin closes."""
+    kind, memory_mb, cpu_seconds = argv
+    out = sys.stdout
+    handle = STREAMS[kind]()
+    lockdown = _limit_resources(int(memory_mb), int(cpu_seconds))
+    lockdown += _lockdown()
+    for line in sys.stdin:
+        try:
+            reply = {"ok": True, "result": handle(json.loads(line)), "lockdown": lockdown}
+        except Exception as e:  # noqa: BLE001  (a bad request is reported; the worker carries on)
+            reply = {"ok": False, "error": f"{type(e).__name__}: {e}"[:2000]}
+        out.write(json.dumps(reply) + "\n")
+        out.flush()
+    return 0
+
+
 def worker_main(argv):
+    if argv and argv[0] == STREAM_FLAG:
+        return stream_main(argv[1:])
     request_path, result_path = argv
     if request_path == "-":  # the request on stdin (how run() sends it)
         request = json.loads(sys.stdin.buffer.read())
