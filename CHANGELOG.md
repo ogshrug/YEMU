@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.37 (2026-12-13)
 
 - Every finding of a run (processes, files, registry, network, YARA, progress stages, screenshots) is now published on an event bus as it happens, numbered per analysis. The database, the CLI's output and the app's log subscribe to it; a live view will come next. What's stored, the reports and the scores are unchanged.
 
