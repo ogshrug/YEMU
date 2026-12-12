@@ -1,4 +1,5 @@
 import asyncio
+import filecmp
 import hashlib
 import json
 import logging
@@ -15,7 +16,7 @@ from typing import Any
 
 from yemu import config as yemu_config
 from yemu import paths
-from yemu.core import capa_scan, disk_diff, ebpf_trace, enrichment, heuristics, isolate, static_info
+from yemu.core import capa_scan, disk_diff, ebpf_trace, enrichment, heuristics, isolate, screenshots, static_info
 from yemu.core.qemu_backend import RELAY_GUEST_PORT
 from yemu.core.relay import Relay, relayable
 from yemu.core.vm_backend import GuestCommandError, create_backend, lock_vm
@@ -201,6 +202,8 @@ class _Run:
         self.sha256 = self.md5 = ""
         self.size = 0
         self.origin: dict | None = None  # the archive the sample came out of
+        self.screens: list[dict] = []  # screenshots taken while it ran: {file, t}
+        self.started_at = 0.0  # loop time the sample started, for the screenshots' timestamps
         self.size = 0
         self.static_matches = []
         self.static_info: dict = {}  # static_info.analyse of the sample
@@ -502,12 +505,14 @@ class Orchestrator:
             await run.windows.execute()
             watcher = asyncio.create_task(self._watch_connections(run)) if run.fakenet else None
             user = asyncio.create_task(self._simulate_user(run))
+            screens = asyncio.create_task(self._screenshots(run))
             try:
                 await run.windows.wait_for_exit()
             finally:
-                for task in (watcher, run.relay_task, user):
+                for task in (watcher, run.relay_task, user, screens):
                     if task:
                         task.cancel()
+            await self._screenshot(run, final=True)
             try:
                 await run.windows.memory_scan()
             except Exception as e:
@@ -549,11 +554,14 @@ class Orchestrator:
             return
         await self._execute(run)
         user = asyncio.create_task(self._simulate_user(run))
+        screens = asyncio.create_task(self._screenshots(run))
         await asyncio.sleep(0)  # let it start, even if the sample exits at once
         try:
             await self._wait_for_exit(run)
         finally:
             user.cancel()
+            screens.cancel()
+        await self._screenshot(run, final=True)
         # after the wait, so unpacked or injected code is in memory; long-lived processes are what's left
         await self._memory_scan(run)
         await self._collect(run)
@@ -982,6 +990,43 @@ class Orchestrator:
         except Exception as e:
             self._notify_ui(f"Memory scan failed: {e}", "WARN")
 
+    async def _screenshots(self, run):
+        """A screenshot of the guest every [analysis].screenshot_interval seconds while the sample runs."""
+        interval = self.config["analysis"].get("screenshot_interval", 5)
+        if not interval or run.run_gui:  # an interactive session: the analyst is watching the screen
+            return
+        run.started_at = asyncio.get_running_loop().time()
+        try:
+            while await self._screenshot(run):
+                await asyncio.sleep(interval)
+        except asyncio.CancelledError:
+            pass
+
+    async def _screenshot(self, run, final=False):
+        """Take one frame; False when there's no point taking more (cap reached, or the backend can't)."""
+        acfg = self.config["analysis"]
+        if not acfg.get("screenshot_interval", 5) or run.run_gui or not run.analysis_id:
+            return False
+        if len(run.screens) >= acfg.get("max_screenshots", 30) + (1 if final else 0):
+            return False
+        folder = screenshots.folder(run.analysis_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{len(run.screens):03d}.png"
+        try:
+            if not await self.vm_manager.screenshot(run.guest_os, path):
+                path.unlink(missing_ok=True)
+                return False
+        except Exception as e:  # noqa: BLE001  (a missing screenshot never stops an analysis)
+            self.logger.info(f"Screenshot failed: {e}")
+            path.unlink(missing_ok=True)
+            return False
+        if run.screens and filecmp.cmp(folder / run.screens[-1]["file"], path, shallow=False):
+            path.unlink()  # nothing changed on screen since the last one
+            return True
+        loop_time = asyncio.get_running_loop().time()
+        run.screens.append({"file": path.name, "t": round(loop_time - (run.started_at or loop_time), 1)})
+        return True
+
     async def _simulate_user(self, run):
         """Moves the mouse around while the sample runs, as a person would: some samples sleep until the pointer
         moves, to tell a sandbox from a desktop."""
@@ -1305,6 +1350,8 @@ class Orchestrator:
             static_info.add_findings(findings, run.static_info)
             if run.origin:
                 findings["archive"] = run.origin
+            if run.screens:
+                findings["screenshots"] = run.screens
             await self._add_capa(run, findings)
             await self._threat_intel(run, findings)
             await self._add_lookups(run, findings)

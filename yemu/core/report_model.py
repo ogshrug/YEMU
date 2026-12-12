@@ -7,6 +7,8 @@ import json
 from collections import Counter
 from datetime import datetime, timezone
 
+from yemu.core import screenshots
+
 
 def _loads(value, default):
     if isinstance(value, str):
@@ -221,6 +223,8 @@ def build_report(details, events):
         "static": (scoring.get("findings") or {}).get("static") or {},
         # the archive the sample was taken out of: {archive, sha256, member, kind}
         "archive": (scoring.get("findings") or {}).get("archive") or {},
+        # the guest's screen while the sample ran: [{path (a PNG), t (seconds after it started)}]
+        "screenshots": screenshots.frames(details.get("id") or 0, (scoring.get("findings") or {}).get("screenshots")),
         # capa: {"capabilities": [{name, namespace, attack, mbc, matches}], "techniques": [...], "total", "version"}
         "capa": (scoring.get("findings") or {}).get("capa") or {},
         "score": details.get("threat_score") or 0,

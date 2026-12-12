@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Screenshots of the guest
+- YEMU takes a screenshot of the guest's screen every `[analysis].screenshot_interval` seconds (5; 0 turns it off) while the sample runs, plus one when it's done, up to `[analysis].max_screenshots` (30). A frame that matches the one before is dropped, so an idle screen costs nothing.
+- The report's new Screenshots tab plays them as a filmstrip: pick a frame to see it large, with how long after the sample started it was taken. The tab only shows when a run has screenshots.
+- The HTML report embeds up to 12 of them; the PNGs are kept in the run's captures folder (`<id>-screens`).
+- QEMU takes them over QMP and libvirt through its screenshot stream, both as PNG.
+
+### Fixed
+- A stat card's accent colour (red for YARA hits) is only used for a value above zero, so "YARA hits 0" is no longer shown in red.
+
 ## 0.9.28 (2026-12-12)
 
 ### Password-protected archives

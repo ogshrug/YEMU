@@ -4,8 +4,8 @@ import json
 from datetime import datetime
 from typing import Any
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSize, QSortFilterProxyModel, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -13,7 +13,10 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
+    QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMenu,
     QPlainTextEdit,
     QSizePolicy,
@@ -122,6 +125,70 @@ class _RowModel(QAbstractTableModel):
         if role != Qt.ItemDataRole.DisplayRole or orientation != Qt.Orientation.Horizontal:
             return None
         return self.headers[section]
+
+
+class Filmstrip(QWidget):
+    """The guest's screen while the sample ran: one large frame above a strip of thumbnails."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(8)
+        self.view = QLabel()
+        self.view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.view.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.view.setMinimumHeight(160)
+        lay.addWidget(self.view, 1)
+        self.caption = label("", "Muted")
+        self.caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.caption)
+        self.strip = QListWidget()
+        self.strip.setObjectName("Plain")
+        self.strip.setViewMode(QListWidget.ViewMode.IconMode)
+        self.strip.setFlow(QListWidget.Flow.LeftToRight)
+        self.strip.setWrapping(False)
+        self.strip.setMovement(QListWidget.Movement.Static)
+        self.strip.setIconSize(QSize(144, 90))
+        self.strip.setSpacing(4)
+        self.strip.setFixedHeight(136)
+        self.strip.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.strip.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.strip.currentRowChanged.connect(self._show)
+        lay.addWidget(self.strip)
+        self.frames: list[tuple[QPixmap, float]] = []
+
+    def set_frames(self, frames):
+        self.strip.clear()
+        self.frames = [(QPixmap(f["path"]), f["t"]) for f in frames]
+        self.frames = [(pixmap, t) for pixmap, t in self.frames if not pixmap.isNull()]
+        for pixmap, t in self.frames:
+            item = QListWidgetItem(QIcon(pixmap.scaled(144, 90, Qt.AspectRatioMode.KeepAspectRatio)), f"+{t:.0f} s")
+            item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.strip.addItem(item)
+        if self.frames:
+            self.strip.setCurrentRow(0)
+        else:
+            self.view.clear()
+            self.caption.setText("")
+
+    def _show(self, row):
+        if not 0 <= row < len(self.frames):
+            return
+        pixmap, t = self.frames[row]
+        self.view.setPixmap(
+            pixmap.scaled(
+                self.view.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            )
+        )
+        self.caption.setText(
+            f"Screenshot {row + 1} of {len(self.frames)}, {t:.0f} s after the sample started  ·  "
+            f"{pixmap.width()}×{pixmap.height()}"
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._show(self.strip.currentRow())
 
 
 def _table(headers, stretch_col):
@@ -353,6 +420,10 @@ class ReportPage(QWidget):
         self.n_model, _, self.n_view = _table(["Type", "Value", "Source", "Process"], 1)
         self.tabs.addTab(self.n_view, "Network")
 
+        # Screenshots of the guest while the sample ran (hidden when a run has none)
+        self.filmstrip = Filmstrip()
+        self.tabs.addTab(self.filmstrip, "Screenshots")
+
         # Raw
         self.raw_view = QPlainTextEdit()
         self.raw_view.setObjectName("Code")
@@ -444,6 +515,8 @@ class ReportPage(QWidget):
         self._fill_findings(r)
         self._fill_static(r["static"])
         self._fill_capa(r["capa"])
+        self.filmstrip.set_frames(r["screenshots"])
+        self.tabs.setTabVisible(self.tabs.indexOf(self.filmstrip), bool(r["screenshots"]))
         if r["status"] in ("failed", "timeout", "interrupted", "running"):
             color = theme.VERDICT_COLORS["suspicious" if r["status"] in ("interrupted", "running") else "malicious"]
             self.status_banner.setText(
