@@ -73,6 +73,9 @@ def test_mock_analysis_end_to_end_through_gui(gui, tmp_path, monkeypatch):
     assert report.title.text() == f"Loading analysis #{analysis_id}..."
     assert not report.tabs.isEnabled() and not report.export_json.isEnabled()
     assert pump(app, lambda: report.report is not None)
+    # the mock backend's screenshots: the first frame and the one when the sample exited
+    assert report.tabs.isTabVisible(report.tabs.indexOf(report.filmstrip))
+    assert report.filmstrip.strip.count() >= 2 and report.filmstrip.caption.text().startswith("Screenshot 1 of ")
     assert report.tabs.isEnabled() and report.export_pdf.isEnabled()
     assert report.report["verdict"] in ("suspicious", "malicious")
     assert report.yara_tree.topLevelItemCount() >= 2
@@ -536,3 +539,12 @@ def test_archive_sample_is_opened_unpacked_and_shown_in_the_report(gui, tmp_path
     from yemu import paths
 
     assert not any((paths.data_dir() / "unpacked").iterdir())
+
+
+def test_stat_card_only_colours_a_nonzero_value(qapp):
+    card = widgets.StatCard("YARA hits", accent="#c0392b")
+    assert card.value.styleSheet() == ""
+    card.set_value(2)
+    assert "#c0392b" in card.value.styleSheet()
+    card.set_value(0)
+    assert card.value.styleSheet() == ""

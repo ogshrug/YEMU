@@ -198,14 +198,15 @@ class StatCard(QFrame):
         lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(2)
         self.value = label(str(value), "StatValue")
-        if accent:
-            self.value.setStyleSheet(f"color: {accent};")
+        self.accent = accent  # the value's colour when it isn't zero (a YARA hit is bad news; none is not)
         lay.addWidget(label(title, "StatLabel"))
         lay.addWidget(self.value)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.set_value(value)
 
     def set_value(self, value):
         self.value.setText(str(value))
+        self.value.setStyleSheet(f"color: {self.accent};" if self.accent and str(value) not in ("0", "") else "")
 
 
 class PathLabel(QLabel):

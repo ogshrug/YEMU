@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from yemu import paths
+from yemu.core import screenshots
 from yemu.core.qemu_tools import NO_WINDOW, choose_accel, find_binary
 from yemu.core.qga import QMP, AgentError, GuestAgent, forget
 from yemu.core.vm_backend import (
@@ -626,6 +627,19 @@ class QemuBackend(VMBackend):
             return True
         except (OSError, asyncio.TimeoutError, AgentError, KeyError, json.JSONDecodeError):
             return False
+
+    async def screenshot(self, vm_name, path):
+        state = self._run_state(vm_name)
+        if not state:
+            return False
+        try:
+            # QEMU draws the PNG itself, on the host, from the display's framebuffer
+            await QMP(*_endpoint(state, "qmp"), timeout=10).command(
+                "screendump", {"filename": str(path), "format": "png"}
+            )
+        except (OSError, asyncio.TimeoutError, AgentError, KeyError, json.JSONDecodeError):
+            return False
+        return screenshots.is_png(path)
 
     async def open_gui(self, vm_name):
         state = self._run_state(vm_name)

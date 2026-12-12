@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
+from yemu.core import screenshots
 from yemu.core.qga import AgentError, GuestAgent
 from yemu.core.vm_backend import GuestCommandError, VMBackend, shell_args
 
@@ -473,6 +474,17 @@ class VMManager(VMBackend):
             self.logger.error(f"Failed to revert to snapshot {snapshot_name}: {e}")
             raise RuntimeError(f"Failed to revert to snapshot: {e}") from e
 
+    async def screenshot(self, vm_name, path):
+        dom = self._get_domain(vm_name, quiet=True)
+        if dom is None:
+            return False
+        try:
+            await asyncio.to_thread(_libvirt_screenshot, dom, self._get_conn(), path)
+        except (libvirt.libvirtError, ValueError, OSError, RuntimeError) as e:
+            self.logger.info(f"Screenshot of {vm_name} failed: {e}")
+            return False
+        return screenshots.is_png(path)
+
     async def open_gui(self, vm_name):
         self.logger.info(f"Opening GUI for {vm_name}")
         try:
@@ -514,6 +526,28 @@ class VMManager(VMBackend):
             return False
 
 
+def _libvirt_screenshot(dom, conn, path, limit=64 << 20):
+    stream = conn.newStream(0)
+    try:
+        dom.screenshot(stream, 0, 0)
+        data = bytearray()
+        while chunk := stream.recv(1 << 20):
+            if isinstance(chunk, int):  # -2: would block; the stream is blocking, so this is the end
+                break
+            data += chunk
+            if len(data) > limit:
+                raise ValueError("screenshot too large")
+        stream.finish()
+    except BaseException:
+        try:
+            stream.abort()
+        except Exception:  # noqa: BLE001  (already failed; the original error matters)
+            pass
+        raise
+    with open(path, "wb") as f:
+        f.write(screenshots.ppm_to_png(bytes(data)) if data[:2] == b"P6" else bytes(data))
+
+
 class MockVMManager(VMBackend):
     """Canned responses so the UI, CLI and tests run without virtualization."""
 
@@ -524,6 +558,14 @@ class MockVMManager(VMBackend):
 
     async def move_pointer(self, vm_name, x, y):
         self.pointer = (x, y)
+        return True
+
+    async def screenshot(self, vm_name, path):
+        # a small frame whose colour changes with each shot, so the filmstrip has something to show
+        self.shots = getattr(self, "shots", 0) + 1
+        shade = (40 * self.shots) % 256
+        with open(path, "wb") as f:
+            f.write(screenshots.png(64, 40, bytes((shade, 80, 160)) * (64 * 40)))
         return True
 
     supports_clones = True

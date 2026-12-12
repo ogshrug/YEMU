@@ -141,6 +141,10 @@ class VMBackend(ABC):
         """Moves the guest's mouse to (x, y), each 0 to 32767 across the screen. False where it can't."""
         return False
 
+    async def screenshot(self, vm_name, path):
+        """Saves a PNG of the guest's screen to path (a host file). False where it can't."""
+        return False
+
     # True when prepare_clone can run more analyses of one VM at a time ([analysis].parallel)
     supports_clones = False
 
