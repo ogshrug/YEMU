@@ -6,6 +6,10 @@
 
 ## 0.9.41 (2026-12-13)
 
+- The report has a process graph: processes, the files they dropped and the hosts they reached, with arrows for spawn, injection, file drop, running a dropped file, and connections. Click a node to see that process's events, or the events that mention that file or host. Graphs over 400 nodes say how many aren't drawn.
+
+## Unreleased
+
 - Fast start on KVM: the baseline snapshot now keeps the running guest's memory (QEMU's `savevm`), and a run restores it (`-loadvm`) instead of booting, then sets the guest's clock. WHPX can't save a running guest, so Windows hosts keep the cold boot. `[qemu].memory_snapshots = false` turns it off. VMs made before this keep booting until they're made again. libvirt already restored a running snapshot; its guest clock is now set after the revert too.
 - Each run reports how long after submission the sample started, and when the VM was ready.
 - The guest agent is asked every second while a VM boots, instead of every 5 s.
