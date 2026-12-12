@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.30 (2026-12-12)
 
 ### HTTPS decryption in the fake internet
 - The fake internet now decrypts HTTPS: it finishes the TLS handshake as the server the sample asked for, and logs the request inside (method, host, path, user agent, the start of the body) like plain HTTP. The report shows these as `HTTPS GET host/path`, URL indicators get `https://`, and the threat-intelligence lists are checked against them.
