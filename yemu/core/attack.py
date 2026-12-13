@@ -105,6 +105,7 @@ CHAINS = {
     "lsass": ["T1003.001"],
     "injection": ["T1055"],
     "tamper": ["T1055.012"],
+    "survives_reboot": ["T1547.001"],
 }
 # a tool the sample ran (Linux names and Windows LOLBINs); one without a fitting technique maps to []
 TOOLS = {

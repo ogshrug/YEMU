@@ -277,7 +277,8 @@ async def test_whpx_windows_guest_is_restarted_after_it_reboots(monkeypatch):
     monkeypatch.setattr(b, "_run_state", lambda name: {"capture": "c.pcap"})
     monkeypatch.setattr("yemu.core.qemu_backend.asyncio.sleep", no_sleep)
     assert await b.wait_for_guest_agent("w", timeout=60)
-    assert starts == [("w", "c.pcap")]  # QEMU exited on the guest's reboot and was started again
+    # QEMU exited on the guest's reboot and was started again, capturing the rest into a part (join_capture)
+    assert starts == [("w", "c.pcap.part1")]
 
     vm["os_type"] = "linux"  # a Linux guest that stops is just stopped
     running = iter([False])

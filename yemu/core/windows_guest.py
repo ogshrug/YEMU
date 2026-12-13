@@ -288,28 +288,9 @@ class WindowsGuest:
         except GuestCommandError as e:
             self.orch._notify_ui(f"Sysmon could not be started: {e}", "WARN")
         self.orch._notify_ui("Executing sample with Procmon monitoring..." if start_sample else "Starting Procmon...")
-        # the sample starts in the analyst's desktop session, so wait for the automatic logon to finish
-        for _ in range(60):
-            if (await self.ps(ANALYST_LOGGED_ON)).strip() not in ("", "0"):
-                break
-            await asyncio.sleep(2)
-        else:
-            self.orch._notify_ui("The analyst account isn't logged on; the sample may fail to start.", "WARN")
-        procmon = q(PROCMON)
-        # /WaitForIdle can hang for good on some installs, so it gets 30 s; what matters is the driver being loaded
-        capturing = await self.ps(
-            # numeric addresses: the fake ones are the guest's own, which Procmon would show as its computer name
-            "$k = 'HKCU:\\Software\\Sysinternals\\Process Monitor'; New-Item $k -Force | Out-Null; "
-            "New-ItemProperty $k -Name ResolveAddresses -Value 0 -PropertyType DWord -Force | Out-Null; "
-            f"Start-Process {procmon} -ArgumentList '/AcceptEula','/Quiet','/Minimized','/BackingFile',"
-            f"{q(run.trace + '.pml')}; $w = Start-Process {procmon} -ArgumentList '/WaitForIdle' -PassThru; "
-            "if (-not $w.WaitForExit(30000)) { Stop-Process -Id $w.Id -Force }; "
-            "for ($n = 0; $n -lt 20 -and -not (fltmc filters | Select-String PROCMON); $n++) { Start-Sleep 1 }; "
-            "[bool](fltmc filters | Select-String PROCMON)",
-            timeout=120,
-        )
-        if capturing.strip() != "True":
-            self.orch._notify_ui("Procmon's driver did not load; the sample's behaviour may be missing.", "WARN")
+        await self.wait_for_logon()
+        await self.start_procmon(run.trace + ".pml")
+        run.boot_id = await self.boot_id()
         await self.orch._disk_manifest(run)
         # the live view starts at the newest Sysmon record now: what came before isn't the sample's
         head = f"(Get-WinEvent -LogName '{sysmon.LOG}' -MaxEvents 1 -ErrorAction SilentlyContinue).RecordId; "
@@ -337,15 +318,50 @@ class WindowsGuest:
         if words and words[0].isdigit():
             self.run.sysmon_live_from = max(int(words[0]), self.run.sysmon_from or 0)
 
+    async def wait_for_logon(self):
+        """The sample starts in the analyst's desktop session, so wait for the automatic logon to finish."""
+        for _ in range(60):
+            if (await self.ps(ANALYST_LOGGED_ON)).strip() not in ("", "0"):
+                return
+            await asyncio.sleep(2)
+        self.orch._notify_ui("The analyst account isn't logged on; the sample may fail to start.", "WARN")
+
+    async def start_procmon(self, backing):
+        procmon = q(PROCMON)
+        # /WaitForIdle can hang for good on some installs, so it gets 30 s; what matters is the driver being loaded
+        capturing = await self.ps(
+            # numeric addresses: the fake ones are the guest's own, which Procmon would show as its computer name
+            "$k = 'HKCU:\\Software\\Sysinternals\\Process Monitor'; New-Item $k -Force | Out-Null; "
+            "New-ItemProperty $k -Name ResolveAddresses -Value 0 -PropertyType DWord -Force | Out-Null; "
+            f"Start-Process {procmon} -ArgumentList '/AcceptEula','/Quiet','/Minimized','/BackingFile',"
+            f"{q(backing)}; $w = Start-Process {procmon} -ArgumentList '/WaitForIdle' -PassThru; "
+            "if (-not $w.WaitForExit(30000)) { Stop-Process -Id $w.Id -Force }; "
+            "for ($n = 0; $n -lt 20 -and -not (fltmc filters | Select-String PROCMON); $n++) { Start-Sleep 1 }; "
+            "[bool](fltmc filters | Select-String PROCMON)",
+            timeout=120,
+        )
+        if capturing.strip() != "True":
+            self.orch._notify_ui("Procmon's driver did not load; the sample's behaviour may be missing.", "WARN")
+
+    async def boot_id(self):
+        """When the guest last booted: it changes when Windows restarts."""
+        return (await self.ps("(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToFileTimeUtc()")).strip()
+
     async def wait_for_exit(self):
         loop, wait = asyncio.get_running_loop(), self.run.execution_wait
         await asyncio.sleep(3)  # the task takes a moment to start the process
-        from yemu.core import interactivity
+        from yemu.core import interactivity, reboot
 
         # an email's stages are opened one after another: the tree can be empty between two of them
-        while loop.time() < self.run.launched + wait and (
-            await self.tree_pids() or not await interactivity.stages_done(self.orch, self.run)
-        ):
+        while loop.time() < self.run.launched + wait:
+            try:
+                if not (await self.tree_pids() or not await interactivity.stages_done(self.orch, self.run)):
+                    return
+            except (GuestCommandError, OSError, asyncio.TimeoutError):
+                if await reboot.came_back(self.orch, self.run):  # the sample restarted Windows itself
+                    await reboot.watch_after(self.orch, self.run, "The sample restarted Windows")
+                    return
+                raise
             await asyncio.sleep(3)
 
     async def start_fakenet(self, ips, ports, script, settings):
@@ -355,6 +371,11 @@ class WindowsGuest:
         args = ",".join(q(a) for a in (script, log, settings, "127.0.0.1:53", listen))
         script = FAKENET.replace("{ips}", ",".join(q(ip) for ip in ips)).replace("{python}", q(PYTHON))
         return await self.ps(script.replace("{args}", args).replace("{ready}", q(log + ".ready")))
+
+    async def restart_fakenet(self, ips, ports, script, settings):
+        """The fake internet again after Windows restarted (its log is appended to, so nothing earlier is lost)."""
+        await self.ps(f"Remove-Item -Force -ErrorAction SilentlyContinue {q(self.run.fakenet_log + '.ready')}")
+        return await self.start_fakenet(ips, ports, script, settings)
 
     async def set_defender(self, realtime, scan):
         """Real-time protection and scanning of the drives on or off; returns what Defender reports afterwards."""
@@ -449,29 +470,60 @@ class WindowsGuest:
             orch._notify_ui(f"YARA Memory Match: {match['rule']} (PID: {match['pid']})", "WARN")
         await orch.bus.publish(run.analysis_id, [("yara", 0, "WARN", m) for m in run.memory_matches])
 
-    async def collect(self):
-        run, orch = self.run, self.orch
-        pml, csv_path, archive, procmon = run.trace + ".pml", run.trace + ".csv", run.trace + ".zip", q(PROCMON)
+    async def stop_procmon(self):
+        """Procmon writes its log out when it's told to stop."""
+        await self.ps(f"Start-Process {q(PROCMON)} -ArgumentList '/Terminate' -Wait", timeout=300)
+
+    async def _procmon_log(self, name, local_name):
+        """Converts one Procmon log to CSV in the guest and copies it out (zipped)."""
+        run, procmon = self.run, q(PROCMON)
+        pml, csv_path, archive = run.trace + name + ".pml", run.trace + name + ".csv", run.trace + name + ".zip"
         await self.ps(
-            f"Start-Process {procmon} -ArgumentList '/Terminate' -Wait; "
             f"Start-Process {procmon} -Wait -ArgumentList '/AcceptEula','/Quiet','/Minimized',"
             f"'/OpenLog',{q(pml)},'/SaveAs',{q(csv_path)}; "
             f"Compress-Archive -Force -LiteralPath {q(csv_path)} -DestinationPath {q(archive)}",
             timeout=900,
         )
-        local = str(paths.captures_dir() / f"{run.analysis_id}-procmon.zip")
-        if not await orch.vm_manager.pull_file(run.guest_os, archive, local, max_bytes=MAX_TRACE_MB << 20):
-            raise RuntimeError("could not copy the Procmon log out of the guest")
+        local = str(paths.captures_dir() / f"{run.analysis_id}-{local_name}.zip")
+        if not await self.orch.vm_manager.pull_file(run.guest_os, archive, local, max_bytes=MAX_TRACE_MB << 20):
+            raise RuntimeError(f"could not copy the Procmon log{name} out of the guest")
+        return local
 
-        run.events = await orch._parse(
-            "procmon",
-            {
-                "zip": local,
-                "sample": run.guest_sample,
-                "day": run.guest_now or datetime.now().isoformat(),
-                "skew": run.clock_skew,
-            },
-        )
+    async def collect(self):
+        run, orch = self.run, self.orch
+        await self.stop_procmon()
+        args = {"sample": run.guest_sample, "day": run.guest_now or datetime.now().isoformat(), "skew": run.clock_skew}
+        try:
+            run.events = await orch._parse("procmon", {"zip": await self._procmon_log("", "procmon"), **args})
+        except Exception:
+            if not run.rebooted:
+                raise
+            # a restart the sample caused can leave the log from before it unreadable; the one after still counts
+            orch._notify_ui("Procmon's log from before the restart could not be read.", "WARN")
+            run.events = []
+        if run.rebooted:
+            from yemu.core import reboot
+
+            roots = reboot.roots(run.events, run.guest_sample)
+            after = await orch._parse(
+                "procmon",
+                {
+                    "zip": await self._procmon_log(reboot.AFTER, "procmon-after-reboot"),
+                    **args,
+                    "day": run.reboot_now or args["day"],
+                    "skew": run.reboot_skew,
+                    "roots": roots,
+                    "after_reboot": True,
+                },
+            )
+            run.events = run.events + after
+            started = len({e["pid"] for e in after if e.get("type") == "process"})
+            orch._notify_ui(
+                f"After the restart: {started} process(es) of the sample's started again"
+                if started
+                else "After the restart: nothing the sample left behind started.",
+                "WARN" if started else "INFO",
+            )
         await self.collect_sysmon()
         await orch._disk_diff(run)
 

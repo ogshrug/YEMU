@@ -101,6 +101,7 @@ VOLATILE = ("/dev/shm/", "/run/shm/")
 # chains that are decisive on their own; the rest need company to make a sample malicious
 STRONG_CHAINS = {
     "shell_network", "exfiltration", "ssh_key", "mass_delete", "encrypt_replace", "masquerade", "lsass",
+    "survives_reboot",
 }  # fmt: skip
 HISTORY = ("/.bash_history", "/.zsh_history", "/.python_history", "/.lesshst", "/.viminfo", "/recently-used.xbel")
 STDIN_SHELLS = {"sh", "bash", "dash", "zsh", "sh -s", "bash -s", "/bin/sh", "/bin/bash", "sh -", "bash -"}
@@ -206,9 +207,13 @@ def analyse(events, kind="", fake_ips=()):
             path = posixpath.normpath(path)  # ./.bot and .bot are one file (relative to an unknown cwd)
         if windows:
             low = path.lower()
-            if etype == "process" and ev.get("action") == "execute" and sample is None:
+            after = ev.get("after_reboot")
+            if etype == "process" and ev.get("action") == "execute" and sample is None and not after:
                 sample = low  # YEMU's own launch of the sample (cmd.exe /c, powershell.exe -File, ...): not scored
                 continue
+            if after and etype == "process" and ev.get("action") == "execute" and not ev.get("result"):
+                what = ev.get("cmdline") or path
+                chain("survives_reboot", f"Started again after the reboot: {what[:160]}")
             cmdline = ev.get("cmdline", "")
             executes = etype == "process" and ev.get("action") == "execute" and not ev.get("result")
             hides = etype == "file" and ev.get("action") == "hide" and not ev.get("result")

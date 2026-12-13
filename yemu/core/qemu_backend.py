@@ -14,10 +14,12 @@ Snapshots are qcow2 internal disk snapshots taken with the VM powered off.
 
 import asyncio
 import base64
+import glob
 import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import signal
 import socket
@@ -83,6 +85,33 @@ def _endpoint(state, kind) -> tuple[str, int | None]:
     """(address, port) of a running VM's "qmp" or "qga" channel; port None means a unix socket."""
     path = state.get(f"{kind}_path")
     return (path, None) if path else (HOST, state[f"{kind}_port"])
+
+
+PCAP_HEADER = 24  # bytes of a pcap file's global header; packet records follow it
+
+
+def capture_parts(path):
+    """The captures QEMU wrote after the guest's restarts (<path>.part1, .part2...), in order."""
+    parts = glob.glob(glob.escape(path) + ".part*")
+    return sorted((p for p in parts if p.rsplit(".part", 1)[1].isdigit()), key=lambda p: int(p.rsplit(".part", 1)[1]))
+
+
+def join_capture(path):
+    """Appends the packets of the restarts' captures to the first one (QEMU is done with that file; the last part
+    may still be open, so parts are removed where the OS lets them be)."""
+    parts = capture_parts(path)
+    if not parts or not os.path.exists(path):
+        return
+    with open(path, "ab") as dst:
+        for part in parts:
+            with open(part, "rb") as src:
+                src.seek(PCAP_HEADER)
+                shutil.copyfileobj(src, dst)
+    for part in parts:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
 
 
 def _free_port():
@@ -161,6 +190,7 @@ class QemuBackend(VMBackend):
         self._export_lock = asyncio.Lock()  # one snapshot export at a time in this process
         self._loadvm: dict[str, str] = {}  # vm -> the memory snapshot its next start restores (revert_to_snapshot)
         self._resumed: set[str] = set()  # VMs whose current run started from a memory snapshot
+        self._keep_relay: dict[str, int] = {}  # vm -> relay port its next start reuses (restart after a reboot)
 
     # --- helpers ---
     def available(self):
@@ -453,7 +483,8 @@ class QemuBackend(VMBackend):
             state["qmp_path"], state["qga_path"] = f"{sock}/qmp", f"{sock}/qga"
         else:
             state["qmp_port"], state["qga_port"] = _free_port(), _free_port()
-        state["relay_port"] = _free_port()
+        # a restart after the guest rebooted keeps the relay's port: the run's relay is already listening for it
+        state["relay_port"] = self._keep_relay.pop(vm_name, None) or _free_port()
         loadvm = self._loadvm.pop(vm_name, None)
         if loadvm:
             state["loadvm"] = loadvm
@@ -512,6 +543,12 @@ class QemuBackend(VMBackend):
             self._kill(state.get("pid"))
             await asyncio.sleep(1)
         self._clear_run(vm_name, state)
+        if state.get("capture"):  # a restart's capture the run didn't take in (it was still open then)
+            for part in capture_parts(re.sub(r"\.part\d+$", "", state["capture"])):
+                try:
+                    os.remove(part)
+                except OSError:
+                    pass
         return True
 
     # --- clones: more than one analysis of a VM at a time ---
@@ -679,7 +716,14 @@ class QemuBackend(VMBackend):
             if not await self.is_running(vm_name):
                 if self.restarts_on_reboot(self._load(vm_name) or {}):
                     self.logger.info(f"{vm_name} rebooted; starting it again")
-                    if await self.start_vm(vm_name, display=state.get("display", False), capture=state.get("capture")):
+                    capture = state.get("capture")
+                    if capture:  # QEMU would start the file again: the rest goes into a part (join_capture)
+                        base = re.sub(r"\.part\d+$", "", capture)
+                        capture = f"{base}.part{len(capture_parts(base)) + 1}"
+                    if state.get("relay_port"):
+                        self._keep_relay[vm_name] = state["relay_port"]
+                    if await self.start_vm(vm_name, display=state.get("display", False), capture=capture):
+                        state = self._run_state(vm_name) or state
                         continue
                 self.logger.warning(f"VM {vm_name} is not running")
                 return False

@@ -130,7 +130,14 @@ def _procmon(args):
 
     def run():
         with zf, text:
-            return parse_procmon_csv(text, args["sample"], day, float(args.get("skew", 0)))
+            return parse_procmon_csv(
+                text,
+                args["sample"],
+                day,
+                float(args.get("skew", 0)),
+                roots=[str(r) for r in args.get("roots", ())],
+                after_reboot=bool(args.get("after_reboot")),
+            )
 
     return run
 
