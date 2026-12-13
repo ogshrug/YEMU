@@ -27,6 +27,7 @@ from yemu.core import (
     isolate,
     live,
     memory_forensics,
+    process_dumps,
     screenshots,
     sigma,
     similarity,
@@ -231,6 +232,8 @@ class _Run:
         self.capa_task: asyncio.Task | None = None  # capa runs alongside the VM; awaited when scoring
         self.lookup_task: asyncio.Task | None = None  # [enrichment]'s online hash lookups, likewise
         self.memory_matches = []
+        self.scan_pids = []  # the sample's processes still alive at the end (the memory scan's)
+        self.dumps = {}  # process_dumps.collect's result
         self.dropped_matches = []  # YARA matches in files the run dropped (disk diff)
         self.dropped = []  # [{path, sha256, size, yara}] programs and scripts the run created or changed
         self.manifest = False  # the guest's files were recorded before the run
@@ -607,6 +610,7 @@ class Orchestrator:
         # after the wait, so unpacked or injected code is in memory; long-lived processes are what's left
         await self._dump_memory(run)
         await self._memory_scan(run)
+        await self._process_dumps(run)
         await self._collect(run)
 
     @staticmethod
@@ -1183,7 +1187,7 @@ class Orchestrator:
                 found = {m.group(1) for m in map(STRACE_LOG.match, listing.split()) if m}
             traced = " ".join(sorted(found, key=int))
             alive = (await self._cmd(run, f"for p in {traced}; do [ -d /proc/$p ] && echo $p; done")).split()
-            pids = [p for p in alive if p.isdigit()][:MAX_SCAN_PIDS]
+            pids = run.scan_pids = [p for p in alive if p.isdigit()][:MAX_SCAN_PIDS]
             errors = f"{run.workdir}/yara.err"
             output = []
             for pid in pids:
@@ -1211,6 +1215,33 @@ class Orchestrator:
             await self.bus.publish(run.analysis_id, [("yara", 0, "WARN", m) for m in run.memory_matches])
         except Exception as e:
             self._notify_ui(f"Memory scan failed: {e}", "WARN")
+
+    async def _process_dumps(self, run):
+        """Copies the suspicious regions of the sample's live processes out of the guest (Linux)."""
+        if run.windows or not run.scan_pids or not self.config["memory"].get("process_dumps", True):
+            return
+        rules = await asyncio.to_thread(self.yara_engine.compiled_rules_file) if self.yara_engine else None
+
+        async def scan(path):
+            return await self._parse("yara_scan", {"rules": rules, "target": path}) if rules else []
+
+        async def pull(guest, local, max_bytes):
+            return await self.vm_manager.pull_file(run.guest_os, guest, local, max_bytes=max_bytes)
+
+        names = {}
+        for pid in run.scan_pids:
+            names[int(pid)] = (await self._cmd(run, f"cat /proc/{int(pid)}/comm 2>/dev/null")).strip()[:64]
+        try:
+            run.dumps = await process_dumps.collect(
+                lambda c: self._cmd(run, c), pull, scan, run.scan_pids, names, run.analysis_id, run.workdir,
+                self._notify_ui,
+            )  # fmt: skip
+        except Exception as e:  # noqa: BLE001  (dumps are extra)
+            self._notify_ui(f"Process dumps failed: {e}", "WARN")
+            return
+        for m in run.dumps["matches"]:
+            self._notify_ui(f"YARA match in dumped memory of PID {m['pid']}: {m['rule']}", "WARN")
+        run.memory_matches += run.dumps["matches"]
 
     async def _screenshots(self, run):
         """A screenshot of the guest every [analysis].screenshot_interval seconds while the sample runs."""
@@ -1591,6 +1622,12 @@ class Orchestrator:
                 findings["screenshots"] = run.screens
             await self._add_capa(run, findings)
             await self._add_memory(run, findings)
+            if run.dumps.get("regions"):
+                findings["process_dumps"] = run.dumps["regions"]
+                found, reasons = process_dumps.findings(run.dumps)
+                if found and not findings.get("memory_injected"):  # Volatility may have said so already
+                    findings.update(found)
+                    findings["reasons"] += reasons
             await self._threat_intel(run, findings)
             pcap = paths.captures_dir() / f"{run.analysis_id}.pcap"
             scan = suricata.scan(self.config["suricata"], pcap, run.fakenet_rows, self._parse, self._notify_ui)

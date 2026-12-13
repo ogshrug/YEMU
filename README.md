@@ -134,6 +134,15 @@ How it runs:
 - Linux needs the guest kernel's symbols. YEMU looks up the guest's `/proc/version` in the [Abyss-W4tcher/volatility3-symbols](https://github.com/Abyss-W4tcher/volatility3-symbols) index (Ubuntu, Debian, Kali, AlmaLinux, Rocky) and downloads the matching file from GitHub once per kernel, into `<cache>/volatility/linux/`. For another kernel, make the symbol file with [dwarf2json](https://github.com/volatilityfoundation/dwarf2json) and put it there. Windows symbols come from Microsoft's symbol server, which Volatility asks itself; they're kept in `<cache>/volatility/windows/`.
 - Works on the qemu backend (QEMU's `dump-guest-memory`) and libvirt (a memory-only core dump; the file must be readable by your user, which depends on libvirt's settings). Turn it off with `[memory].enabled = false`.
 
+#### Process dumps
+
+On Linux guests, at the end of the run, YEMU also copies the suspicious parts of the sample's own memory out of the guest, without a full memory image or kernel symbols:
+
+- For each of the sample's processes still running, it lists the regions that are executable and either writable or backed by no file (from `/proc/<pid>/maps`, leaving out the kernel's own pages such as `[vdso]`). That's where injected or unpacked code lives.
+- Each region is copied with `dd` from `/proc/<pid>/mem`, at most 32 regions, 16 MB each and 64 MB in all, pulled to the host and saved by content under `<data>/captures/<id>-dumps/<sha256>.bin`. YARA scans them in the locked-down parser worker; matches join the run's memory matches.
+- The **Memory** tab and the HTML and PDF reports list each region with its process, address, protection, size, first bytes, what it holds (an ELF or PE file) and its YARA matches. A region with code in it counts as injected code (`memory_injection`, +35, once with Volatility's), except in JIT runtimes (node, java, dotnet...) unless it holds a whole executable.
+- `[memory].process_dumps = false` turns it off. Windows guests get the same view from Volatility instead.
+
 #### Network signatures (Suricata)
 
 When [Suricata](https://suricata.io) is installed, YEMU runs it over each run's capture, with the [ET Open](https://rules.emergingthreats.net) rules, and the report's **Alerts** tab (and the HTML and PDF reports) list what fired: signature, category, severity, and where from and to. Alerts are shown but not scored yet.
@@ -273,7 +282,7 @@ yemu config           # shows the effective settings
 | `[url]` | Analyzing a URL: `proxy` (`socks5://host:port` or `http://host:port`; empty or `direct` fetches from this computer), `user_agent` (empty: a current Chrome), `max_redirects`, `max_mb`, `timeout`, `follow_downloads`. See [Analyzing a URL](#analyzing-a-url) |
 | `[enrichment]` | `malwarebazaar`, `virustotal` (both off by default), `virustotal_key` (`YEMU_VIRUSTOTAL_KEY` overrides it), `virustotal_min_detections`, `timeout`. See [Online hash lookups](#online-hash-lookups-virustotal-malwarebazaar) |
 | `[intel]` | `enabled`, `feeds` (`feodo`, `threatfox`, `urlhaus`), `auth_key` (abuse.ch Auth-Key for ThreatFox and URLhaus; `YEMU_ABUSECH_KEY` overrides it), `auto_update`, `update_interval_hours`, `max_download_mb`. See [Threat intelligence](#threat-intelligence-abusech) |
-| `[memory]` | `enabled` (default `true`: runs when Volatility 3 is found), `volatility` (the `vol` program; empty finds it), `timeout` (seconds for all of Volatility's checks, default 900), `keep_dump` (default `false`), `symbols_index` (Linux kernel symbol index; empty: Abyss-W4tcher/volatility3-symbols). See [Memory forensics](#memory-forensics-volatility) |
+| `[memory]` | `enabled` (default `true`: runs when Volatility 3 is found), `volatility` (the `vol` program; empty finds it), `timeout` (seconds for all of Volatility's checks, default 900), `keep_dump` (default `false`), `symbols_index` (Linux kernel symbol index; empty: Abyss-W4tcher/volatility3-symbols). See [Memory forensics](#memory-forensics-volatility); `process_dumps` (default `true`: Linux guests, copy the sample's suspicious memory regions out, see [Process dumps](#process-dumps)) |
 | `[suricata]` | `enabled` (default `true`: runs when Suricata and its rules are found), `path` (the `suricata` program; empty: the PATH, then `C:\Program Files\Suricata`), `rules` (the folder with `suricata.rules`; empty: YEMU's own, filled by `yemu update suricata`), `timeout` (seconds per pass, default 300) and `memory_mb` (default 3072). See [Network signatures](#network-signatures-suricata) |
 | `[sigma]` | `enabled` (default `true`: runs once `yemu update sigma` has fetched the rules). See [Sigma rules](#sigma-rules) |
 | `[updates]` | `check_on_startup`, `include_prereleases`, `check_interval_hours` |

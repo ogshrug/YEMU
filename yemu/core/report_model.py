@@ -288,6 +288,8 @@ def build_report(details, events):
         "suricata": (scoring.get("findings") or {}).get("suricata") or {},
         # Sigma: {matches: [{id, title, author, level, status, category, references, count, example}], rules}
         "sigma": (scoring.get("findings") or {}).get("sigma") or {},
+        # the suspicious memory regions copied out of the sample's processes (Linux): process_dumps.describe's rows
+        "process_dumps": (scoring.get("findings") or {}).get("process_dumps") or [],
         "score": details.get("threat_score") or 0,
         "yara_matches": yara_matches if isinstance(yara_matches, list) else [],
         "events": parsed,

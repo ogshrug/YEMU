@@ -570,6 +570,27 @@ def to_html(report):
                 ],
             )  # fmt: skip
         )
+    dumps = report.get("process_dumps") or []
+    if dumps:
+        parts.append("</div><h2>Process dumps</h2><div class='card'>")
+        parts.append(
+            _table(
+                ["Process", "Region", "Protection", "Backing", "Size", "Holds", "YARA", "SHA-256"],
+                [
+                    (
+                        f"{d['process']} ({d['pid']})",
+                        f"{d['start']}-{d['end']}",
+                        d["perms"],
+                        d["backing"],
+                        d["size"],
+                        d["header"],
+                        ", ".join(d["yara"]),
+                        d["sha256"],
+                    )
+                    for d in dumps
+                ],
+            )  # fmt: skip
+        )
     memory = report.get("memory") or {}
     if memory.get("checked"):
         parts.append("</div><h2>Memory (Volatility)</h2><div class='card'>")

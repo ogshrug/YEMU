@@ -157,6 +157,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "volatility": "",  # the vol program to run; empty: this Python's volatility3, then vol on PATH
         "timeout": 900,  # seconds for all of Volatility's checks
         "keep_dump": False,  # keep the dump (as big as the guest's RAM) in <data>/captures/<id>-memory
+        # Linux guests: copy the sample's suspicious memory regions (executable and writable, or executable with no
+        # file behind them) out at the end of the run, YARA-scan them, keep them in <data>/captures/<id>-dumps
+        "process_dumps": True,
         "symbols_index": "",  # banner -> ISF index for Linux kernels; empty: Abyss-W4tcher/volatility3-symbols
     },
     "suricata": {
@@ -317,6 +320,7 @@ enabled = true              # runs when Volatility 3 is found
 volatility = ""             # the vol program; empty: this Python's volatility3 module, then vol on PATH
 timeout = 900               # seconds for all of Volatility's checks
 keep_dump = false           # keep the dump (as big as the guest's RAM) in <data>/captures/<id>-memory
+process_dumps = true        # Linux: copy the sample's suspicious memory regions out and YARA-scan them
 symbols_index = ""          # Linux kernel symbols index (banners_plain.json); empty: Abyss-W4tcher/volatility3-symbols
 
 [suricata]
