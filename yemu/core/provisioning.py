@@ -13,7 +13,7 @@ import os
 import zipfile
 
 from yemu import paths
-from yemu.core import sysmon
+from yemu.core import lived_in, sysmon
 from yemu.core.vm_backend import POWERSHELL, PROVISION_NETWORK, VM_NAME_RULE, GuestCommandError, VMSpec, valid_vm_name
 from yemu.core.vm_catalog import CATALOG, DONE_MARKER
 from yemu.core.vm_provisioner import VMProvisioner
@@ -118,6 +118,8 @@ async def provision_vm(
     windows_iso=None,
     debloat=True,
     windows_version=None,
+    presets=lived_in.DEFAULT_PRESETS,
+    furnish=True,
 ):
     """
     Create a ready-to-analyse VM. progress(message, fraction) is called as it goes
@@ -125,7 +127,9 @@ async def provision_vm(
     windows_iso: a local Windows 11 ISO to install from instead of downloading the evaluation.
     windows_version: which evaluation to download (VMProvisioner.WINDOWS_ISOS); None installs the newest.
     debloat: Windows only; run yemu/guest/windows-debloat.ps1 before the snapshot (on by default).
+    presets: software to install (lived_in.PRESETS); furnish: give the guest an owner, documents and history.
     """
+    presets = lived_in.presets(presets)
     provisioner = provisioner or VMProvisioner()
 
     def report(msg, fraction=None):
@@ -248,8 +252,77 @@ async def provision_vm(
             raise ProvisioningError(f"Guest setup failed: {failed.splitlines()[0][:200]}\n{tail}")
         if "YEMU_TOOLS_OK" not in await _guest(backend, vm_name, TOOLS_CHECK):
             raise ProvisioningError("strace/tcpdump/yara could not be installed in the guest.")
-    report("Guest tools installed.", 0.8)
+    report("Guest tools installed.", 0.75)
+    try:
+        await lived_in.furnish(backend, vm_name, distro, presets, provisioner, report, desktop, furnish)
+    except GuestCommandError as e:
+        report(f"Furnishing the guest failed ({e}); it works, but looks less used.")
+    report("Guest furnished.", 0.8)
+    await _isolate_and_snapshot(backend, vm_name, distro, desktop, analysis_network, snapshot_name, report)
+    report(f"{vm_name} is ready.", 1.0)
+    return provisioner.guest_password
 
+
+async def furnish_vm(
+    backend,
+    vm_name,
+    presets=lived_in.DEFAULT_PRESETS,
+    furnish=True,
+    snapshot_name="clean-baseline",
+    analysis_network="malware-analysis",
+    provisioner=None,
+    progress=None,
+):
+    """Furnishes an existing VM (`yemu vm furnish`): from its clean snapshot, on the provisioning network, then
+    back on the isolated one and snapshotted again under the same name."""
+    provisioner = provisioner or VMProvisioner()
+    presets = lived_in.presets(presets)
+
+    def report(msg, fraction=None):
+        if progress:
+            progress(msg, fraction)
+
+    if vm_name not in backend.list_vms():
+        raise ProvisioningError(f"There is no VM called {vm_name}.")
+    windows = backend.guest_os(vm_name) == "windows"
+    report(f"Reverting {vm_name} to '{snapshot_name}'...", 0.05)
+    if not await backend.revert_to_snapshot(vm_name, snapshot_name):
+        raise ProvisioningError(f"{vm_name} has no '{snapshot_name}' snapshot.")
+    if not await backend.ensure_network(PROVISION_NETWORK, nat=True):
+        raise ProvisioningError("Failed to ensure provisioning network.")
+    if not await backend.switch_network(vm_name, analysis_network, PROVISION_NETWORK):
+        raise ProvisioningError("Failed to move the VM onto the provisioning network.")
+    try:
+        report("Starting it on the provisioning network...", 0.1)
+        if not await backend.start_vm(vm_name):
+            raise ProvisioningError("Failed to start VM.")
+        if not await backend.wait_for_guest_agent(vm_name, timeout=900 if windows else 300):
+            raise ProvisioningError("Guest agent timeout.")
+        distro = "windows" if windows else await _linux_distro(backend, vm_name)
+        desktop = windows or "YEMU_DESKTOP_OK" in await _guest(backend, vm_name, DESKTOP_CHECK)
+        await lived_in.furnish(backend, vm_name, distro, presets, provisioner, report, desktop, furnish)
+        report("Guest furnished.", 0.8)
+        await _isolate_and_snapshot(backend, vm_name, distro, desktop, analysis_network, snapshot_name, report)
+    except BaseException:
+        # never leave it on the NAT network: the next run would have internet access
+        await backend.switch_network(vm_name, PROVISION_NETWORK, analysis_network)
+        await backend.revert_to_snapshot(vm_name, snapshot_name)
+        raise
+    report(f"{vm_name} is furnished.", 1.0)
+
+
+async def _linux_distro(backend, vm_name):
+    """The catalog distro the guest's /etc/os-release names (ID, then ID_LIKE), Ubuntu's package names if none."""
+    release = await _guest(backend, vm_name, ". /etc/os-release; echo $ID $ID_LIKE")
+    for word in release.lower().replace("-", " ").split():
+        for key in lived_in.LINUX_PACKAGES:
+            if word.startswith(key) or (key == "ubuntu" and word == "debian"):
+                return key
+    return "ubuntu"
+
+
+async def _isolate_and_snapshot(backend, vm_name, distro, desktop, analysis_network, snapshot_name, report):
+    windows = distro == "windows"
     report(f"Moving VM onto isolated network '{analysis_network}'...")
     if not await backend.switch_network(vm_name, PROVISION_NETWORK, analysis_network):
         raise ProvisioningError("Failed to move VM onto the isolated network.")
@@ -273,5 +346,3 @@ async def provision_vm(
     report(f"Taking '{snapshot_name}' snapshot...")
     if not await backend.create_snapshot(vm_name, snapshot_name, "Automated baseline"):
         raise ProvisioningError("Failed to take baseline snapshot.")
-    report(f"{vm_name} is ready.", 1.0)
-    return provisioner.guest_password

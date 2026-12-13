@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Lived-in guests: new VMs no longer look freshly installed. Before the snapshot, each gets a made-up owner (account name and, on Windows, registered owner and organization; on Linux, a hostname like `maria-thinkpad` instead of the VM's name), dated documents in Documents, Downloads and the desktop, a recent-files list and browser history. Software presets are installed too: Firefox, a PDF reader and 7-Zip by default, and LibreOffice with `--presets ...,office`. Windows installers are pinned by SHA-256 and Linux guests use their distro's packages. `--plain` skips the lived-in look, the Create VM dialog has the same choices, and `yemu vm furnish <name>` furnishes a VM you already have and takes its snapshot again. Each run can also set the guest's time zone and locale (`yemu analyze --timezone Europe/Berlin --locale de-DE`, or `[analysis].guest_timezone` / `guest_locale`).
+- Fixed: on Windows 11 24H2 and later, PowerShell's own probe files in `C:\Windows\SystemTemp` (`__PSScriptPolicyTest_*`) counted as the user's deleted files, so a benign PowerShell sample could be scored as destroying data. That folder is now treated like the other temp folders.
+
 ## 0.9.53 (2026-12-13)
 
 - `yemu vm create <name> --distro windows` installs the newest Windows 11 Enterprise evaluation, 26H2 (build 26300), instead of 24H2; `--windows-version 25H2` or `24H2` (and a Version choice in the Create VM dialog) installs an older one. The ISOs are now pinned by SHA-256 like the other guest downloads, and `scripts/setup_windows.ps1 -Distro windows` builds a Windows guest.

@@ -66,6 +66,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | Event bus and live events (eBPF and Sysmon while the run goes on) | `yemu/core/events.py`, `yemu/core/live.py` |
 | Interactive sessions | `yemu/core/interactive.py` |
 | Automated interactivity: email attachments and links taken apart in the worker, opened and clicked through in the guest | `yemu/core/lures.py`, `yemu/core/interactivity.py`, `yemu/guest/interact.ps1` |
+| Lived-in guests: an owner, dated documents, recent files, browser history and software presets before the snapshot; a time zone and locale per run | `yemu/core/lived_in.py` |
 | Process graph | `yemu/core/process_graph.py` |
 | HTTPS decryption: a certificate authority made for each analysis, trusted only in its guest | `yemu/core/tls_ca.py` |
 | Scoring and verdict (weights set in config), behaviour heuristics and calibration corpus | `yemu/core/threat_scorer.py`, `yemu/core/heuristics.py`, `yemu/core/calibration.py` |
@@ -301,11 +302,11 @@ yemu config           # shows the effective settings
 
 | Section | Keys |
 |---|---|
-| `[vm]` | `backend` (`auto`/`libvirt`/`qemu`/`mock`), `default_vm`, `default_snapshot`, `agent_timeout` |
+| `[vm]` | `backend` (`auto`/`libvirt`/`qemu`/`mock`), `default_vm`, `default_snapshot`, `agent_timeout`, `presets` (software new VMs get; default `browser`, `pdf`, `archive`, and `office` can be added; see [Lived-in guests](#lived-in-guests)), `furnish` (default `true`: new VMs get an owner, documents, recent files and browser history) |
 | `[qemu]` | `bin_dir` (where QEMU is installed, if not on PATH), `accel` (`auto`/`whpx`/`kvm`/`hvf`/`tcg`), `extra_args`, `disguise` (default `true`: the guest sees an ordinary PC's firmware, board and disk names instead of QEMU's; see [Anti-evasion](#anti-evasion)) |
 | `[network]` | `name`, `allow_internet` (lets samples run on a libvirt NAT network; QEMU's NAT is always refused), `fake_internet` (default `true`: every DNS name resolves to `203.0.113.1` and every TCP connection is answered inside the guest, so the report shows the domains, HTTP requests, TLS server names and raw connections the sample tried; needs `python3` and `nft` in the guest) |
 | `[fakenet]` | What the fake internet answers; the desktop app's **Fake internet** page edits all of it. `answer_ip` and `unknown_names` (`fake`, or `nxdomain` so only listed names resolve), `dns_ttl`, `[[fakenet.dns_overrides]]` (`name` with wildcards, `ip`; an empty `ip` answers NXDOMAIN), `tcp_ports` (empty = every port), the default HTTP response (`http_status`, `http_content_type`, `http_headers`, `http_body`) and `[[fakenet.http_rules]]` (`host`/`path` wildcards, `status`, `content_type`, `body`; first match wins), `tls` (`decrypt`, the default: answer HTTPS with a certificate the guest trusts and log the request, see [HTTPS decryption](#https-decryption); `close`; or `hold`), `[[fakenet.banners]]` (`port`, `text` sent on connect, for SMTP/FTP-style protocols), `read_timeout`, `capture_bytes` (request payload kept in the log) and `max_log_mb`. Connections to any answer address count as the sample reaching out. Windows guests also have `unknown_ips` (a connection to a hard-coded address: `ask` in the desktop app, `answer` with the fake internet, or `fail`) and `relay_proxy` (`socks5://host:port`, `http://host:port` or `direct`: when set, the question also offers to send that one connection to the real internet through it; qemu backend only) |
-| `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits; per sample with `yemu analyze --wait` or the Analyze page's **Run for**), `simulate_user` (default `true`: move the guest's mouse while the sample runs), `interactivity` (default `true`: open an email's attachments, follow links and open downloads, click through dialogs; see [Automated interactivity](#automated-interactivity)), `screenshot_interval` (default 5 seconds; 0 turns [screenshots](#screenshots) off) and `max_screenshots` (default 30), `timeout`, `parallel` (default 1: analyses of one VM at a time; see [Parallel analyses](#parallel-analyses)), `max_sample_mb`, `max_events`, `max_pcap_mb`, `disk_diff` (default `true`: compare the guest's files before and after the run; see [Disk changes](#disk-changes)), `isolate_parsers` (default `true`: the sample, guest logs and captures are parsed in a separate locked-down process; see the [threat model](docs/threat-model.md)), `parser_timeout` and `parser_memory_mb` (its limits), `run_as_root` (default `false`: samples run as the unprivileged `analyst`), `windows_defender` and `windows_defender_scan` (Windows guests: Defender's real-time protection, and whether it may scan the sample; both `false`, also on the Settings page and as `yemu analyze --defender on --defender-scan on`), `archive_passwords` (tried in order on a password-protected zip or 7z sample; default `infected`, `malware`, `virus`; see [Archives](#archives)) |
+| `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits; per sample with `yemu analyze --wait` or the Analyze page's **Run for**), `simulate_user` (default `true`: move the guest's mouse while the sample runs), `interactivity` (default `true`: open an email's attachments, follow links and open downloads, click through dialogs; see [Automated interactivity](#automated-interactivity)), `screenshot_interval` (default 5 seconds; 0 turns [screenshots](#screenshots) off) and `max_screenshots` (default 30), `timeout`, `parallel` (default 1: analyses of one VM at a time; see [Parallel analyses](#parallel-analyses)), `max_sample_mb`, `max_events`, `max_pcap_mb`, `disk_diff` (default `true`: compare the guest's files before and after the run; see [Disk changes](#disk-changes)), `isolate_parsers` (default `true`: the sample, guest logs and captures are parsed in a separate locked-down process; see the [threat model](docs/threat-model.md)), `parser_timeout` and `parser_memory_mb` (its limits), `run_as_root` (default `false`: samples run as the unprivileged `analyst`), `windows_defender` and `windows_defender_scan` (Windows guests: Defender's real-time protection, and whether it may scan the sample; both `false`, also on the Settings page and as `yemu analyze --defender on --defender-scan on`), `archive_passwords` (tried in order on a password-protected zip or 7z sample; default `infected`, `malware`, `virus`; see [Archives](#archives)), `guest_timezone` and `guest_locale` (the guest's time zone, an IANA name such as `Europe/Berlin`, and locale, such as `de-DE`, for every run; empty keeps the VM's own; per run with `yemu analyze --timezone --locale`) |
 | `[scoring]` | score weights and verdict thresholds |
 | `[rules]` | `sources` (one `[[rules.sources]]` table per rule set, see [YARA rules](#yara-rules)), `auto_update`, `update_interval_days`, `max_download_mb` (per source) |
 | `[url]` | Analyzing a URL: `proxy` (`socks5://host:port` or `http://host:port`; empty or `direct` fetches from this computer), `user_agent` (empty: a current Chrome), `max_redirects`, `max_mb`, `timeout`, `follow_downloads`. See [Analyzing a URL](#analyzing-a-url) |
@@ -413,6 +414,8 @@ The pipeline needs a VM that has **qemu-guest-agent** running and a snapshot nam
 ```bash
 yemu vm create ubuntu-clean               # --distro fedora, --no-desktop, --ram 4096, --cpus 4, --disk 40
 yemu vm create win11-clean --distro windows
+yemu vm create win11-office --distro windows --presets browser,pdf,archive,office
+yemu vm furnish ubuntu-clean              # presets and a lived-in look for a VM built before 0.9.54
 yemu vm catalog                           # the base distros below
 ```
 
@@ -434,7 +437,21 @@ The desktop app's **Prepare New VM** button runs the same flow:
 2. Builds a cloud-init seed. It creates the `analyst` account with a random password, turns off SSH password login, and installs `qemu-guest-agent`, `strace`, `bpftrace`, `tcpdump`, `yara` and the desktop. The guest logs the install to `/var/log/yemu-provision.log`, and YEMU stops with the failing step if one fails.
 3. Boots the VM on a **NAT** network so the guest can install its tools (`yemu-provision` on libvirt, user-mode NAT on qemu).
 4. Moves the VM onto the **isolated** analysis network: `malware-analysis` with no `<forward>` on libvirt, or `restrict=on` on qemu. Then it checks that the VM can no longer reach the internet.
-5. Waits for the desktop to start, takes the `clean-baseline` snapshot and prints the `analyst` password. Interactive sessions set a fresh one each time.
+5. Installs the [software presets](#lived-in-guests) and makes the guest look used, still on the NAT network.
+6. Waits for the desktop to start, takes the `clean-baseline` snapshot and prints the `analyst` password. Interactive sessions set a fresh one each time.
+
+#### Lived-in guests
+
+Malware often checks whether a person uses the machine before it does anything: an empty Documents folder, no recent files, no browser history, a computer called `ubuntu-clean` or an account named after a sandbox all give a fresh VM away. So every new VM is furnished before its snapshot is taken:
+
+- **An owner**: a made-up person and company, the same for the same VM name. Windows records them as the account's full name and the registered owner and organization, and the PC is renamed `DESKTOP-XXXXXXX` (Setup names it after the account, `ANALYST-...`); Linux guests get them as the account's full name and a hostname like `maria-thinkpad` instead of the VM's name.
+- **Documents with a history**: spreadsheets, letters, meeting notes, invoices and a boarding pass in Documents, Downloads and the desktop, dated over the last months, and in the recent-files list (Windows' Recent folder, Linux's `recently-used.xbel`).
+- **Browser history**: the guest's browser visits a handful of popular sites while the VM still has internet (Edge on Windows, Firefox on Linux). Like the provisioning downloads, those visits come from your computer's address. YEMU picks sites that don't redirect to a page for your location, so the history doesn't reveal where you are.
+- **Software presets** (`--presets`, `[vm].presets`, or the **Software** row in Create VM): `browser` (Firefox), `pdf` (SumatraPDF on Windows, Atril on Linux), `archive` (7-Zip) and `office` (LibreOffice, which also opens Word and Excel files, so document lures open; Microsoft Office needs your own licence). The first three are the default. Linux guests get them from their distro's signed packages. Windows guests get the publishers' installers, each pinned by SHA-256 (checked weekly, like the other guest tools). `--presets none` installs none.
+
+`--plain` (or unticking **Make it look used**) skips the owner, documents and history. `yemu vm furnish <name>` does all of this for a VM you already have: it starts the VM from its snapshot on the NAT network, furnishes it, moves it back onto the isolated network, checks it's isolated and takes the snapshot again.
+
+Each run can also give the guest a time zone and locale (`yemu analyze --timezone Europe/Berlin --locale de-DE`, or `[analysis].guest_timezone` and `guest_locale`), for samples that only act in some countries. On Windows, the locale sets the analyst's formats and adds that keyboard language. On Linux, it sets the sample's `LANG`.
 
 ### Windows 11 guests
 
@@ -575,6 +592,7 @@ yemu analyze a.exe b.exe c.exe --jobs 2         # two at a time (QEMU: the secon
 yemu analyze slow.exe --wait 600                # let one sample run up to 10 minutes
 yemu analyze sample.zip --member payload.exe    # one file from a zip or 7z ("infected" and co. are tried)
 yemu analyze sample.7z --password s3cret        # a password that isn't in [analysis].archive_passwords
+yemu analyze invoice.exe --timezone Europe/Berlin --locale de-DE   # a German office PC for this run
 yemu analyze https://example.com/invoice        # fetch a URL (redirects, the page's download) and run what it delivers
 yemu reports                                  # recent analyses
 yemu report 12                                # one analysis + events, as JSON
@@ -671,8 +689,9 @@ Some malware checks whether it's in a sandbox and does nothing if it is. YEMU ma
 - **A user**: the mouse moves around the screen while the sample runs (`[analysis].simulate_user`), for samples that wait for input before doing anything, and dialogs are clicked through and lures followed (see [Automated interactivity](#automated-interactivity)).
 - **Time**: samples that sleep before acting can be given longer, per sample (`--wait`, **Run for**).
 - **No debugger**: Linux samples are traced with eBPF, so `TracerPid` is 0 and `ptrace(PTRACE_TRACEME)` works (see "Syscall tracing (eBPF)").
+- **Someone's computer**: an owner, dated documents, recent files, browser history and common software (see [Lived-in guests](#lived-in-guests)), and a time zone and locale per run.
 
-What a determined sample can still see: Linux guests use virtio disks and network cards (vendor Red Hat), the CPU reports a hypervisor, and the tracer (bpftrace, or strace) is in the process list.
+What a determined sample can still see: Linux guests use virtio disks and network cards (vendor Red Hat), the CPU reports a hypervisor, the tracer (bpftrace, or strace) is in the process list, the account is called `analyst`, and a Windows guest booted for each run has only been up for a minute or two.
 
 Each analysis ends with a **status**: `completed`, `failed` (the VM couldn't be prepared safely), or `timeout` (older versions' unmonitored interactive sessions show `manual`). If YEMU was killed mid-run, the status is `interrupted`.
 

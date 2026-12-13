@@ -140,7 +140,8 @@ LOLBINS = {
     "wevtutil.exe", "sc.exe", "taskkill.exe", "netsh.exe", "attrib.exe", "icacls.exe", "takeown.exe",
 }  # fmt: skip
 # scratch space a sample may freely clean up after itself
-WIN_PRIVATE = (r"\appdata\local\temp", r"\windows\temp", r"\windows\prefetch", r"c:\yemu-")
+# \windows\systemtemp: SYSTEM's temp folder since 24H2, where PowerShell drops and deletes __PSScriptPolicyTest_*
+WIN_PRIVATE = (r"\appdata\local\temp", r"\windows\temp", r"\windows\systemtemp", r"\windows\prefetch", r"c:\yemu-")
 
 
 def analyse(events, kind="", fake_ips=()):

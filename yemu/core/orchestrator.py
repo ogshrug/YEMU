@@ -28,6 +28,7 @@ from yemu.core import (
     interactivity,
     isolate,
     live,
+    lived_in,
     memory_forensics,
     process_dumps,
     screenshots,
@@ -268,6 +269,7 @@ class _Run:
         self.relay_task = None
         self.asked_hint = False
         self.clock_skew = 0.0  # seconds the guest's clock is ahead of the host's; its own log times are moved back
+        self.guest_env = ""  # extra environment for the sample on a Linux guest: its locale (lived_in.apply_locale)
         self.guest_now = ""  # the guest's local time when that was measured (ISO, with its UTC offset)
         self.memory_task = None  # Volatility on the guest's memory dump, running while the run goes on
         self.pipeline_started = 0.0  # loop time the pipeline began: [analysis].timeout counts from here
@@ -538,6 +540,7 @@ class Orchestrator:
             self._notify_ui("Opening the VM's console...")
             login = await interactive.open_console(self, run)
         await self._guest_clock(run)
+        await lived_in.apply_locale(self, run)
         if run.windows:
             if run.run_pcap and not run.host_pcap:
                 self._notify_ui("Packet capture on Windows guests needs the QEMU backend; skipping it.", "WARN")
@@ -796,7 +799,7 @@ class Orchestrator:
     def _traced(run, command, as_user=True):
         """command, run under the tracer (as the analyst unless as_user is False). Uses $as_user, $run_as and
         $session from AS_ANALYST or AS_ROOT."""
-        session = "$session " if as_user else ""
+        session = ("$session " if as_user else "") + run.guest_env  # guest_env: this run's locale (lived_in)
         if run.tracer == "ebpf":
             # the tracer adopts the shell when it calls kill(token, 0), and exec keeps the same process. The shell
             # runs after setpriv has dropped to the analyst, so setpriv itself isn't in the trace.

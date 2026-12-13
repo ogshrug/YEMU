@@ -123,6 +123,12 @@ def test_windows_heuristics():
     assert findings["network_alerts"] == 1
     temp = [{"type": "file", "action": "delete", "path": r"C:\Users\analyst\AppData\Local\Temp\a.tmp", "pid": "1"}]
     assert analyse(temp, kind="windows")["syscall_alerts"] == 0
+    # PowerShell's own probe files in SYSTEM's temp folder (24H2 and later): ten of them aren't data destruction
+    probes = [
+        {"type": "file", "action": "delete", "path": rf"C:\Windows\SystemTemp\__PSScriptPolicyTest_{i}.ps1", "pid": "1"}
+        for i in range(10)
+    ]
+    assert analyse(probes, kind="windows")["syscall_alerts"] == 0
 
 
 def test_powershell_commands_are_encoded():
