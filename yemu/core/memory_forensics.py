@@ -91,10 +91,13 @@ def remove(folder):
 
 
 def dump_folders():
-    """The memory dump folders in <data>/captures: kept ones ([memory].keep_dump), and any an interrupted run or an
-    older YEMU left behind."""
+    """The memory dump folders in <data>/captures: whole-memory dumps that were kept ([memory].keep_dump) or that an
+    interrupted run or an older YEMU left behind, and the regions copied out of the sample's processes (<id>-dumps;
+    the report keeps their hashes and YARA results)."""
     root = paths.captures_dir()
-    return sorted(p for p in root.glob("*-memory") if p.is_dir()) if root.is_dir() else []
+    if not root.is_dir():
+        return []
+    return sorted(p for pattern in ("*-memory", "*-dumps") for p in root.glob(pattern) if p.is_dir())
 
 
 def _usage(folder):

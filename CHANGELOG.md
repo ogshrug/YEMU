@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Memory dumps clean up after themselves: dumps you keep, and any an interrupted run or an older YEMU left (0.9.33-0.9.45 leaked one per run on Windows hosts), are deleted once they're older than 7 days, at start-up and before each analysis. Settings has a Memory dumps card: one button switches automatic cleanup on or off (manual), plus the age, the space dumps use, and Delete all dumps now. `yemu cleanup` does the same from the command line. New settings: `[memory].cleanup` (`auto` or `manual`) and `[memory].cleanup_days`.
+- Memory dumps clean up after themselves: dumps you keep, and any an interrupted run or an older YEMU left (0.9.33-0.9.45 leaked one per run on Windows hosts), are deleted once they're older than 7 days, and so are process dumps (`<id>-dumps`), at start-up and before each analysis. Settings has a Memory dumps card: one button switches automatic cleanup on or off (manual), plus the age, the space dumps use, and Delete all dumps now. `yemu cleanup` does the same from the command line. New settings: `[memory].cleanup` (`auto` or `manual`) and `[memory].cleanup_days`.
 
 ## 0.9.49 (2026-12-13)
 

@@ -253,14 +253,14 @@ def test_a_read_only_dump_is_still_deleted(tmp_path):
     memory_forensics.remove(folder)  # gone already: no error
 
 
-def _dump(aid, age_days, size=1000):
+def _dump(aid, age_days, size=1000, kind="memory"):
     import os
     import stat
     import time
 
     from yemu import paths
 
-    folder = paths.captures_dir() / f"{aid}-memory"
+    folder = paths.captures_dir() / f"{aid}-{kind}"
     folder.mkdir(parents=True, exist_ok=True)
     dump = folder / memory_forensics.DUMP_NAME
     dump.write_bytes(b"\0" * size)
@@ -279,6 +279,16 @@ def test_cleanup_deletes_old_dumps_and_leaves_new_ones():
     assert not old.exists() and recent.exists()
     assert memory_forensics.cleanup(None) == (1, 1000)  # all, except one a run may still be using
     assert busy.exists() and not recent.exists()
+
+
+def test_process_dumps_are_cleaned_up_too():
+    from yemu import paths
+
+    regions = _dump(6, 10, kind="dumps")
+    other = paths.captures_dir() / "6-diskdiff.tsv"
+    other.write_text("kept", encoding="utf-8")
+    assert memory_forensics.auto_cleanup({"cleanup": "auto", "cleanup_days": 7}) == (1, 1000)
+    assert not regions.exists() and other.exists()  # the run's other captures stay
 
 
 def test_the_cli_cleans_up(capsys):
