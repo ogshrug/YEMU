@@ -35,6 +35,7 @@ Planned work, in priority order (sections 1–4 date from 0.6.0; section 5 is th
 ## 4. Bigger features
 
 - [x] **Windows guest analysis.** Procmon and Sysmon collection, parsed in the worker and reduced to the sample's process tree, and unattended Windows 11 guest provisioning on the QEMU backend. (`yemu/core/windows_guest.py`, `procmon.py`, `sysmon.py`)
+- [x] **Restarts on Windows.** `--reboot` restarts a Windows guest after the sample's wait and keeps monitoring through the next logon, so persistence is seen running; a restart the sample causes is followed too. (`yemu/core/reboot.py`)
 - [x] **Newest Windows by default.** `--distro windows` installs the newest Windows 11 evaluation YEMU pins (26H2), with `--windows-version` for older builds; the ISOs are SHA-256 pinned. (`VMProvisioner.WINDOWS_ISOS`)
 - [ ] **Hyper-V backend (opt-in, Windows hosts).** QEMU stays the default. Hyper-V adds saved-state checkpoints that restore in seconds (QEMU can't save RAM under WHPX) and a stronger boundary than QEMU's emulated devices. YEMU must enforce a Private virtual switch on every run, use PowerShell Direct and `Copy-VMFile` in place of the guest agent, and capture packets with `pktmon`.
 - [x] **Parallel analyses.** A job queue plus linked-clone VMs (qcow2 overlays on one baseline), so several samples run at once. (QEMU: clones per slot, `[analysis].parallel`, `yemu analyze --jobs`)

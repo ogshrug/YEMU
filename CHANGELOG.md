@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Windows guests can be restarted mid-run to see persistence work: `yemu analyze --reboot` (or **Restart Windows once** in Settings, `[analysis].reboot`) restarts Windows after the sample's wait, starts monitoring again after the logon and watches `[analysis].reboot_wait` seconds (default 120). Procmon's second log follows what the sample left behind (the programs and scripts it wrote, and the ones its autostart values name), so a Run-key program Explorer starts is the sample's again, and anything that starts after the restart is a strong finding. A restart the sample causes itself is followed too, and on WHPX the packet capture carries on across QEMU's restart.
+- Fixed: on Windows guests, a process that got the PID of one of the sample's exited processes was counted as the sample's (Procmon's log was followed by PID without noticing the exit), which could add YEMU's own guest-agent commands to the report.
+
 ## 0.9.54 (2026-12-13)
 
 - Lived-in guests: new VMs no longer look freshly installed. Before the snapshot, each gets a made-up owner (account name and, on Windows, registered owner and organization; on Linux, a hostname like `maria-thinkpad` instead of the VM's name), dated documents in Documents, Downloads and the desktop, a recent-files list and browser history. Software presets are installed too: Firefox, a PDF reader and 7-Zip by default, and LibreOffice with `--presets ...,office`. Windows installers are pinned by SHA-256 and Linux guests use their distro's packages. `--plain` skips the lived-in look, the Create VM dialog has the same choices, and `yemu vm furnish <name>` furnishes a VM you already have and takes its snapshot again. Each run can also set the guest's time zone and locale (`yemu analyze --timezone Europe/Berlin --locale de-DE`, or `[analysis].guest_timezone` / `guest_locale`).

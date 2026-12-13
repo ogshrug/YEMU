@@ -156,6 +156,8 @@ def cmd_analyze(args, cfg):
     except ValueError as e:
         print(f"[X] {e}", file=sys.stderr)
         return 2
+    if args.reboot:
+        cfg["analysis"]["reboot"] = True
     # more than one at a time: the runs past the first use clones of the VM
     cfg["analysis"]["parallel"] = max(cfg["analysis"]["parallel"], args.jobs)
     backend = create_backend(args.backend or cfg["vm"]["backend"], ui_callback=callback, config=cfg)
@@ -907,6 +909,12 @@ def build_parser():
     p.add_argument("--defender-scan", choices=("on", "off"), help="Windows guests: Defender may scan the sample")
     p.add_argument("--timezone", help="the guest's time zone for this run, e.g. Europe/Berlin (IANA name)")
     p.add_argument("--locale", help="the guest's locale for this run, e.g. de-DE")
+    p.add_argument(
+        "--reboot",
+        action="store_true",
+        help="Windows guests: restart Windows after the sample's wait and watch what starts at logon "
+        "([analysis].reboot_wait seconds)",
+    )
     p.add_argument("--member", help="the file to run from a zip or 7z sample (needed when it holds several)")
     p.add_argument("--password", help="the archive's password (tried before [analysis].archive_passwords)")
     p.add_argument("--no-unpack", action="store_true", help="run a zip or 7z sample as it is, without unpacking it")

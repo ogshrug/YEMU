@@ -111,6 +111,10 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # the guest's time zone (an IANA name such as Europe/Berlin) and locale (de-DE) for each run; empty: as built
         "guest_timezone": "",
         "guest_locale": "",
+        # Windows guests: restart Windows once after the sample's wait and watch reboot_wait seconds more, to see
+        # what it left to start at logon (Run keys, startup folder, scheduled tasks, services)
+        "reboot": False,
+        "reboot_wait": 120,
     },
     "scoring": {
         # weights calibrated against tests/corpus (yemu calibrate run); bump SCORING_VERSION when defaults change
@@ -285,6 +289,8 @@ windows_defender_scan = false  # Windows guests: Defender may scan (and quaranti
 archive_passwords = ["infected", "malware", "virus"]  # tried on a password-protected zip or 7z sample
 guest_timezone = ""         # per run, e.g. "Europe/Berlin"; empty: the VM's own
 guest_locale = ""           # per run, e.g. "de-DE" (Windows: culture and keyboard; Linux: LANG)
+reboot = false              # Windows guests: restart once after the sample's wait, to see what starts at logon
+reboot_wait = 120           # seconds watched after that restart's logon
 
 [scoring]
 weights_version = 2         # YEMU upgrades weights still at an older version's defaults, then sets this
@@ -456,6 +462,8 @@ def _validate(cfg, path):
         raise ConfigError(f"{path}: [memory].cleanup_days must be 1 to 365, got {cfg['memory']['cleanup_days']}")
     if not 1 <= cfg["analysis"]["parallel"] <= 16:
         raise ConfigError(f"{path}: [analysis].parallel must be 1 to 16, got {cfg['analysis']['parallel']}")
+    if not 30 <= cfg["analysis"]["reboot_wait"] <= 1800:
+        raise ConfigError(f"{path}: [analysis].reboot_wait must be 30 to 1800 seconds")
     if not all(isinstance(p, str) and p for p in cfg["analysis"]["archive_passwords"]):
         raise ConfigError(f"{path}: [analysis].archive_passwords must be a list of non-empty strings")
     from yemu.core import lived_in

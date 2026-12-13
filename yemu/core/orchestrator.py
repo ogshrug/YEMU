@@ -31,6 +31,7 @@ from yemu.core import (
     lived_in,
     memory_forensics,
     process_dumps,
+    reboot,
     screenshots,
     sigma,
     similarity,
@@ -39,7 +40,7 @@ from yemu.core import (
     tls_ca,
     tlsh_hash,
 )
-from yemu.core.qemu_backend import RELAY_GUEST_PORT
+from yemu.core.qemu_backend import RELAY_GUEST_PORT, join_capture
 from yemu.core.relay import Relay, relayable
 from yemu.core.vm_backend import GuestCommandError, MemoryDumpError, create_backend, lock_vm
 from yemu.core.windows_guest import WindowsGuest, setup_paths
@@ -271,6 +272,9 @@ class _Run:
         self.clock_skew = 0.0  # seconds the guest's clock is ahead of the host's; its own log times are moved back
         self.guest_env = ""  # extra environment for the sample on a Linux guest: its locale (lived_in.apply_locale)
         self.guest_now = ""  # the guest's local time when that was measured (ISO, with its UTC offset)
+        # Windows restarted mid-run (yemu/core/reboot.py): its boot time, and the clock after the restart
+        self.boot_id, self.rebooted, self.reboot_skew, self.reboot_now = "", False, 0.0, ""
+        self.fakenet_start = None  # how the fake internet was started in a Windows guest, to start it again
         self.memory_task = None  # Volatility on the guest's memory dump, running while the run goes on
         self.pipeline_started = 0.0  # loop time the pipeline began: [analysis].timeout counts from here
         self.live_task = None  # live.follow: the eBPF trace or the Sysmon log read while the run goes on
@@ -392,7 +396,7 @@ class Orchestrator:
         try:
             try:
                 run.pipeline_started = asyncio.get_running_loop().time()
-                await asyncio.wait_for(self._pipeline(run), timeout=acfg["timeout"])
+                await asyncio.wait_for(self._pipeline(run), timeout=acfg["timeout"] + reboot.extra_time(self, run))
                 if run.keep_vm:
                     status = "manual"
             except asyncio.TimeoutError:
@@ -560,6 +564,8 @@ class Orchestrator:
             screens = asyncio.create_task(self._screenshots(run))
             try:
                 await (interactive.session(self, run, login) if run.run_gui else run.windows.wait_for_exit())
+                if reboot.wanted(self, run) and not run.rebooted:
+                    await reboot.restart(self, run)
             finally:
                 await live.stop(run)  # the agent is needed for collecting now
                 for task in (watcher, run.relay_task, user, screens):
@@ -910,6 +916,7 @@ class Orchestrator:
         if run.windows:
             ips = sorted({fcfg["answer_ip"]} | {o["ip"] for o in fcfg["dns_overrides"] if o.get("ip")})
             ready = await run.windows.start_fakenet(ips, ports, script, settings)
+            run.fakenet_start = (ips, ports, script, settings)
             every = "the common malware TCP ports"
         else:
             log = q(run.fakenet_log)
@@ -1512,6 +1519,7 @@ class Orchestrator:
         try:
             self._notify_ui("Stopping packet capture and collecting PCAP...")
             if run.host_pcap:
+                join_capture(run.host_pcap)  # the guest rebooted: QEMU restarted and captured the rest apart
                 if not os.path.exists(run.host_pcap):
                     raise RuntimeError("QEMU wrote no capture file")
                 if os.path.getsize(run.host_pcap) > max_mb << 20:

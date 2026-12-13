@@ -30,11 +30,13 @@ def _epoch(time_of_day, day, skew=0.0):
     return stamp + float(f"0.{frac}") if frac else stamp
 
 
-def parse_procmon_csv(lines, sample_path, day=None, skew=0.0):
+def parse_procmon_csv(lines, sample_path, day=None, skew=0.0, roots=(), after_reboot=False):
     """lines: the CSV text, line by line; sample_path: the sample's path in the guest; day: the run's date in the
-    guest; skew: seconds the guest's clock is ahead of the host's."""
+    guest; skew: seconds the guest's clock is ahead of the host's. roots: more names that make a process the
+    sample's (what it left to start after a reboot). after_reboot: the log is from after the guest restarted; its
+    PIDs are renamed r<pid>, since Windows hands the same numbers out again."""
     day = day or datetime.now()
-    needle = sample_path.lower()
+    needles = [n for n in (sample_path.lower(), *(r.lower() for r in roots)) if n]
     procs: dict[str, dict] = {}  # pid -> process_name, exe_path, cmdline, ppid (sample tree only)
     seen = set()  # (pid, action, path): one event per file or key per process, not per call
     events = []
@@ -67,7 +69,8 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0):
         if op == "Process Start":
             m = START.search(detail)
             cmdline = m.group(2) if m else ""
-            root = pid not in procs and needle in cmdline.lower()  # started on the sample
+            low = cmdline.lower()
+            root = pid not in procs and any(n in low for n in needles)  # started on the sample, or what it left
             if root:
                 procs[pid] = {"ppid": m.group(1) if m else "unknown", "cmdline": cmdline}
             if pid in procs:
@@ -78,6 +81,9 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0):
                 executed(pid, row, procs[pid].get("exe_path") or row.get("Process Name", ""))
             continue
         if pid not in procs:
+            continue
+        if op == "Process Exit":  # Windows hands the PID out again: whatever gets it next isn't the sample's
+            del procs[pid]
             continue
         proc = procs[pid]
         base = {
@@ -126,4 +132,10 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0):
             ip, _, port = dst.rpartition(":")
             proto = "tcp" if op.startswith("TCP") else "udp"
             add(base, "network", "connect", dst, dst_ip=ip, dst_port=port, proto=proto, source="procmon")
+    if after_reboot:
+        for e in events:
+            e["after_reboot"] = True
+            e["pid"] = f"r{e['pid']}"
+            if str(e.get("ppid", "")).isdigit():
+                e["ppid"] = f"r{e['ppid']}"
     return events

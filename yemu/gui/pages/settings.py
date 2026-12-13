@@ -109,6 +109,13 @@ class SettingsPage(QWidget):
                 "protection only turns off if Tamper Protection is off in the VM (Windows Security)."
             )
             vl.addWidget(box)
+        self.reboot = QCheckBox("Windows guests: restart Windows once after the sample's wait")
+        self.reboot.setToolTip(
+            "Shows what the sample left to start at logon (Run keys, the startup folder, scheduled tasks): YEMU "
+            "restarts the VM, picks monitoring up again after the logon and watches for two more minutes. Runs take "
+            "a few minutes longer."
+        )
+        vl.addWidget(self.reboot)
         vl.addStretch(1)
         self._cards.append((vm_card, False))
 
@@ -428,6 +435,7 @@ class SettingsPage(QWidget):
         self.max_sample.setValue(int(c["analysis"]["max_sample_mb"]))
         self.defender.setChecked(bool(c["analysis"]["windows_defender"]))
         self.defender_scan.setChecked(bool(c["analysis"]["windows_defender_scan"]))
+        self.reboot.setChecked(bool(c["analysis"]["reboot"]))
         self.bin_dir.setText(c["qemu"]["bin_dir"])
         self.accel.setCurrentText(c["qemu"]["accel"])
         self.extra_args.setText(" ".join(c["qemu"]["extra_args"]))
@@ -634,6 +642,7 @@ class SettingsPage(QWidget):
             max_sample_mb=self.max_sample.value(),
             windows_defender=self.defender.isChecked(),
             windows_defender_scan=self.defender_scan.isChecked(),
+            reboot=self.reboot.isChecked(),
         )
         c["qemu"].update(
             bin_dir=self.bin_dir.text().strip(),
