@@ -292,6 +292,8 @@ def build_report(details, events):
         "process_dumps": (scoring.get("findings") or {}).get("process_dumps") or [],
         # malware configurations decoded from the sample, dropped files or memory dumps (yemu/core/configs)
         "configs": (scoring.get("findings") or {}).get("configs") or [],
+        # automated interactivity: the email's attachments and links, and what was opened and clicked
+        "interaction": (scoring.get("findings") or {}).get("interaction") or {},
         "score": details.get("threat_score") or 0,
         "yara_matches": yara_matches if isinstance(yara_matches, list) else [],
         "events": parsed,

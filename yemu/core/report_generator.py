@@ -224,6 +224,23 @@ class PDFGenerator:
                 elements.append(Paragraph(escape(line[:300]), self.styles['Normal']))
             elements.append(Spacer(1, 24))
 
+        # Interaction
+        try:
+            it = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('interaction') or {}
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            it = {}
+        if it:
+            elements.append(Paragraph("Interaction", self.styles['Heading2']))
+            lines = []
+            if it.get('root') == "email":
+                lines.append(f"Email: {it.get('subject') or '(no subject)'} from {it.get('sender', '')}")
+            lines += [f"Attachment: {f.get('name')} ({f.get('size', 0):,} bytes)" for f in it.get('files') or []]
+            lines += [f"Link: {lk.get('url')}" for lk in it.get('links') or []]
+            lines += [f"{s.get('kind')}: {s.get('text')}" for s in (it.get('steps') or [])[:80]]
+            for line in lines:
+                elements.append(Paragraph(escape(line), self.styles['Normal']))
+            elements.append(Spacer(1, 24))
+
         # YARA Matches
         elements.append(Paragraph("YARA Matches", self.styles['Heading2']))
         try:

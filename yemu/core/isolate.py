@@ -162,6 +162,12 @@ def _archive_extract(args):
     return archives.prepare_extract(args)
 
 
+def _lures(args):
+    from yemu.core import lures
+
+    return lures.prepare(args)
+
+
 def _capa(args):
     from yemu.core import capa_scan
 
@@ -202,7 +208,7 @@ def _configs(args):
 TASKS = {
     "yara_scan": _yara_scan, "static_info": _static_info, "pcap": _pcap, "strace": _strace, "procmon": _procmon,
     "capa": _capa, "ebpf": _ebpf, "archive_list": _archive_list, "archive_extract": _archive_extract,
-    "sysmon": _sysmon, "suricata_eve": _suricata_eve, "sigma": _sigma, "configs": _configs,
+    "sysmon": _sysmon, "suricata_eve": _suricata_eve, "sigma": _sigma, "configs": _configs, "lures": _lures,
 }  # fmt: skip
 
 

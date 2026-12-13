@@ -25,6 +25,7 @@ from yemu.core import (
     events,
     heuristics,
     interactive,
+    interactivity,
     isolate,
     live,
     memory_forensics,
@@ -220,6 +221,7 @@ class _Run:
         self.run_pcap = run_pcap
         self.analysis_id = None
         self.session = None  # an interactive session's clock (Add time, Stop and report)
+        self.interaction = self.interaction_blob = self.interaction_folder = None  # automated interactivity
         self.kind = sample_kind(sample_path) if os.path.isfile(sample_path) else "unknown"
         self.sha256 = self.md5 = ""
         self.size = 0
@@ -545,7 +547,9 @@ class Orchestrator:
             if self.config["network"]["fake_internet"]:
                 await self._start_fakenet(run)
             await self.bus.publish(run.analysis_id, [("process", 0.1, "INFO", {"msg": "Execution started"})])
-            await run.windows.execute(start_sample=not run.run_gui)
+            await interactivity.plan(self, run)
+            await run.windows.execute(start_sample=not run.run_gui and interactivity.launches_sample(run))
+            await interactivity.start_windows(self, run)
             live.start(self, run)
             watcher = asyncio.create_task(self._watch_connections(run)) if run.fakenet else None
             # no mouse moved for them while the analyst uses the VM
@@ -558,6 +562,7 @@ class Orchestrator:
                 for task in (watcher, run.relay_task, user, screens):
                     if task:
                         task.cancel()
+            await interactivity.stop(self, run)
             await self._screenshot(run, final=True)
             await self._dump_memory(run)
             try:
@@ -599,6 +604,7 @@ class Orchestrator:
             if not run.events:
                 self._notify_ui("Procmon saw nothing from the sample; it may not have started.", "WARN")
             return
+        await interactivity.plan(self, run)
         await self._execute(run)
         user = None if run.run_gui else asyncio.create_task(self._simulate_user(run))
         screens = asyncio.create_task(self._screenshots(run))
@@ -609,6 +615,7 @@ class Orchestrator:
             for task in (user, screens):
                 if task:
                     task.cancel()
+        await interactivity.stop(self, run)
         await self._screenshot(run, final=True)
         # after the wait, so unpacked or injected code is in memory; long-lived processes are what's left
         await self._dump_memory(run)
@@ -739,9 +746,10 @@ class Orchestrator:
             # only the traced sample goes to the background: a backgrounded `a && b` list keeps the agent's
             # output pipe open, so the agent would wait for the sample to finish. The folder stays root's, so
             # an unprivileged sample can read itself but not touch the logs.
+            target = await interactivity.linux_command(self, run, run.workdir) or s  # an email: its stages
             await self._cmd(
                 run,
-                f"{user}chmod 755 {w} {s} && cd {w} && ({self._traced(run, s)} </dev/null >/dev/null 2>&1 &)",
+                f"{user}chmod 755 {w} {s} && cd {w} && ({self._traced(run, target)} </dev/null >/dev/null 2>&1 &)",
             )
             self._launched(run)
             return
@@ -1669,6 +1677,10 @@ class Orchestrator:
             )
             if found:
                 findings["sigma"] = found
+            if run.interaction and (
+                run.interaction.steps or run.interaction.plan["files"] or run.interaction.plan["links"]
+            ):
+                findings["interaction"] = run.interaction.report()
             await self._add_lookups(run, findings)
             scorer = ThreatScorer(self.config["scoring"])
             score = scorer.compute({**findings, "yara_scores": list(rule_scores(yara_matches).values())})

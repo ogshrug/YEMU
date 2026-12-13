@@ -323,7 +323,12 @@ class WindowsGuest:
     async def wait_for_exit(self):
         loop, wait = asyncio.get_running_loop(), self.run.execution_wait
         await asyncio.sleep(3)  # the task takes a moment to start the process
-        while loop.time() < self.run.launched + wait and await self.tree_pids():
+        from yemu.core import interactivity
+
+        # an email's stages are opened one after another: the tree can be empty between two of them
+        while loop.time() < self.run.launched + wait and (
+            await self.tree_pids() or not await interactivity.stages_done(self.orch, self.run)
+        ):
             await asyncio.sleep(3)
 
     async def start_fakenet(self, ips, ports, script, settings):

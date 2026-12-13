@@ -599,6 +599,18 @@ def to_html(report):
         rows += [(n, c[k]) for n, k in (("Campaign", "campaign_id"), ("Mutex", "mutex")) if c[k]]
         rows += [(k, v) for k, v in c["other"].items() if v]
         parts.append(_table(["Field", "Value"], rows))
+    it = report.get("interaction") or {}
+    if it:
+        parts.append("</div><h2>Interaction</h2><div class='card'>")
+        if it.get("root") == "email":
+            parts.append(
+                f"<p>Email: <b>{_e(it.get('subject') or '(no subject)')}</b> from {_e(it.get('sender', ''))}</p>"
+            )
+        rows = [("Attachment", f["name"], f"{f['size']:,} bytes, {f['kind']}") for f in it.get("files") or []]
+        rows += [("Link", lk["url"], f"unwrapped from {lk['wrapped']}" if lk.get("wrapped") else "")
+                 for lk in it.get("links") or []]  # fmt: skip
+        rows += [(s["kind"], s["text"], "") for s in it.get("steps") or []]
+        parts.append(_table(["What", "Detail", ""], rows))
     memory = report.get("memory") or {}
     if memory.get("checked"):
         parts.append("</div><h2>Memory (Volatility)</h2><div class='card'>")

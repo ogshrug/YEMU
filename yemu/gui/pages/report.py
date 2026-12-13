@@ -47,6 +47,11 @@ from yemu.gui.widgets import (
     show_status,
 )
 
+STEP_NAMES = {
+    "open": "Opened", "run": "Ran", "page": "Opened page", "download": "Downloaded", "link-failed": "Link failed",
+    "click": "Clicked", "skipped": "Skipped", "open-failed": "Couldn't open",
+}  # fmt: skip
+
 
 class _EventFilter(QSortFilterProxyModel):
     """Free-text match across all columns plus an optional exact match on the type column."""
@@ -442,6 +447,12 @@ class ReportPage(QWidget):
         self.config_tree.setColumnWidth(0, 320)
         self.tabs.addTab(self.config_tree, "Config")
 
+        # Interaction: what the run opened, followed and clicked for the user (hidden when it did nothing)
+        self.interaction_tree = QTreeWidget()
+        self.interaction_tree.setHeaderLabels(["Step", "Detail"])
+        self.interaction_tree.setColumnWidth(0, 300)
+        self.tabs.addTab(self.interaction_tree, "Interaction")
+
         # Behaviour
         bw = QWidget()
         bl = QVBoxLayout(bw)
@@ -564,6 +575,7 @@ class ReportPage(QWidget):
         self.alerts_tree.clear()
         self.sigma_tree.clear()
         self.config_tree.clear()
+        self.interaction_tree.clear()
         self.b_model.set_rows([])
         self._show_pid("")
         self.graph.set_graph({"nodes": [], "edges": [], "truncated": 0})
@@ -635,6 +647,8 @@ class ReportPage(QWidget):
         self.tabs.setTabVisible(self.tabs.indexOf(self.sigma_tree), bool(r["sigma"]))
         self._fill_configs(r["configs"])
         self.tabs.setTabVisible(self.tabs.indexOf(self.config_tree), bool(r["configs"]))
+        self._fill_interaction(r["interaction"])
+        self.tabs.setTabVisible(self.tabs.indexOf(self.interaction_tree), bool(r["interaction"]))
         self.filmstrip.set_frames(r["screenshots"])
         self.tabs.setTabVisible(self.tabs.indexOf(self.filmstrip), bool(r["screenshots"]))
         if r["status"] in ("failed", "timeout", "interrupted", "running"):
@@ -968,6 +982,34 @@ class ReportPage(QWidget):
         item = QTreeWidgetItem([note, "", "", ""])
         self.sigma_tree.addTopLevelItem(item)
         item.setFirstColumnSpanned(True)
+
+    def _fill_interaction(self, it):
+        self.interaction_tree.clear()
+        if not it:
+            return
+        if it.get("root") == "email":
+            mail = QTreeWidgetItem(["Email", it.get("subject") or "(no subject)"])
+            mail.addChild(QTreeWidgetItem(["From", it.get("sender", "")]))
+            self.interaction_tree.addTopLevelItem(mail)
+            mail.setExpanded(True)
+        files = [(f["name"], f"{f['size']:,} bytes, {f['kind']}, from {f['from']}") for f in it.get("files") or []]
+        links = []
+        for lk in it.get("links") or []:
+            wrapped = f" (unwrapped from {lk['wrapped']})" if lk.get("wrapped") else ""
+            links.append((lk["url"], f"from {lk['from']}{wrapped}"))
+        steps = [(STEP_NAMES.get(s["kind"], s["kind"]), s["text"]) for s in it.get("steps") or []]
+        sections = (("Attachments", files), ("Links", links), ("Steps", steps))
+        for title, rows in sections:
+            if not rows:
+                continue
+            top = QTreeWidgetItem([f"{title} ({len(rows)})", ""])
+            for a, b in rows:
+                child = QTreeWidgetItem([a, b])
+                child.setToolTip(0, a)
+                child.setToolTip(1, b)
+                top.addChild(child)
+            self.interaction_tree.addTopLevelItem(top)
+            top.setExpanded(True)
 
     def _fill_capa(self, capa):
         self.capa_tree.clear()

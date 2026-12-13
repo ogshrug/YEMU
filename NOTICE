@@ -19,6 +19,9 @@ separate Python modules that can be replaced.
 The TLSH similarity hash (yemu/core/tlsh_hash.py) is a Python port of TLSH (https://github.com/trendmicro/tlsh),
 Copyright Trend Micro Incorporated, licensed under the Apache License, Version 2.0.
 
+QR codes are read with zxing-cpp (https://github.com/zxing-cpp/zxing-cpp), licensed under the Apache License,
+Version 2.0.
+
 Sigma rules are converted with pySigma (https://github.com/SigmaHQ/pySigma), licensed under the GNU Lesser
 General Public License 2.1, and pySigma-backend-sqlite (https://github.com/SigmaHQ/pySigma-backend-sqlite), licensed
 under the GNU Lesser General Public License 3.0. The release bundles ship them unmodified, as separate Python modules
