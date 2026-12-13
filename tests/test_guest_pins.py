@@ -77,6 +77,7 @@ def test_every_windows_guest_tool_is_pinned_to_one_version():
         VMProvisioner.PYTHON_EMBED_URL,
         VMProvisioner.VC_REDIST_URL,
         VMProvisioner.YARA_WIN_URL,
+        *(p.url for p in VMProvisioner.WINDOWS_PRESETS.values()),
     ]
     assert set(tools) == set(VMProvisioner.PINNED)
     assert all(len(h) == 64 and int(h, 16) >= 0 for h in VMProvisioner.PINNED.values())

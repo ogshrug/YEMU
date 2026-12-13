@@ -35,6 +35,10 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "default_vm": "ubuntu-clean",
         "default_snapshot": "clean-baseline",
         "agent_timeout": 300,  # seconds to wait for qemu-guest-agent
+        # software new VMs get (browser, pdf, archive, office) and whether they are made to look used: an owner,
+        # documents, recent files and browser history (yemu vm create; yemu vm furnish for an existing VM)
+        "presets": ["browser", "pdf", "archive"],
+        "furnish": True,
     },
     "qemu": {
         "bin_dir": "",  # folder with qemu-system-x86_64 / qemu-img; empty = PATH + usual dirs
@@ -104,6 +108,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "windows_defender_scan": False,
         # passwords tried, in order, on a password-protected zip or 7z sample (the usual ones for shared malware)
         "archive_passwords": ["infected", "malware", "virus"],
+        # the guest's time zone (an IANA name such as Europe/Berlin) and locale (de-DE) for each run; empty: as built
+        "guest_timezone": "",
+        "guest_locale": "",
     },
     "scoring": {
         # weights calibrated against tests/corpus (yemu calibrate run); bump SCORING_VERSION when defaults change
@@ -209,6 +216,8 @@ backend = "auto"            # auto | libvirt | qemu | mock
 default_vm = "ubuntu-clean"
 default_snapshot = "clean-baseline"
 agent_timeout = 300
+presets = ["browser", "pdf", "archive"]  # software new VMs get: browser, pdf, archive, office
+furnish = true              # new VMs get an owner, documents, recent files and browser history
 
 [qemu]
 bin_dir = ""                # e.g. 'C:\Program Files\qemu'; empty = PATH + usual install dirs
@@ -274,6 +283,8 @@ run_as_root = false         # true: run samples as root in the guest (they can t
 windows_defender = false    # Windows guests: Defender's real-time protection on during the run
 windows_defender_scan = false  # Windows guests: Defender may scan (and quarantine) the sample
 archive_passwords = ["infected", "malware", "virus"]  # tried on a password-protected zip or 7z sample
+guest_timezone = ""         # per run, e.g. "Europe/Berlin"; empty: the VM's own
+guest_locale = ""           # per run, e.g. "de-DE" (Windows: culture and keyboard; Linux: LANG)
 
 [scoring]
 weights_version = 2         # YEMU upgrades weights still at an older version's defaults, then sets this
@@ -447,6 +458,14 @@ def _validate(cfg, path):
         raise ConfigError(f"{path}: [analysis].parallel must be 1 to 16, got {cfg['analysis']['parallel']}")
     if not all(isinstance(p, str) and p for p in cfg["analysis"]["archive_passwords"]):
         raise ConfigError(f"{path}: [analysis].archive_passwords must be a list of non-empty strings")
+    from yemu.core import lived_in
+
+    try:
+        lived_in.presets(cfg["vm"]["presets"])
+        lived_in.check_timezone(cfg["analysis"]["guest_timezone"])
+        lived_in.check_locale(cfg["analysis"]["guest_locale"])
+    except (ValueError, AttributeError, TypeError) as e:
+        raise ConfigError(f"{path}: {e}") from e
     if not 1 <= cfg["enrichment"]["virustotal_min_detections"] <= 100:
         raise ConfigError(f"{path}: [enrichment].virustotal_min_detections must be 1 to 100")
     if not 1 <= cfg["enrichment"]["timeout"] <= 120:

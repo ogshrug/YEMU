@@ -33,6 +33,13 @@ class WindowsIso(NamedTuple):
     size: int
 
 
+class WindowsPreset(NamedTuple):
+    url: str
+    sha256: str
+    filename: str
+    command: str
+
+
 class VMProvisioner:
     DISTROS = {
         "ubuntu": "https://releases.ubuntu.com/24.04/ubuntu-24.04.1-live-server-amd64.iso",
@@ -82,6 +89,37 @@ class VMProvisioner:
     )
     # the guest's yara must load rules compiled by the host's yara-python, so the versions match
     YARA_WIN_URL = "https://github.com/VirusTotal/yara/releases/download/v4.5.4/yara-v4.5.4-2355-win64.zip"
+    # software presets for Windows guests (yemu vm create --presets); all open source, installed silently.
+    # command: Start-Process's arguments, {path} being the installer in the guest
+    WINDOWS_PRESETS = {
+        "browser": WindowsPreset(
+            "https://archive.mozilla.org/pub/firefox/releases/153.9.0esr/win64/en-US/Firefox%20Setup%20153.9.0esr.msi",
+            "95c86460805b0e65246c4942ba69d311f781934e8e5f1d288903b1f264c6b9d5",
+            "firefox-153.9.0esr.msi",
+            "msiexec.exe -ArgumentList '/i','{path}','/qn','/norestart'",
+        ),
+        "pdf": WindowsPreset(
+            "https://files.sumatrapdfreader.org/software/sumatrapdf/rel/3.6.1/SumatraPDF-3.6.1-64-install.exe",
+            "1eee71cccd2ea6e94d5bcea54ee2f759844da3e1a0ee2f6045035b1d17b94381",
+            "sumatrapdf-3.6.1-install.exe",
+            "'{path}' -ArgumentList '-install','-s','-all-users'",
+        ),
+        "archive": WindowsPreset(
+            "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe",
+            "9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec",
+            "7z2606-x64.exe",
+            "'{path}' -ArgumentList '/S'",
+        ),
+        "office": WindowsPreset(
+            "https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.3.1/win/x86_64/"
+            "LibreOffice_26.8.3.1_Win_x86-64.msi",
+            "0e6918c273eabbdbbd800ee0dacbbf130a14c13c2e4cec861b06dd59e015bf94",
+            "libreoffice-26.8.3.1.msi",
+            # REGISTER_ALL_MSO_TYPES: Word and Excel files open in LibreOffice, so a lure document opens
+            "msiexec.exe -ArgumentList '/i','{path}','/qn','/norestart','ALLUSERS=1','CREATEDESKTOPLINK=0',"
+            "'REGISTER_ALL_MSO_TYPES=1','ISCHECKFORPRODUCTUPDATES=0','QUICKSTART=0','RebootYesNo=No'",
+        ),
+    }
     # SHA-256 of every tool that runs in a Windows guest, checked before it is used (scripts/check_guest_pins.py
     # checks them weekly). Microsoft replaces ProcessMonitor.zip in place, so a new Process Monitor is refused
     # until YEMU pins it.
@@ -92,6 +130,7 @@ class VMProvisioner:
         PYTHON_EMBED_URL: "91d828c2da3a029b41699e918674a0cb379c02cf20dab9c501306885f837402a",
         VC_REDIST_URL: "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
         YARA_WIN_URL: "1981616eddb144d37a5e2b1f27ad80ca436af4bb0c04ed58e959f5fcd045cc00",
+        **{p.url: p.sha256 for p in WINDOWS_PRESETS.values()},
     }
 
     def __init__(self, download_dir=None):
@@ -183,6 +222,11 @@ class VMProvisioner:
     def download_python_embed(self):
         """Python's embeddable build (stdlib only, no installer), for the fake internet in Windows guests."""
         return self.download_file(self.PYTHON_EMBED_URL, "python-embed.zip")
+
+    def download_preset(self, name):
+        """A Windows software preset's installer (WINDOWS_PRESETS), checked against its pin."""
+        preset = self.WINDOWS_PRESETS[name]
+        return self.download_file(preset.url, preset.filename)
 
     @staticmethod
     def _find_mkisofs():

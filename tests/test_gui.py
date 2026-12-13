@@ -454,6 +454,32 @@ def test_create_vm_dialog_offers_debloat_only_for_windows(gui):
     dialog.deleteLater()
 
 
+def test_create_vm_dialog_offers_the_software_presets(gui, monkeypatch):
+    app, ctx, win = gui
+    from yemu.gui.pages import vms
+
+    dialog = vms.CreateVMDialog(ctx, win)
+    assert [k for k, box in dialog.presets.items() if box.isChecked()] == ["browser", "pdf", "archive"]
+    assert dialog.lived_in.isChecked()
+    seen = {}
+
+    async def fake_provision(backend, name, **kwargs):
+        seen.update(kwargs)
+        return "pw"
+
+    monkeypatch.setattr(vms, "provision_vm", fake_provision)
+    dialog.presets["office"].setChecked(True)
+    dialog.presets["browser"].setChecked(False)
+    dialog.lived_in.setChecked(False)
+    dialog.name.setText("vm-presets")
+    dialog._create()
+    assert pump(app, lambda: "presets" in seen)
+    assert seen["presets"] == ["pdf", "archive", "office"] and seen["furnish"] is False
+    assert not dialog.presets["pdf"].isEnabled()
+    pump(app, lambda: not dialog.running)
+    dialog.deleteLater()
+
+
 def test_a_hard_coded_address_is_asked_in_a_popup_on_any_page(gui):
     app, ctx, win = gui
     page = win.pages["analyze"]

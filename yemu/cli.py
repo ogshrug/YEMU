@@ -22,7 +22,7 @@ from pathlib import Path
 
 from yemu import __version__, paths
 from yemu import config as yemu_config
-from yemu.core import archives
+from yemu.core import archives, lived_in
 from yemu.core.report_model import hop_text
 from yemu.core.vm_backend import BACKENDS, create_backend
 from yemu.core.vm_catalog import CATALOG
@@ -148,6 +148,14 @@ def cmd_analyze(args, cfg):
     for key, value in (("windows_defender", args.defender), ("windows_defender_scan", args.defender_scan)):
         if value is not None:
             cfg["analysis"][key] = value == "on"
+    try:
+        if args.timezone is not None:
+            cfg["analysis"]["guest_timezone"] = lived_in.check_timezone(args.timezone)
+        if args.locale is not None:
+            cfg["analysis"]["guest_locale"] = lived_in.check_locale(args.locale)
+    except ValueError as e:
+        print(f"[X] {e}", file=sys.stderr)
+        return 2
     # more than one at a time: the runs past the first use clones of the VM
     cfg["analysis"]["parallel"] = max(cfg["analysis"]["parallel"], args.jobs)
     backend = create_backend(args.backend or cfg["vm"]["backend"], ui_callback=callback, config=cfg)
@@ -335,6 +343,17 @@ def cmd_vm_catalog(args, cfg):
     return 0
 
 
+def _preset_args(p):
+    p.add_argument(
+        "--presets",
+        help="software to install, comma-separated: browser, pdf, archive, office, or none "
+        "(default: [vm].presets, browser,pdf,archive)",
+    )
+    p.add_argument(
+        "--plain", action="store_true", help="no owner, documents, recent files or browser history in the guest"
+    )
+
+
 def cmd_vm_create(args, cfg):
     from yemu.core.provisioning import ProvisioningError, provision_vm
 
@@ -368,15 +387,48 @@ def cmd_vm_create(args, cfg):
                 windows_iso=args.iso,
                 windows_version=args.windows_version,
                 debloat=not args.keep_bloat,
+                presets=cfg["vm"]["presets"] if args.presets is None else args.presets,
+                furnish=cfg["vm"]["furnish"] and not args.plain,
             )
         )
-    except (ProvisioningError, RuntimeError, OSError) as e:
+    except (ProvisioningError, RuntimeError, OSError, ValueError) as e:
         print(f"\n[X] VM preparation failed: {e}", file=sys.stderr)
         return 1
     print(f"\nVM '{args.name}' is ready on the {backend.name} backend.")
     print(f"Guest login: analyst / {password} (interactive sessions set a fresh one)")
     if args.name != cfg["vm"]["default_vm"]:
         print(f'Tip: set default_vm = "{args.name}" under [vm] in {paths.config_file()}')
+    return 0
+
+
+def cmd_vm_furnish(args, cfg):
+    from yemu.core.provisioning import ProvisioningError, furnish_vm
+
+    backend = _backend(args, cfg)
+    if backend.name == "mock":
+        print("No real VM backend available (install QEMU, or libvirt on Linux). See `yemu doctor`.", file=sys.stderr)
+        return 2
+
+    def progress(msg, fraction):
+        if msg:
+            print(f"[*] {msg}", file=sys.stderr, flush=True)
+
+    try:
+        asyncio.run(
+            furnish_vm(
+                backend,
+                args.name,
+                presets=cfg["vm"]["presets"] if args.presets is None else args.presets,
+                furnish=not args.plain,
+                snapshot_name=cfg["vm"]["default_snapshot"],
+                analysis_network=cfg["network"]["name"],
+                progress=progress,
+            )
+        )
+    except (ProvisioningError, RuntimeError, OSError, ValueError) as e:
+        print(f"[X] Furnishing failed: {e}", file=sys.stderr)
+        return 1
+    print(f"VM '{args.name}' is furnished; its '{cfg['vm']['default_snapshot']}' snapshot was taken again.")
     return 0
 
 
@@ -853,6 +905,8 @@ def build_parser():
     p.add_argument("--json", action="store_true", help="print the analysis record as JSON")
     p.add_argument("--defender", choices=("on", "off"), help="Windows guests: Defender real-time protection")
     p.add_argument("--defender-scan", choices=("on", "off"), help="Windows guests: Defender may scan the sample")
+    p.add_argument("--timezone", help="the guest's time zone for this run, e.g. Europe/Berlin (IANA name)")
+    p.add_argument("--locale", help="the guest's locale for this run, e.g. de-DE")
     p.add_argument("--member", help="the file to run from a zip or 7z sample (needed when it holds several)")
     p.add_argument("--password", help="the archive's password (tried before [analysis].archive_passwords)")
     p.add_argument("--no-unpack", action="store_true", help="run a zip or 7z sample as it is, without unpacking it")
@@ -911,11 +965,19 @@ def build_parser():
         choices=tuple(VMProvisioner.WINDOWS_ISOS),
         help=f"Windows only: the evaluation to install (default {VMProvisioner.WINDOWS_LATEST}, the newest)",
     )
+    _preset_args(p)
     p.add_argument("--ram", type=int, default=3072, help="MiB")
     p.add_argument("--cpus", type=int, default=2)
     p.add_argument("--disk", type=int, default=20, help="GiB")
     p.add_argument("--backend", choices=BACKENDS)
     p.set_defaults(func=cmd_vm_create)
+    p = vm_sub.add_parser(
+        "furnish", help="install software presets in an existing VM and make it look used, then snapshot it again"
+    )
+    p.add_argument("name")
+    _preset_args(p)
+    p.add_argument("--backend", choices=BACKENDS)
+    p.set_defaults(func=cmd_vm_furnish)
     p = vm_sub.add_parser("start", help="boot a VM")
     p.add_argument("name")
     p.add_argument("--console", action="store_true", help="show the VM's screen in a window")

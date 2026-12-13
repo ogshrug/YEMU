@@ -271,6 +271,8 @@ class VMManager(VMBackend):
         </domainsnapshot>
         """
         try:
+            if snapshot_name in dom.snapshotListNames(0):  # replaced, as on the QEMU backend (yemu vm furnish)
+                dom.snapshotLookupByName(snapshot_name, 0).delete(0)
             dom.snapshotCreateXML(xml, 0)
             return True
         except libvirt.libvirtError as e:

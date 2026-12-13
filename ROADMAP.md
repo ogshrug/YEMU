@@ -25,7 +25,7 @@ Planned work, in priority order (sections 1–4 date from 0.6.0; section 5 is th
   - [x] PE and ELF parsing: imports, sections, entropy, packer detection
   - [x] string extraction (URLs, IPs, registry keys)
   - [x] capa capability detection, mapped to MITRE ATT&CK techniques (capa and vivisect in the locked-down worker; Capabilities tab, HTML/PDF, STIX attack patterns, MISP galaxy tags; not scored)
-- [x] **Anti-evasion.** Make run length configurable per sample, simulate user activity, and reduce obvious VM and strace artefacts. (0.9.14: SMBIOS/ACPI/disk names, Intel MAC for new VMs, mouse movement, `--wait`)
+- [x] **Anti-evasion.** Make run length configurable per sample, simulate user activity, and reduce obvious VM and strace artefacts. (0.9.14: SMBIOS/ACPI/disk names, Intel MAC for new VMs, mouse movement, `--wait`; 0.9.54: lived-in guests with an owner, documents, history and software presets, and a time zone and locale per run)
 - [x] **Trace without ptrace.** An eBPF monitor for Linux guests, so `TracerPid` doesn't give strace away. (bpftrace program, records converted to strace's format and parsed in the locked-down worker; `[analysis].tracer`, falls back to strace)
 - [x] **Scoring calibration.** Build a labelled benign and malicious corpus. Tune the weights in `[scoring]` and `core/heuristics.py` against it, then keep the corpus as a regression test so score changes are measured. (0.9.9: 57 real traces in `tests/corpus`, `yemu calibrate`)
 - [x] **Network signatures (Suricata).** ET Open over each run's capture, and over the fake internet's decrypted HTTPS in a pass of its own; shown, not scored yet. (`yemu/core/suricata.py`; Suricata is the user's install, run with the parser worker's limits)

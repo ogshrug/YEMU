@@ -68,6 +68,24 @@ class CreateVMDialog(QDialog):
         self.debloat.setChecked(True)
         self.debloat.hide()
         self.distro.currentIndexChanged.connect(self._distro_changed)
+        # software people have, and an owner with documents and history: samples that look for a used machine
+        wanted = ctx.config["vm"]["presets"]
+        self.presets = {}
+        software = QHBoxLayout()
+        software.setSpacing(20)
+        for key, text in (
+            ("browser", "Firefox"),
+            ("pdf", "PDF reader"),
+            ("archive", "7-Zip"),
+            ("office", "LibreOffice"),
+        ):
+            box = QCheckBox(text)
+            box.setChecked(key in wanted)
+            self.presets[key] = box
+            software.addWidget(box)
+        software.addStretch(1)
+        self.lived_in = QCheckBox("Make it look used: an owner, documents, recent files and browser history")
+        self.lived_in.setChecked(bool(ctx.config["vm"]["furnish"]))
         self.ram = QSpinBox()
         self.ram.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.ram.setRange(1024, 65536)
@@ -89,6 +107,8 @@ class CreateVMDialog(QDialog):
             ("", self.desktop),
             ("Version", self.winver),
             ("", self.debloat),
+            ("Software", software),
+            ("", self.lived_in),
             ("Memory", self.ram),
             ("CPUs", self.cpus),
             ("Disk", self.disk),
@@ -130,7 +150,18 @@ class CreateVMDialog(QDialog):
             MessageBox.warning(self, "YEMU", VM_NAME_RULE)
             return
         self.running = True
-        controls = (self.name, self.distro, self.desktop, self.debloat, self.winver, self.ram, self.cpus, self.disk)
+        controls = (
+            self.name,
+            self.distro,
+            self.desktop,
+            self.debloat,
+            self.winver,
+            self.ram,
+            self.cpus,
+            self.disk,
+            self.lived_in,
+            *self.presets.values(),
+        )
         for w in (*controls, self.create_btn):
             w.setEnabled(False)
         self.close_btn.setEnabled(False)
@@ -145,6 +176,8 @@ class CreateVMDialog(QDialog):
             desktop=self.desktop.isChecked(),
             debloat=self.debloat.isChecked(),
             windows_version=self.winver.currentData(),
+            presets=[k for k, box in self.presets.items() if box.isChecked()],
+            furnish=self.lived_in.isChecked(),
             ram_mb=self.ram.value(),
             cpus=self.cpus.value(),
             disk_gb=self.disk.value(),
