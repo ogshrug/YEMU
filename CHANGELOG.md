@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.56 (2026-12-13)
 
 - Search across every analysis: `yemu search <query>`, or Enter in the History page's search box, finds the analyses holding a hash (the sample, its archive, dropped files, memory dumps), a domain (with subdomains and URLs), an IP, a URL, a file path, a registry key, a command line, an ATT&CK technique (with its sub-techniques) or a YARA, Sigma or Suricata rule; a `kind:` prefix picks the kind. The values are indexed when an analysis is saved (DB schema 4); older analyses are indexed on the first search.
 
