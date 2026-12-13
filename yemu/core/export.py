@@ -528,6 +528,25 @@ def to_html(report):
                 ],
             )
         )
+    found = report.get("suricata") or {}
+    if found:
+        parts.append("</div><h2>Network signatures (Suricata)</h2><div class='card'>")
+        rules = found.get("rules") or {}
+        parts.append(
+            f"<p class='muted'>{rules.get('rules', 0):,} rules ({_e(rules.get('source', '?'))}). Shown, not scored. "
+            "HTTPS is encrypted in the capture; the fake internet's decrypted requests are checked separately.</p>"
+        )
+        for key, title in (("alerts", "In the capture"), ("decrypted_alerts", "In decrypted HTTPS")):
+            parts.append(f"<h3>{_e(title)}</h3>")
+            parts.append(
+                _table(
+                    ["Signature", "SID", "Category", "Severity", "From", "To"],
+                    [
+                        (a["signature"], a["sid"], a["category"], a["severity"], a["src"], a["dst"])
+                        for a in found.get(key) or []
+                    ],
+                )  # fmt: skip
+            )
     memory = report.get("memory") or {}
     if memory.get("checked"):
         parts.append("</div><h2>Memory (Volatility)</h2><div class='card'>")

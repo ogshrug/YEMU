@@ -134,6 +134,16 @@ How it runs:
 - Linux needs the guest kernel's symbols. YEMU looks up the guest's `/proc/version` in the [Abyss-W4tcher/volatility3-symbols](https://github.com/Abyss-W4tcher/volatility3-symbols) index (Ubuntu, Debian, Kali, AlmaLinux, Rocky) and downloads the matching file from GitHub once per kernel, into `<cache>/volatility/linux/`. For another kernel, make the symbol file with [dwarf2json](https://github.com/volatilityfoundation/dwarf2json) and put it there. Windows symbols come from Microsoft's symbol server, which Volatility asks itself; they're kept in `<cache>/volatility/windows/`.
 - Works on the qemu backend (QEMU's `dump-guest-memory`) and libvirt (a memory-only core dump; the file must be readable by your user, which depends on libvirt's settings). Turn it off with `[memory].enabled = false`.
 
+#### Network signatures (Suricata)
+
+When [Suricata](https://suricata.io) is installed, YEMU runs it over each run's capture, with the [ET Open](https://rules.emergingthreats.net) rules, and the report's **Alerts** tab (and the HTML and PDF reports) list what fired: signature, category, severity, and where from and to. Alerts are shown but not scored yet.
+
+- Suricata isn't bundled: it's GPLv2 native code with its own packages. Install it (`sudo apt install suricata` on Ubuntu, or the Windows installer from suricata.io, which needs [Npcap](https://npcap.com)), then fetch the rules with `yemu update suricata`, which runs `suricata-update` (`pip install suricata-update` if it's missing) into `<data>/suricata/rules`. `yemu doctor` shows what was found. `[suricata].path` and `[suricata].rules` point at others; `[suricata].enabled = false` turns it off.
+- ET Open has no versioned releases. `suricata-update` checks each download against the checksum the source publishes, and YEMU records the SHA-256 and rule count of what it installed.
+- It runs on the host after the run, one pass at a time, with the parser worker's limits (no network, capped memory and CPU, Low integrity on Windows). Its `eve.json` is read in the locked-down worker.
+- HTTPS is encrypted in the capture, so signatures can't see inside it. With [HTTPS decryption](#https-decryption), the fake internet logs what it decrypted, and YEMU writes those requests to a plaintext capture of their own and runs a second pass. Its alerts are listed apart, as **decrypted HTTPS**.
+- Live traffic isn't checked while the sample runs: the capture is read once it's finished.
+
 #### Syscall tracing (eBPF)
 
 Linux samples are traced with an eBPF program ([bpftrace](https://github.com/bpftrace/bpftrace)) rather than strace. strace uses ptrace, which a sample can see (`TracerPid` in `/proc/self/status`, or a `ptrace(PTRACE_TRACEME)` that fails), and some malware stops when it does. The eBPF program watches from the kernel, so neither check shows anything.
@@ -258,6 +268,7 @@ yemu config           # shows the effective settings
 | `[enrichment]` | `malwarebazaar`, `virustotal` (both off by default), `virustotal_key` (`YEMU_VIRUSTOTAL_KEY` overrides it), `virustotal_min_detections`, `timeout`. See [Online hash lookups](#online-hash-lookups-virustotal-malwarebazaar) |
 | `[intel]` | `enabled`, `feeds` (`feodo`, `threatfox`, `urlhaus`), `auth_key` (abuse.ch Auth-Key for ThreatFox and URLhaus; `YEMU_ABUSECH_KEY` overrides it), `auto_update`, `update_interval_hours`, `max_download_mb`. See [Threat intelligence](#threat-intelligence-abusech) |
 | `[memory]` | `enabled` (default `true`: runs when Volatility 3 is found), `volatility` (the `vol` program; empty finds it), `timeout` (seconds for all of Volatility's checks, default 900), `keep_dump` (default `false`), `symbols_index` (Linux kernel symbol index; empty: Abyss-W4tcher/volatility3-symbols). See [Memory forensics](#memory-forensics-volatility) |
+| `[suricata]` | `enabled` (default `true`: runs when Suricata and its rules are found), `path` (the `suricata` program; empty: the PATH, then `C:\Program Files\Suricata`), `rules` (the folder with `suricata.rules`; empty: YEMU's own, filled by `yemu update suricata`), `timeout` (seconds per pass, default 300) and `memory_mb` (default 3072). See [Network signatures](#network-signatures-suricata) |
 | `[updates]` | `check_on_startup`, `include_prereleases`, `check_interval_hours` |
 | `[ui]` | `theme` (`system`/`light`/`dark`), `accent` (`terracotta`/`deep-teal`/`violet`/`cyan`) |
 

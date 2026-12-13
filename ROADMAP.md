@@ -28,6 +28,7 @@ Planned work, in priority order (sections 1–4 date from 0.6.0; section 5 is th
 - [x] **Anti-evasion.** Make run length configurable per sample, simulate user activity, and reduce obvious VM and strace artefacts. (0.9.14: SMBIOS/ACPI/disk names, Intel MAC for new VMs, mouse movement, `--wait`)
 - [x] **Trace without ptrace.** An eBPF monitor for Linux guests, so `TracerPid` doesn't give strace away. (bpftrace program, records converted to strace's format and parsed in the locked-down worker; `[analysis].tracer`, falls back to strace)
 - [x] **Scoring calibration.** Build a labelled benign and malicious corpus. Tune the weights in `[scoring]` and `core/heuristics.py` against it, then keep the corpus as a regression test so score changes are measured. (0.9.9: 57 real traces in `tests/corpus`, `yemu calibrate`)
+- [x] **Network signatures (Suricata).** ET Open over each run's capture, and over the fake internet's decrypted HTTPS in a pass of its own; shown, not scored yet. (`yemu/core/suricata.py`; Suricata is the user's install, run with the parser worker's limits)
 
 ## 4. Bigger features
 
@@ -53,4 +54,5 @@ Watching a run as it happens, and using the VM while it's recorded.
 - [x] **Event bus.** Every finding of a run is published as it happens, numbered per analysis, and the database, the progress log and live views subscribe to it. (`yemu/core/events.py`; the stored events and reports are unchanged)
 - [x] **Monitored interactive sessions.** Use the VM yourself while the sample is traced and scored, with Add time and Stop and report. (eBPF follows every new process on Linux; the processes that open the sample or its drops are scored, the rest kept as manual activity; Procmon on Windows)
 - [x] **Live events.** Linux eBPF events and Windows Sysmon events read while the run goes on, not only at the end. (`yemu/core/live.py`, `yemu/core/sysmon.py`: a preview on the event bus; the end-of-run parse stays the record)
-- [ ] **Live analysis page.** The process tree, connections, file and registry changes and the score so far, while the run is active.
+- [x] **Live analysis page.** The process tree, connections, file and registry changes and the score so far, while the run is active. (0.9.42: `yemu/gui/live_panel.py` on the Analyze page, fed by the event bus)
+- [x] **Process graph.** Processes, the files they dropped and the hosts they reached, with spawn, injection, drop, ran and connect edges; click a node to filter the events. (0.9.43: `yemu/core/process_graph.py`, the report's Graph tab)

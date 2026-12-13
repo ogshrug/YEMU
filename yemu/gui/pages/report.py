@@ -419,6 +419,14 @@ class ReportPage(QWidget):
         self.memory_tree.setColumnWidth(1, 220)
         self.tabs.addTab(self.memory_tree, "Memory")
 
+        # Alerts: Suricata's network signatures over the capture (hidden when it didn't run)
+        self.alerts_tree = QTreeWidget()
+        self.alerts_tree.setHeaderLabels(["Signature", "Category", "Severity", "From", "To"])
+        self.alerts_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col, width in ((1, 200), (2, 70), (3, 150), (4, 150)):
+            self.alerts_tree.setColumnWidth(col, width)
+        self.tabs.addTab(self.alerts_tree, "Alerts")
+
         # Behaviour
         bw = QWidget()
         bl = QVBoxLayout(bw)
@@ -538,6 +546,7 @@ class ReportPage(QWidget):
         self.yara_tree.clear()
         self.static_tree.clear()
         self.attack_tree.clear()
+        self.alerts_tree.clear()
         self.b_model.set_rows([])
         self._show_pid("")
         self.graph.set_graph({"nodes": [], "edges": [], "truncated": 0})
@@ -602,6 +611,8 @@ class ReportPage(QWidget):
         self._fill_attack(r["attack"])
         self._fill_memory(r["memory"])
         self.tabs.setTabVisible(self.tabs.indexOf(self.memory_tree), bool(r["memory"]))
+        self._fill_alerts(r["suricata"])
+        self.tabs.setTabVisible(self.tabs.indexOf(self.alerts_tree), bool(r["suricata"]))
         self.filmstrip.set_frames(r["screenshots"])
         self.tabs.setTabVisible(self.tabs.indexOf(self.filmstrip), bool(r["screenshots"]))
         if r["status"] in ("failed", "timeout", "interrupted", "running"):
@@ -852,6 +863,33 @@ class ReportPage(QWidget):
             n = sum(bool(child.text(1)) for i in range(tactic.childCount()) if (child := tactic.child(i)))
             tactic.setText(1, f"{n} technique{'s' * (n != 1)} seen" if n else "")
             tactic.setExpanded(True)
+
+    def _fill_alerts(self, found):
+        self.alerts_tree.clear()
+        if not found:
+            return
+        rules = found.get("rules") or {}
+        groups = (
+            ("alerts", "In the capture"),
+            ("decrypted_alerts", "In the fake internet's decrypted HTTPS (HTTPS is encrypted in the capture)"),
+        )
+        for key, title in groups:
+            alerts = found.get(key) or []
+            group = QTreeWidgetItem([f"{title}: {len(alerts)}", "", "", "", ""])
+            for a in alerts:
+                group.addChild(QTreeWidgetItem([
+                    f"{a['signature']} (sid {a['sid']})", a["category"], str(a["severity"] or ""), a["src"], a["dst"],
+                ]))  # fmt: skip
+            self.alerts_tree.addTopLevelItem(group)
+            group.setFirstColumnSpanned(True)
+            group.setExpanded(True)
+        note = f"Rules: {rules.get('rules', 0):,} ({rules.get('source', '?')}, {str(rules.get('updated', ''))[:10]}). "
+        note += "Alerts are shown, not scored."
+        for error in found.get("errors") or []:
+            note += f" Failed: {error}"
+        item = QTreeWidgetItem([note, "", "", "", ""])
+        self.alerts_tree.addTopLevelItem(item)
+        item.setFirstColumnSpanned(True)
 
     def _fill_capa(self, capa):
         self.capa_tree.clear()

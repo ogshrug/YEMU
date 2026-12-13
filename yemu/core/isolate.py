@@ -168,10 +168,22 @@ def _capa(args):
     return capa_scan.prepare(args)
 
 
+def _suricata_eve(args):
+    from yemu.core.suricata import parse_eve
+
+    f = open(args["path"], encoding="utf-8", errors="replace")  # noqa: SIM115  (closed by run)
+
+    def run():
+        with f:
+            return parse_eve(f)
+
+    return run
+
+
 TASKS = {
     "yara_scan": _yara_scan, "static_info": _static_info, "pcap": _pcap, "strace": _strace, "procmon": _procmon,
     "capa": _capa, "ebpf": _ebpf, "archive_list": _archive_list, "archive_extract": _archive_extract,
-    "sysmon": _sysmon,
+    "sysmon": _sysmon, "suricata_eve": _suricata_eve,
 }  # fmt: skip
 
 
