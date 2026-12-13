@@ -65,6 +65,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | MITRE ATT&CK mapping of findings | `yemu/core/attack.py` |
 | Event bus and live events (eBPF and Sysmon while the run goes on) | `yemu/core/events.py`, `yemu/core/live.py` |
 | Interactive sessions | `yemu/core/interactive.py` |
+| Automated interactivity: email attachments and links taken apart in the worker, opened and clicked through in the guest | `yemu/core/lures.py`, `yemu/core/interactivity.py`, `yemu/guest/interact.ps1` |
 | Process graph | `yemu/core/process_graph.py` |
 | HTTPS decryption: a certificate authority made for each analysis, trusted only in its guest | `yemu/core/tls_ca.py` |
 | Scoring and verdict (weights set in config), behaviour heuristics and calibration corpus | `yemu/core/threat_scorer.py`, `yemu/core/heuristics.py`, `yemu/core/calibration.py` |
