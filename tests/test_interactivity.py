@@ -74,6 +74,20 @@ def test_rewritten_links_are_unwrapped(wrapped, real):
     assert lures.unwrap(wrapped) == real
 
 
+@pytest.mark.parametrize(
+    "lookalike",
+    [
+        "https://evilsafelinks.protection.outlook.com/?url=https%3A%2F%2Fevil.example%2F",
+        "https://notlinkprotect.cudasvc.com/url?a=https%3A%2F%2Fevil.example%2F",
+    ],
+)
+def test_a_lookalike_rewriter_host_is_not_unwrapped(lookalike):
+    assert lures.unwrap(lookalike) == lookalike
+    assert lures.unwrap(
+        lookalike.replace("evilsafelinks", "eur01.safelinks").replace("notlinkprotect", "linkprotect")
+    ) == ("https://evil.example/")
+
+
 # ---------------------------------------------------------------- formats
 def test_pdf_links_plain_compressed_escaped_and_hex():
     hexed = b"<" + b"https://hex.example/h".hex().encode() + b">"
@@ -257,3 +271,29 @@ def test_a_qr_code_in_an_attached_picture(tmp_path):
     result, _ = _plan(tmp_path, _email([("scan me.png", buf.getvalue(), "image", "png")]), "qr.eml")
     assert result["qr"] and [lk["url"] for lk in result["links"]] == ["https://qr.example/pay?id=7"]
     assert lures.qr_links(b"\x89PNG\r\n\x1a\n" + b"\0" * 100) == []  # a broken picture: nothing, no error
+
+
+def test_parsing_imports_nothing_after_the_lockdown(tmp_path):
+    """The Linux worker can't open files once it's locked down, so prepare() must load every module parsing uses
+    (checked in a fresh interpreter, where nothing else has imported them)."""
+    attachments = [("INV-4471.pdf", _pdf(b"https://pay.example/x"), "application", "pdf")]
+    if lures.qr_available():
+        import zxingcpp
+        from PIL import Image
+
+        buf = io.BytesIO()
+        code = zxingcpp.create_barcode("https://qr.example/pay", zxingcpp.BarcodeFormat.QRCode)
+        Image.fromarray(code.to_image(scale=6)).save(buf, "PNG")
+        attachments.append(("scan.png", buf.getvalue(), "image", "png"))
+    sample = tmp_path / "mail.eml"
+    sample.write_bytes(_email(attachments, html="<a href='https://html.example/'>x</a>"))
+    script = (
+        "import sys, json\n"
+        "from yemu.core import lures\n"
+        f"run = lures.prepare({{'path': {str(sample)!r}, 'name': 'mail.eml', 'output': {str(tmp_path / 'out')!r}}})\n"
+        "before = set(sys.modules)\n"
+        "result = run()\n"
+        "print(json.dumps(sorted(set(sys.modules) - before)))\n"
+    )
+    out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out.strip().splitlines()[-1]) == []

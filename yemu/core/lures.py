@@ -7,6 +7,7 @@ a person would (yemu/core/interactivity.py). The files are the sample's, so this
 
 import base64
 import email
+import email.message
 import email.policy
 import hashlib
 import io
@@ -53,6 +54,11 @@ def unwrap(url):
     return url
 
 
+def _within(host, domain):
+    """host is domain or one of its subdomains (not merely a name that ends the same way)."""
+    return host == domain or host.endswith("." + domain)
+
+
 def _unwrap_once(url):
     try:
         parts = urlsplit(url)
@@ -64,7 +70,7 @@ def _unwrap_once(url):
     def first(key):
         return (qs.get(key) or [None])[0]
 
-    if host.endswith("safelinks.protection.outlook.com"):
+    if _within(host, "safelinks.protection.outlook.com"):
         return first("url")
     if host == "urldefense.proofpoint.com":
         if path.startswith("/v2/"):
@@ -75,7 +81,7 @@ def _unwrap_once(url):
         return _urldefense_v3(url)
     if host in ("google.com", "www.google.com") and path == "/url":
         return first("q") or first("url")
-    if host.endswith("linkprotect.cudasvc.com"):
+    if _within(host, "linkprotect.cudasvc.com"):
         return first("a")
     if host in ("l.facebook.com", "lm.facebook.com") and path == "/l.php":
         return first("u")
@@ -342,8 +348,32 @@ def plan(data, name, out):
     return result
 
 
+def _warm_up():
+    """Load, before the lockdown, every module parsing loads lazily: the email package's parser and header
+    registry, and Pillow's image plugins and zxing-cpp for QR codes (the worker can't open files afterwards)."""
+    import email.feedparser  # noqa: F401
+    import email.parser  # noqa: F401
+
+    picture = b""
+    if qr_available():
+        from PIL import Image
+
+        Image.init()
+        buf = io.BytesIO()
+        Image.new("L", (8, 8)).save(buf, "PNG")
+        picture = buf.getvalue()
+    msg = email.message.EmailMessage(policy=email.policy.default)
+    msg["From"], msg["To"], msg["Subject"] = "a@example.invalid", "b@example.invalid", "warm-up"
+    msg.set_content("http://example.invalid/")
+    if picture:
+        msg.add_attachment(picture, maintype="image", subtype="png", filename="qr.png")
+    plan(msg.as_bytes(), "warm-up.eml", io.BytesIO())
+
+
 def prepare(args):
-    """Parser worker task "lures": the sample and the output file are opened before the lockdown."""
+    """Parser worker task "lures": the sample and the output file are opened, and parsing's lazy imports loaded,
+    before the lockdown."""
+    _warm_up()
     with open(args["path"], "rb") as f:
         data = f.read(args.get("max_bytes", 256 << 20))
     out = open(args["output"], "wb")  # noqa: SIM115  (closed by run)
