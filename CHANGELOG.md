@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.52 (2026-12-13)
 
 - Automated interactivity: an automatic run now does what the person a sample is aimed at would. An email's attachments are opened, the links in it and in its PDFs and Office files are followed (Safe Links, URLDefense, Google, Barracuda and Facebook redirects are unwrapped; QR codes in pictures are read), and what they download is saved with the mark of the web and opened. On Windows guests, installer and security dialogs are clicked through, an administrator's elevation goes through without a prompt, and Office runs macros. The stages join the sample's process tree and are scored with it; the report's new Interaction tab lists them. `[analysis].interactivity = false` turns it off. QR codes need zxing-cpp (Apache-2.0), installed with YEMU on Python 3.11 and later.
 
