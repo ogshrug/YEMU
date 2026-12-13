@@ -6,10 +6,12 @@
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
     powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 -CreateVM ubuntu-clean
+    powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 -CreateVM win11-clean -Distro windows
 #>
 param(
     [string]$VenvDir = ".venv",
     [string]$CreateVM = "",
+    [string]$Distro = "ubuntu",
     [switch]$SkipQemu
 )
 
@@ -73,8 +75,13 @@ Step "Running yemu doctor"
 & $yemu doctor
 
 if ($CreateVM) {
-    Step "Creating analysis VM '$CreateVM' (downloads an Ubuntu cloud image, ~600 MB)..."
-    & $yemu vm create $CreateVM
+    if ($Distro -eq "windows") {
+        Step "Creating analysis VM '$CreateVM' (downloads the newest Windows 11 evaluation, ~8 GB, and installs it: about an hour)..."
+        & $yemu vm create $CreateVM --distro windows --ram 6144 --cpus 4
+    } else {
+        Step "Creating analysis VM '$CreateVM' ($Distro cloud image, ~600 MB)..."
+        & $yemu vm create $CreateVM --distro $Distro
+    }
 }
 
 Write-Host ""

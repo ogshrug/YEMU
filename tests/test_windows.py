@@ -365,7 +365,17 @@ async def test_windows_debloat_is_optional(debloat):
 
 
 class DefenderWindows(FakeWindows):
+    files: dict = {}
+
+    async def inject_file_via_agent(self, vm_name, local_path, guest_path):
+        if guest_path.endswith(".ps1"):  # scripts that touch Defender arrive as files (26H2 blocks the command line)
+            self.files = {**self.files, guest_path.rsplit("\\", 1)[-1]: open(local_path, encoding="utf-8-sig").read()}
+            return True
+        return await super().inject_file_via_agent(vm_name, local_path, guest_path)
+
     async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+        if "defender.ps1" in command:
+            command = self.files["defender.ps1"]
         if "Set-MpPreference" in command:
             self.scripts.append(command)
             return "service=True realtime=True tamper=True\n"
@@ -397,3 +407,24 @@ async def test_defender_is_switched_per_run_and_its_detections_score(db, tmp_pat
     assert any("Defender detected Trojan:Win32/Wacatac.B!ml in C:\\yemu-1\\invoice.exe" in n for n in notes)
     # asked for real-time protection off, but Tamper Protection kept it on: say so
     assert any("Tamper Protection" in n for n in notes) == (not realtime)
+
+
+@pytest.mark.asyncio
+async def test_defender_scripts_run_from_a_file_not_the_command_line():
+    from yemu.core.windows_guest import run_script_file
+
+    class Guest:
+        copied, ran = {}, []
+
+        async def inject_file_via_agent(self, vm_name, local, guest):
+            self.copied[guest] = open(local, "rb").read()
+            return True
+
+        async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+            self.ran.append(command)
+            return "ok"
+
+    g = Guest()
+    assert await run_script_file(g, "w", "Set-MpPreference -DisableRealtimeMonitoring $true", "x.ps1") == "ok"
+    assert g.copied[r"C:\yemu-tools\x.ps1"].startswith(b"\xef\xbb\xbfSet-MpPreference")
+    assert "MpPreference" not in g.ran[0] and r"& 'C:\yemu-tools\x.ps1'" in g.ran[0]

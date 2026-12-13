@@ -5,6 +5,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+from typing import NamedTuple
 
 import requests
 import yaml
@@ -26,15 +27,42 @@ def _sha256(path):
     return digest.hexdigest()
 
 
+class WindowsIso(NamedTuple):
+    url: str
+    sha256: str
+    size: int
+
+
 class VMProvisioner:
     DISTROS = {
         "ubuntu": "https://releases.ubuntu.com/24.04/ubuntu-24.04.1-live-server-amd64.iso",
         "mint": "https://mirrors.layeronline.com/linuxmint/stable/22/linuxmint-22-cinnamon-64bit.iso",
         "alpine": "https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/x86_64/alpine-virt-3.20.3-x86_64.iso",
-        # Windows 11 Enterprise 24H2, 90-day evaluation (one edition, so no product key or image choice)
-        "windows": "https://go.microsoft.com/fwlink/?linkid=2289031&clcid=0x409&culture=en-us&country=us",
     }
-    ISO_NAMES = {"windows": "win11-enterprise-eval-24h2.iso"}
+    # Windows 11 Enterprise 90-day evaluations (one edition, so no product key or image choice), newest first: the
+    # first is what `--distro windows` installs. Microsoft's download host, pinned by SHA-256 and size; the
+    # Evaluation Center refuses scripts, so a new version is added here (scripts/check_guest_pins.py checks the
+    # links still work).
+    WINDOWS_ISOS = {
+        "26H2": WindowsIso(
+            "https://software-static.download.prss.microsoft.com/dbazure/26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso",
+            "bc3f24086ebadc94489066b5ad78089e2cf5c3491e90e790bb81a2b199c10e38",
+            8225329152,
+        ),
+        "25H2": WindowsIso(
+            "https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/"
+            "26200.6584.250915-1905.25h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso",
+            "a61adeab895ef5a4db436e0a7011c92a2ff17bb0357f58b13bbc4062e535e7b9",
+            7092807680,
+        ),
+        "24H2": WindowsIso(
+            "https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/"
+            "26100.1742.240906-0331.ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso",
+            "755a90d43e826a74b9e1932a34788b898e028272439b777e5593dee8d53622ae",
+            5387960320,
+        ),
+    }
+    WINDOWS_LATEST = next(iter(WINDOWS_ISOS))
 
     CLOUD_IMAGES = {key: d.image_url for key, d in CATALOG.items()}
 
@@ -59,7 +87,7 @@ class VMProvisioner:
     # until YEMU pins it.
     PINNED = {
         VIRTIO_WIN_URL: "303f7ae40dad495d6ae474fdc571df58958a4dbc5c37a522d80f9a203867949d",
-        PROCMON_URL: "aa4f217c0a6f9e9021050b51eb289eb11280ec5a5a1ee9816b40935489f38def",
+        PROCMON_URL: "f4156a80f127f65d40decdcedc7c50720f7bdbc9f81dce34e3a2f8d9737b561f",
         SYSMON_URL: "87b176c29e4be8a943136d5eec5ff1a2bc0089778722597b6d67caf1317dd2e1",
         PYTHON_EMBED_URL: "91d828c2da3a029b41699e918674a0cb379c02cf20dab9c501306885f837402a",
         VC_REDIST_URL: "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
@@ -73,11 +101,11 @@ class VMProvisioner:
         # Per-provisioner random guest password instead of a hard-coded one
         self.guest_password = secrets.token_urlsafe(12)
 
-    def download_file(self, url, filename=None, progress_callback=None):
+    def download_file(self, url, filename=None, progress_callback=None, sha256=None):
         if not filename:
             filename = os.path.basename(url)
         target_path = os.path.join(self.download_dir, filename)
-        pinned = self.PINNED.get(url)
+        pinned = sha256 or self.PINNED.get(url)
 
         if os.path.exists(target_path):
             if not pinned or _sha256(target_path) == pinned:
@@ -120,7 +148,16 @@ class VMProvisioner:
     def download_iso(self, distro_name):
         if distro_name not in self.DISTROS:
             raise ValueError(f"Unknown distro: {distro_name}")
-        return self.download_file(self.DISTROS[distro_name], self.ISO_NAMES.get(distro_name))
+        return self.download_file(self.DISTROS[distro_name])
+
+    def download_windows(self, version=None, progress_callback=None):
+        """The Windows 11 evaluation ISO for version (24H2, 25H2...; None: the newest YEMU knows), SHA-256 checked."""
+        version = (version or self.WINDOWS_LATEST).upper()
+        if version not in self.WINDOWS_ISOS:
+            raise ValueError(f"Unknown Windows version {version}: choose from {', '.join(self.WINDOWS_ISOS)}")
+        iso = self.WINDOWS_ISOS[version]
+        name = f"win11-enterprise-eval-{version.lower()}.iso"
+        return self.download_file(iso.url, name, progress_callback, sha256=iso.sha256)
 
     def download_cloud_image(self, distro_name):
         if distro_name not in self.CLOUD_IMAGES:

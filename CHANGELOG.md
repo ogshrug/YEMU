@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `yemu vm create <name> --distro windows` installs the newest Windows 11 Enterprise evaluation, 26H2 (build 26300), instead of 24H2; `--windows-version 25H2` or `24H2` (and a Version choice in the Create VM dialog) installs an older one. The ISOs are now pinned by SHA-256 like the other guest downloads, and `scripts/setup_windows.ps1 -Distro windows` builds a Windows guest.
+- Fixed: creating a Windows VM failed in every release since Microsoft replaced Process Monitor with 4.21 (the pinned download no longer matched). YEMU now pins 4.21 (checked: signed by Microsoft).
+- Fixed: on Windows 11 26H2, Defender refused to start the guest setup and the per-run Defender switch, because their command lines change Defender's settings. Both now run from a script file in the guest.
+
 ## 0.9.52 (2026-12-13)
 
 - Automated interactivity: an automatic run now does what the person a sample is aimed at would. An email's attachments are opened, the links in it and in its PDFs and Office files are followed (Safe Links, URLDefense, Google, Barracuda and Facebook redirects are unwrapped; QR codes in pictures are read), and what they download is saved with the mark of the web and opened. On Windows guests, installer and security dialogs are clicked through, an administrator's elevation goes through without a prompt, and Office runs macros. The stages join the sample's process tree and are scored with it; the report's new Interaction tab lists them. `[analysis].interactivity = false` turns it off. QR codes need zxing-cpp (Apache-2.0), installed with YEMU on Python 3.11 and later.

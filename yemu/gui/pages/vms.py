@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from yemu.core.provisioning import provision_vm
 from yemu.core.vm_backend import VM_NAME_RULE, valid_vm_name
 from yemu.core.vm_catalog import CATALOG
+from yemu.core.vm_provisioner import VMProvisioner
 from yemu.gui import theme
 from yemu.gui.widgets import EmptyState, LogView, MessageBox, button, card, label, page_header
 
@@ -46,7 +47,7 @@ class CreateVMDialog(QDialog):
                 "(cached), installs guest tools over NAT, then locks the VM onto the isolated network.",
             )
         )
-        form = QFormLayout()
+        form = self.form = QFormLayout()
         form.setHorizontalSpacing(16)
         self.name = QLineEdit(
             ctx.config["vm"]["default_vm"] if ctx.config["vm"]["default_vm"] not in ctx.backend.list_vms() else ""
@@ -55,7 +56,12 @@ class CreateVMDialog(QDialog):
         self.distro = QComboBox()
         for key, d in CATALOG.items():
             self.distro.addItem(f"{d.label} ({d.base} family)", key)
-        self.distro.addItem("Windows 11 (90-day evaluation, 5 GB download, ~1 hour to install)", "windows")
+        self.distro.addItem("Windows 11 (90-day evaluation, about an hour to install)", "windows")
+        self.winver = QComboBox()
+        for version, iso in VMProvisioner.WINDOWS_ISOS.items():
+            newest = ", the newest" if version == VMProvisioner.WINDOWS_LATEST else ""
+            self.winver.addItem(f"{version} ({iso.size / 1e9:.1f} GB download{newest})", version)
+        self.winver.hide()
         self.desktop = QCheckBox("XFCE desktop that logs in by itself (slower to build and boot)")
         self.desktop.setChecked(True)
         self.debloat = QCheckBox("Remove consumer apps, telemetry and background tasks (boots and runs faster)")
@@ -81,12 +87,14 @@ class CreateVMDialog(QDialog):
             ("Name", self.name),
             ("Distribution", self.distro),
             ("", self.desktop),
+            ("Version", self.winver),
             ("", self.debloat),
             ("Memory", self.ram),
             ("CPUs", self.cpus),
             ("Disk", self.disk),
         ):
             form.addRow(text, w)
+        self._distro_changed()  # hides the Windows rows' labels too
         lay.addLayout(form)
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
@@ -113,6 +121,8 @@ class CreateVMDialog(QDialog):
         windows = self.distro.currentData() == "windows"
         self.desktop.setVisible(not windows)
         self.debloat.setVisible(windows)
+        self.winver.setVisible(windows)
+        self.form.labelForField(self.winver).setVisible(windows)
 
     def _create(self):
         name = self.name.text().strip()
@@ -120,7 +130,8 @@ class CreateVMDialog(QDialog):
             MessageBox.warning(self, "YEMU", VM_NAME_RULE)
             return
         self.running = True
-        for w in (self.name, self.distro, self.desktop, self.debloat, self.ram, self.cpus, self.disk, self.create_btn):
+        controls = (self.name, self.distro, self.desktop, self.debloat, self.winver, self.ram, self.cpus, self.disk)
+        for w in (*controls, self.create_btn):
             w.setEnabled(False)
         self.close_btn.setEnabled(False)
         self.bar.show()
@@ -133,6 +144,7 @@ class CreateVMDialog(QDialog):
             distro=self.distro.currentData(),
             desktop=self.desktop.isChecked(),
             debloat=self.debloat.isChecked(),
+            windows_version=self.winver.currentData(),
             ram_mb=self.ram.value(),
             cpus=self.cpus.value(),
             disk_gb=self.disk.value(),

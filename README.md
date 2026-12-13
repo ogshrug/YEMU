@@ -229,12 +229,13 @@ Download from the [Releases](https://github.com/ogshrug/YEMU/releases) page:
 | `YEMU-<version>-linux-x86_64.tar.gz` | Linux bundle. Unpack it, then run `./install.sh` (for your user) or `sudo ./install.sh --system`; `--uninstall` removes it again (your data and settings stay). It supports both the `qemu` and `libvirt` backends; for libvirt it uses the system's libvirt, so install that first (`scripts/setup_linux.sh`). |
 | `yemu-<version>-py3-none-any.whl` | For `pip install` into your own environment. Add `[gui]` for the desktop app. |
 
-Each release lists `SHA256SUMS.txt`. The Windows files aren't code-signed yet, so SmartScreen may warn on first run; see [Code signing](docs/code-signing.md). Then install QEMU, or use the setup scripts below for that part, and run `yemu vm create ubuntu-clean`.
+Each release lists `SHA256SUMS.txt`. The Windows files aren't code-signed yet, so SmartScreen may warn on first run; see [Code signing](docs/code-signing.md). Then install QEMU, or use the setup scripts below for that part, and create a VM: `yemu vm create ubuntu-clean` for Linux samples, `yemu vm create win11-clean --distro windows` for Windows ones (see [Windows 11 guests](#windows-11-guests)).
 
 ### Windows (from source)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 -CreateVM ubuntu-clean
+powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 -CreateVM win11-clean -Distro windows
 ```
 
 The script:
@@ -242,7 +243,7 @@ The script:
 1. Installs QEMU with winget if it's missing.
 2. Checks **Windows Hypervisor Platform** (run it as admin to have the feature enabled for you).
 3. Creates `.venv`, installs YEMU into it and runs `yemu doctor`.
-4. With `-CreateVM`, it also builds the analysis VM.
+4. With `-CreateVM`, it also builds the analysis VM (`-Distro windows` for a Windows 11 guest; Ubuntu by default).
 
 To do the same by hand:
 
@@ -254,7 +255,8 @@ py -m venv .venv
 .venv\Scripts\activate
 pip install -e ".[gui,dev]"
 yemu doctor
-yemu vm create ubuntu-clean
+yemu vm create ubuntu-clean                     # Linux samples
+yemu vm create win11-clean --distro windows     # Windows samples: newest Windows 11, about an hour
 yemu gui
 ```
 
@@ -410,10 +412,11 @@ The pipeline needs a VM that has **qemu-guest-agent** running and a snapshot nam
 
 ```bash
 yemu vm create ubuntu-clean               # --distro fedora, --no-desktop, --ram 4096, --cpus 4, --disk 40
+yemu vm create win11-clean --distro windows
 yemu vm catalog                           # the base distros below
 ```
 
-YEMU builds one VM per Linux family, from the most popular distro in each:
+YEMU builds one VM per Linux family, from the most popular distro in each, and Windows 11 ([below](#windows-11-guests)). Ubuntu stays the default:
 
 | `--distro` | Distro | Family | Installs samples of type |
 |---|---|---|---|
@@ -421,6 +424,7 @@ YEMU builds one VM per Linux family, from the most popular distro in each:
 | `fedora` | Fedora 44 | Red Hat | (ELF and scripts) |
 | `arch` | Arch Linux | Arch | (ELF and scripts) |
 | `opensuse` | openSUSE Tumbleweed | SUSE | (ELF and scripts) |
+| `windows` | Windows 11 Enterprise 26H2 (90-day evaluation) | Windows | `.exe`, `.dll`, `.msi`, Office files, scripts, shortcuts, emails |
 
 Every one gets an XFCE desktop that logs in by itself as `analyst`, so interactive sessions show a real desktop and a package's programs start in that session during an analysis. `--no-desktop` leaves it out, which makes the VM faster to build and boot.
 
@@ -436,9 +440,10 @@ The desktop app's **Prepare New VM** button runs the same flow:
 
 ```bash
 yemu vm create win11-clean --distro windows --ram 6144 --cpus 4   # --iso <your Windows 11 ISO> to skip the download
+yemu vm create win11-25h2 --distro windows --windows-version 25H2 # an older build
 ```
 
-YEMU downloads the Windows 11 Enterprise 90-day evaluation ISO (about 5 GB, cached) and installs it unattended. This takes 30 to 90 minutes; `yemu vm start <name> --console` (or VNC) shows the progress. The install:
+YEMU downloads the newest Windows 11 Enterprise 90-day evaluation it knows, **26H2** (build 26300, about 8 GB, cached), checks its SHA-256 and installs it unattended. `--windows-version 25H2` or `24H2` installs an older build (7 GB and 5 GB); the desktop app's **Create VM** dialog has the same choice. Microsoft's Evaluation Center doesn't let scripts look for new builds, so each YEMU release pins the ones it knows, and a weekly check makes sure the links still work. This takes 30 to 90 minutes; `yemu vm start <name> --console` (or VNC) shows the progress. The install:
 
 - bypasses the TPM, Secure Boot and RAM checks, creates a local `analyst` administrator with a random password that logs in by itself, and installs the virtio-win guest tools (the QEMU guest agent). On qemu the VM uses SATA and e1000e, which Windows supports without extra drivers.
 - copies `Procmon64.exe`, `Sysmon64.exe` (installed with YEMU's configuration, `yemu/guest/sysmon.xml`) and `yara64.exe` (the same YARA version as the host, so it loads the host's compiled rules) into `C:\yemu-tools`, installs the Visual C++ runtime that YARA needs, and Python's embeddable build for the fake internet. Every one of these downloads (and virtio-win) is pinned to one version and its SHA-256: a file that doesn't match is refused. Microsoft replaces Process Monitor and Sysmon at the same URL, so when it ships a new one, Windows provisioning stops with a clear error until a YEMU update pins it (a weekly CI job watches for this).

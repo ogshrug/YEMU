@@ -26,6 +26,7 @@ from yemu.core import archives
 from yemu.core.report_model import hop_text
 from yemu.core.vm_backend import BACKENDS, create_backend
 from yemu.core.vm_catalog import CATALOG
+from yemu.core.vm_provisioner import VMProvisioner
 
 SEVERITY_PREFIX = {"INFO": "[*]", "WARN": "[!]", "CRITICAL": "[X]"}
 
@@ -327,7 +328,10 @@ def cmd_list_vms(args, cfg):
 def cmd_vm_catalog(args, cfg):
     for key, d in CATALOG.items():
         print(f"{key:<10} {d.label:<22} {d.base} family")
-    print(f"{'windows':<10} {'Windows 11 24H2':<22} 90-day evaluation; Procmon traces it")
+    latest = VMProvisioner.WINDOWS_LATEST
+    others = ", ".join(v for v in VMProvisioner.WINDOWS_ISOS if v != latest)
+    label = f"Windows 11 {latest}"
+    print(f"{'windows':<10} {label:<22} 90-day evaluation; Procmon traces it (--windows-version {others})")
     return 0
 
 
@@ -362,6 +366,7 @@ def cmd_vm_create(args, cfg):
                 snapshot_name=cfg["vm"]["default_snapshot"],
                 progress=progress,
                 windows_iso=args.iso,
+                windows_version=args.windows_version,
                 debloat=not args.keep_bloat,
             )
         )
@@ -777,8 +782,6 @@ def cmd_doctor(args, cfg):
 
         _check("cloud-init ISO builder", True, "pycdlib")
     except ImportError:
-        from yemu.core.vm_provisioner import VMProvisioner
-
         tool = VMProvisioner._find_mkisofs()
         _check("cloud-init ISO builder", bool(tool), tool or "install pycdlib or genisoimage")
 
@@ -902,6 +905,12 @@ def build_parser():
         help="Windows only: keep the consumer apps, telemetry and background tasks YEMU normally removes",
     )
     p.add_argument("--iso", help="Windows only: install from this Windows 11 ISO instead of the evaluation download")
+    p.add_argument(
+        "--windows-version",
+        type=str.upper,
+        choices=tuple(VMProvisioner.WINDOWS_ISOS),
+        help=f"Windows only: the evaluation to install (default {VMProvisioner.WINDOWS_LATEST}, the newest)",
+    )
     p.add_argument("--ram", type=int, default=3072, help="MiB")
     p.add_argument("--cpus", type=int, default=2)
     p.add_argument("--disk", type=int, default=20, help="GiB")
