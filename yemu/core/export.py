@@ -547,6 +547,29 @@ def to_html(report):
                     ],
                 )  # fmt: skip
             )
+    found = report.get("sigma") or {}
+    if found:
+        rules = found.get("rules") or {}
+        parts.append("</div><h2>Sigma rules</h2><div class='card'>")
+        parts.append(
+            f"<p class='muted'>{len(found.get('matches') or [])} of {rules.get('rules', 0):,} SigmaHQ rules "
+            f"({_e(rules.get('release', '?'))}, Detection Rule License 1.1) matched. Shown, not scored.</p>"
+        )
+        parts.append(
+            _table(
+                ["Rule", "Level", "Author", "Matched", "Example"],
+                [
+                    (
+                        m["title"],
+                        m["level"],
+                        m["author"],
+                        m["count"],
+                        "; ".join(f"{k}={v}" for k, v in list((m.get("example") or {}).items())[:3]),
+                    )
+                    for m in found.get("matches") or []
+                ],
+            )  # fmt: skip
+        )
     memory = report.get("memory") or {}
     if memory.get("checked"):
         parts.append("</div><h2>Memory (Volatility)</h2><div class='card'>")

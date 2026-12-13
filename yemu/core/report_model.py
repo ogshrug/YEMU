@@ -286,6 +286,8 @@ def build_report(details, events):
         # Suricata: {alerts, decrypted_alerts (the fake internet's decrypted HTTPS), rules, errors}; empty when it
         # didn't run
         "suricata": (scoring.get("findings") or {}).get("suricata") or {},
+        # Sigma: {matches: [{id, title, author, level, status, category, references, count, example}], rules}
+        "sigma": (scoring.get("findings") or {}).get("sigma") or {},
         "score": details.get("threat_score") or 0,
         "yara_matches": yara_matches if isinstance(yara_matches, list) else [],
         "events": parsed,

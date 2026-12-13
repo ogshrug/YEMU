@@ -28,6 +28,7 @@ from yemu.core import (
     live,
     memory_forensics,
     screenshots,
+    sigma,
     similarity,
     static_info,
     suricata,
@@ -1595,6 +1596,11 @@ class Orchestrator:
             scan = suricata.scan(self.config["suricata"], pcap, run.fakenet_rows, self._parse, self._notify_ui)
             if found := await scan:
                 findings["suricata"] = found
+            found = await sigma.scan(
+                self.config["sigma"], run.events, run.windows, run.fakenet_rows, self._parse, self._notify_ui
+            )
+            if found:
+                findings["sigma"] = found
             await self._add_lookups(run, findings)
             scorer = ThreatScorer(self.config["scoring"])
             score = scorer.compute({**findings, "yara_scores": list(rule_scores(yara_matches).values())})

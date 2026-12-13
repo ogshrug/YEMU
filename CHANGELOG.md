@@ -2,6 +2,7 @@
 
 ## 0.9.47 (2026-12-13)
 
+- Sigma: `yemu update sigma` downloads SigmaHQ's core rules (pinned, SHA-256 checked) and converts them with pySigma into SQLite queries, which run over each run's events in the locked-down worker. The report's Sigma tab and the HTML and PDF reports list each match with the rule's name, level and author. Matches aren't scored yet. `yemu doctor` shows the rules.
 - Suricata: when it's installed, YEMU runs it over each run's capture with the ET Open rules (`yemu update suricata` fetches them through `suricata-update`), and the report's Alerts tab and the HTML and PDF reports list what fired. Alerts aren't scored yet. HTTPS is encrypted in the capture, so the fake internet's decrypted requests are checked in a second pass and listed apart. It runs with the parser worker's limits; `yemu doctor` shows it. The Linux CI job installs Suricata and checks that a known alert fires and a benign capture raises none.
 
 ## 0.9.46 (2026-12-13)

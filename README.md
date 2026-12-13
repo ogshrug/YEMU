@@ -144,6 +144,12 @@ When [Suricata](https://suricata.io) is installed, YEMU runs it over each run's 
 - HTTPS is encrypted in the capture, so signatures can't see inside it. With [HTTPS decryption](#https-decryption), the fake internet logs what it decrypted, and YEMU writes those requests to a plaintext capture of their own and runs a second pass. Its alerts are listed apart, as **decrypted HTTPS**.
 - Live traffic isn't checked while the sample runs: the capture is read once it's finished.
 
+#### Sigma rules
+
+[Sigma](https://github.com/SigmaHQ/sigma) is the community's format for detection rules over logs. `yemu update sigma` downloads SigmaHQ's core rules (release `r2026-07-01`, pinned and SHA-256 checked) and converts each one, once, into an SQLite query with [pySigma](https://github.com/SigmaHQ/pySigma); about 900 of the 1,400 apply to what YEMU records. After a run, the sample's events are laid out the way Sysmon names them (process creation, file and registry changes, network connections, DNS, image loads) and every query runs over them, in the locked-down parser worker. The fake internet's HTTP requests stand in for a proxy log.
+
+The report's **Sigma** tab, and the HTML and PDF reports, list each rule that matched with its level, its author, how many events matched and an example. Matches are shown but not scored yet: on the calibration corpus the core rules match only malicious samples (e.g. *Linux Reverse Shell Indicator*, *Suspicious Startup Folder Persistence*), but scoring waits for more runs. The rules are licensed under the [Detection Rule License 1.1](https://github.com/SigmaHQ/Detection-Rule-License), which asks for the attribution the report shows. `[sigma].enabled = false` turns it off; `yemu doctor` shows the rules in use.
+
 #### Syscall tracing (eBPF)
 
 Linux samples are traced with an eBPF program ([bpftrace](https://github.com/bpftrace/bpftrace)) rather than strace. strace uses ptrace, which a sample can see (`TracerPid` in `/proc/self/status`, or a `ptrace(PTRACE_TRACEME)` that fails), and some malware stops when it does. The eBPF program watches from the kernel, so neither check shows anything.
@@ -269,6 +275,7 @@ yemu config           # shows the effective settings
 | `[intel]` | `enabled`, `feeds` (`feodo`, `threatfox`, `urlhaus`), `auth_key` (abuse.ch Auth-Key for ThreatFox and URLhaus; `YEMU_ABUSECH_KEY` overrides it), `auto_update`, `update_interval_hours`, `max_download_mb`. See [Threat intelligence](#threat-intelligence-abusech) |
 | `[memory]` | `enabled` (default `true`: runs when Volatility 3 is found), `volatility` (the `vol` program; empty finds it), `timeout` (seconds for all of Volatility's checks, default 900), `keep_dump` (default `false`), `symbols_index` (Linux kernel symbol index; empty: Abyss-W4tcher/volatility3-symbols). See [Memory forensics](#memory-forensics-volatility) |
 | `[suricata]` | `enabled` (default `true`: runs when Suricata and its rules are found), `path` (the `suricata` program; empty: the PATH, then `C:\Program Files\Suricata`), `rules` (the folder with `suricata.rules`; empty: YEMU's own, filled by `yemu update suricata`), `timeout` (seconds per pass, default 300) and `memory_mb` (default 3072). See [Network signatures](#network-signatures-suricata) |
+| `[sigma]` | `enabled` (default `true`: runs once `yemu update sigma` has fetched the rules). See [Sigma rules](#sigma-rules) |
 | `[updates]` | `check_on_startup`, `include_prereleases`, `check_interval_hours` |
 | `[ui]` | `theme` (`system`/`light`/`dark`), `accent` (`terracotta`/`deep-teal`/`violet`/`cyan`) |
 

@@ -180,10 +180,23 @@ def _suricata_eve(args):
     return run
 
 
+def _sigma(args):
+    import sqlite3  # noqa: F401  (loaded before the lockdown)
+
+    from yemu.core import sigma
+
+    queries = sigma.load_queries(args["path"])
+
+    def run():
+        return sigma.evaluate(queries, sigma.tables(args["events"], args["windows"], args.get("fakenet", ())))
+
+    return run
+
+
 TASKS = {
     "yara_scan": _yara_scan, "static_info": _static_info, "pcap": _pcap, "strace": _strace, "procmon": _procmon,
     "capa": _capa, "ebpf": _ebpf, "archive_list": _archive_list, "archive_extract": _archive_extract,
-    "sysmon": _sysmon, "suricata_eve": _suricata_eve,
+    "sysmon": _sysmon, "suricata_eve": _suricata_eve, "sigma": _sigma,
 }  # fmt: skip
 
 

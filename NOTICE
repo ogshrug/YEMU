@@ -19,6 +19,13 @@ separate Python modules that can be replaced.
 The TLSH similarity hash (yemu/core/tlsh_hash.py) is a Python port of TLSH (https://github.com/trendmicro/tlsh),
 Copyright Trend Micro Incorporated, licensed under the Apache License, Version 2.0.
 
+Sigma rules are converted with pySigma (https://github.com/SigmaHQ/pySigma), licensed under the GNU Lesser
+General Public License 2.1, and pySigma-backend-sqlite (https://github.com/SigmaHQ/pySigma-backend-sqlite), licensed
+under the GNU Lesser General Public License 3.0. The release bundles ship them unmodified, as separate Python modules
+that can be replaced. The rules themselves are not bundled: `yemu update sigma` downloads a pinned SigmaHQ release
+(https://github.com/SigmaHQ/sigma), licensed under the Detection Rule License 1.1
+(https://github.com/SigmaHQ/Detection-Rule-License); YEMU shows each matching rule's title and author.
+
 Memory forensics uses Volatility 3 (https://github.com/volatilityfoundation/volatility3), Copyright the
 Volatility Foundation, licensed under the Volatility Software License 1.0
 (https://www.volatilityfoundation.org/license/vsl-v1.0). The release bundles ship it unmodified, with its license

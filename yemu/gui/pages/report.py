@@ -427,6 +427,14 @@ class ReportPage(QWidget):
             self.alerts_tree.setColumnWidth(col, width)
         self.tabs.addTab(self.alerts_tree, "Alerts")
 
+        # Sigma: the community rules that matched the run's events (hidden when they didn't run)
+        self.sigma_tree = QTreeWidget()
+        self.sigma_tree.setHeaderLabels(["Sigma rule", "Level", "Author", "Matched"])
+        self.sigma_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col, width in ((1, 90), (2, 260), (3, 360)):
+            self.sigma_tree.setColumnWidth(col, width)
+        self.tabs.addTab(self.sigma_tree, "Sigma")
+
         # Behaviour
         bw = QWidget()
         bl = QVBoxLayout(bw)
@@ -547,6 +555,7 @@ class ReportPage(QWidget):
         self.static_tree.clear()
         self.attack_tree.clear()
         self.alerts_tree.clear()
+        self.sigma_tree.clear()
         self.b_model.set_rows([])
         self._show_pid("")
         self.graph.set_graph({"nodes": [], "edges": [], "truncated": 0})
@@ -613,6 +622,8 @@ class ReportPage(QWidget):
         self.tabs.setTabVisible(self.tabs.indexOf(self.memory_tree), bool(r["memory"]))
         self._fill_alerts(r["suricata"])
         self.tabs.setTabVisible(self.tabs.indexOf(self.alerts_tree), bool(r["suricata"]))
+        self._fill_sigma(r["sigma"])
+        self.tabs.setTabVisible(self.tabs.indexOf(self.sigma_tree), bool(r["sigma"]))
         self.filmstrip.set_frames(r["screenshots"])
         self.tabs.setTabVisible(self.tabs.indexOf(self.filmstrip), bool(r["screenshots"]))
         if r["status"] in ("failed", "timeout", "interrupted", "running"):
@@ -889,6 +900,25 @@ class ReportPage(QWidget):
             note += f" Failed: {error}"
         item = QTreeWidgetItem([note, "", "", "", ""])
         self.alerts_tree.addTopLevelItem(item)
+        item.setFirstColumnSpanned(True)
+
+    def _fill_sigma(self, found):
+        self.sigma_tree.clear()
+        if not found:
+            return
+        for m in found.get("matches") or []:
+            example = "; ".join(f"{k}={v}" for k, v in list((m.get("example") or {}).items())[:3])
+            item = QTreeWidgetItem([m["title"], m["level"], m["author"], f"{m['count']}x: {example}"])
+            item.setToolTip(0, "\n".join([m.get("id", ""), *m.get("references", [])]))
+            item.setToolTip(3, example)
+            self.sigma_tree.addTopLevelItem(item)
+        rules = found.get("rules") or {}
+        note = f"{len(found.get('matches') or [])} of {rules.get('rules', 0):,} rules matched (SigmaHQ "
+        note += f"{rules.get('release', '?')}, Detection Rule License 1.1). Shown, not scored."
+        if found.get("error"):
+            note += f" Failed: {found['error']}"
+        item = QTreeWidgetItem([note, "", "", ""])
+        self.sigma_tree.addTopLevelItem(item)
         item.setFirstColumnSpanned(True)
 
     def _fill_capa(self, capa):

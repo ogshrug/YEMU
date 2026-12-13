@@ -166,6 +166,32 @@ class PDFGenerator:
                     )
             elements.append(Spacer(1, 24))
 
+        # Sigma
+        try:
+            sigma = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('sigma') or {}
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            sigma = {}
+        if sigma:
+            rules = sigma.get('rules') or {}
+            elements.append(Paragraph("Sigma rules", self.styles['Heading2']))
+            elements.append(
+                Paragraph(
+                    escape(
+                        f"{len(sigma.get('matches') or [])} of {rules.get('rules', 0):,} SigmaHQ rules "
+                        f"({rules.get('release', '?')}, Detection Rule License 1.1) matched. Shown, not scored."
+                    ),
+                    self.styles['Normal'],
+                )
+            )
+            for m in (sigma.get('matches') or [])[:60]:
+                elements.append(
+                    Paragraph(
+                        escape(f"{m.get('title')} ({m.get('level')}), by {m.get('author')}: {m.get('count')}x"),
+                        self.styles['Normal'],
+                    )
+                )
+            elements.append(Spacer(1, 24))
+
         # YARA Matches
         elements.append(Paragraph("YARA Matches", self.styles['Heading2']))
         try:

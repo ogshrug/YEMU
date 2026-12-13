@@ -23,6 +23,9 @@ dependencies = [
     "flare-capa>=10.0",
     # memory forensics; its own license (VSL 1.0), and the source of both is public
     "volatility3>=2.26",
+    # Sigma rules: converted once into SQLite queries (LGPL 2.1 and 3.0, unmodified)
+    "pySigma>=1.0",
+    "pySigma-backend-sqlite>=1.0",
     "aiosqlite>=0.19",
     "reportlab>=4.0",
     "requests>=2.31",
