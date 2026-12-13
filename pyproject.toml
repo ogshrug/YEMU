@@ -37,6 +37,8 @@ dependencies = [
     "pyzipper>=0.3.6",
     "py7zr>=1.0",
     "tomli>=2.0; python_version < '3.11'",
+    # QR codes in pictures (automated interactivity); Apache-2.0. No wheels for 3.10: QR codes are skipped there
+    "zxing-cpp>=3.2; python_version >= '3.11'",
 ]
 
 [project.optional-dependencies]
