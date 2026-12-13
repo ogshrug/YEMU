@@ -445,6 +445,12 @@ def test_create_vm_dialog_offers_debloat_only_for_windows(gui):
     assert dialog.debloat.isHidden() and not dialog.desktop.isHidden()
     dialog.distro.setCurrentIndex(dialog.distro.findData("windows"))
     assert not dialog.debloat.isHidden() and dialog.desktop.isHidden() and dialog.debloat.isChecked()
+    from yemu.core.vm_provisioner import VMProvisioner
+
+    assert not dialog.winver.isHidden() and dialog.winver.currentData() == VMProvisioner.WINDOWS_LATEST
+    assert "the newest" in dialog.winver.currentText()
+    dialog.distro.setCurrentIndex(0)
+    assert dialog.winver.isHidden() and dialog.form.labelForField(dialog.winver).isHidden()
     dialog.deleteLater()
 
 

@@ -83,3 +83,46 @@ def test_every_windows_guest_tool_is_pinned_to_one_version():
     assert all(u.startswith("https://") and "aka.ms" not in u and "stable-virtio" not in u for u in tools)
     # Microsoft's permanent link names the file's own hash
     assert VMProvisioner.PINNED[VMProvisioner.VC_REDIST_URL].upper() in VMProvisioner.VC_REDIST_URL
+
+
+def test_windows_isos_are_pinned_newest_first():
+    isos = VMProvisioner.WINDOWS_ISOS
+    assert VMProvisioner.WINDOWS_LATEST == next(iter(isos))
+    assert list(isos) == sorted(isos, reverse=True)  # 26H2 before 25H2 before 24H2
+    for version, iso in isos.items():
+        assert iso.url.startswith("https://software-static.download.prss.microsoft.com/")
+        assert f"{version.lower()}_" in iso.url.lower() or version == "24H2"
+        assert len(iso.sha256) == 64 and int(iso.sha256, 16) >= 0 and iso.size > 4_000_000_000
+
+
+def test_download_windows_checks_the_pin_and_names_the_version(monkeypatch, tmp_path):
+    from yemu.core.vm_provisioner import WindowsIso
+
+    gets = []
+
+    def get(url, stream, timeout):
+        gets.append(url)
+        return Response(GOOD)
+
+    monkeypatch.setattr(vm_provisioner.requests, "get", get)
+    good = WindowsIso("https://example.invalid/new.iso", hashlib.sha256(GOOD).hexdigest(), len(GOOD))
+    bad = WindowsIso("https://example.invalid/old.iso", "0" * 64, len(GOOD))
+    monkeypatch.setattr(VMProvisioner, "WINDOWS_ISOS", {"27H2": good, "26H2": bad})
+    monkeypatch.setattr(VMProvisioner, "WINDOWS_LATEST", "27H2")
+    prov = VMProvisioner(tmp_path)
+    assert prov.download_windows().endswith("win11-enterprise-eval-27h2.iso")
+    with pytest.raises(DownloadError):
+        prov.download_windows("26h2")
+    with pytest.raises(ValueError, match="choose from 27H2, 26H2"):
+        prov.download_windows("23H2")
+    assert gets == [good.url, bad.url]
+
+
+def test_the_cli_offers_the_windows_versions(capsys):
+    from yemu import cli
+
+    assert cli.main(["vm", "catalog"]) == 0
+    out = capsys.readouterr().out
+    assert f"Windows 11 {VMProvisioner.WINDOWS_LATEST}" in out and "--windows-version" in out
+    with pytest.raises(SystemExit):
+        cli.main(["vm", "create", "w", "--distro", "windows", "--windows-version", "95"])

@@ -17,6 +17,7 @@ from yemu.core import sysmon
 from yemu.core.vm_backend import POWERSHELL, PROVISION_NETWORK, VM_NAME_RULE, GuestCommandError, VMSpec, valid_vm_name
 from yemu.core.vm_catalog import CATALOG, DONE_MARKER
 from yemu.core.vm_provisioner import VMProvisioner
+from yemu.core.windows_guest import run_script_file
 
 LINUX_DISTROS = tuple(CATALOG)
 TOOLS_CHECK = "command -v strace && command -v tcpdump && command -v yara && echo YEMU_TOOLS_OK"
@@ -80,7 +81,10 @@ async def _setup_windows(backend, vm_name, tools, report, debloat=True):
     for path in tools:
         if not await backend.inject_file_via_agent(vm_name, path, f"{WINDOWS_TOOLS}\\{os.path.basename(path)}"):
             raise ProvisioningError(f"Could not copy {os.path.basename(path)} into the guest.")
-    out = await _guest(backend, vm_name, WINDOWS_SETUP, POWERSHELL, timeout=600)
+    try:  # from a file: 26H2's Defender won't start a PowerShell that turns it off on its command line
+        out = await run_script_file(backend, vm_name, WINDOWS_SETUP, "setup.ps1", timeout=600)
+    except GuestCommandError as e:
+        raise ProvisioningError(f"Setting up the Windows guest failed: {e}") from e
     if "YEMU_TOOLS_OK" not in out:
         raise ProvisioningError(
             "The analysis tools could not be installed in the Windows guest (yara64 or Python fails)."
@@ -113,11 +117,13 @@ async def provision_vm(
     provisioner=None,
     windows_iso=None,
     debloat=True,
+    windows_version=None,
 ):
     """
     Create a ready-to-analyse VM. progress(message, fraction) is called as it goes
     (fraction is None for pure log lines). Returns the guest console password.
     windows_iso: a local Windows 11 ISO to install from instead of downloading the evaluation.
+    windows_version: which evaluation to download (VMProvisioner.WINDOWS_ISOS); None installs the newest.
     debloat: Windows only; run yemu/guest/windows-debloat.ps1 before the snapshot (on by default).
     """
     provisioner = provisioner or VMProvisioner()
@@ -166,8 +172,18 @@ async def provision_vm(
             provisioner.create_cloud_init_iso, vm_name, provisioner.get_default_user_data(distro, desktop)
         )
     else:
-        report("Downloading the Windows 11 evaluation ISO (5 GB, cached), VirtIO tools and analysis tools...")
-        spec.iso_path = windows_iso or await asyncio.to_thread(provisioner.download_iso, "windows")
+        if windows_iso:
+            spec.iso_path = windows_iso
+        else:
+            version = (windows_version or provisioner.WINDOWS_LATEST).upper()
+            if version not in provisioner.WINDOWS_ISOS:
+                raise ProvisioningError(
+                    f"Unknown Windows version {version}: choose from {', '.join(provisioner.WINDOWS_ISOS)}."
+                )
+            gb = provisioner.WINDOWS_ISOS[version].size / 1e9
+            report(f"Downloading the Windows 11 {version} evaluation ISO ({gb:.1f} GB, cached after the first run)...")
+            spec.iso_path = await asyncio.to_thread(provisioner.download_windows, version, download_progress)
+        report("Downloading VirtIO tools and analysis tools...")
         spec.virtio_win_path = await asyncio.to_thread(provisioner.download_virtio_win)
         spec.windows_auto_path = await asyncio.to_thread(
             provisioner.create_windows_auto_iso, vm_name, backend.name == "libvirt"

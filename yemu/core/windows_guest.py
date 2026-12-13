@@ -10,6 +10,7 @@ import asyncio
 import os
 import re
 import secrets
+import tempfile
 import time
 from datetime import datetime
 
@@ -196,6 +197,22 @@ def signer_name(subject):
     return name[:120]
 
 
+async def run_script_file(backend, vm_name, script, name, timeout=60):
+    """Run a PowerShell script from a file in the guest's tools folder instead of from the command line: newer
+    Defender (Windows 11 26H2) refuses to start a PowerShell whose command line switches its protection off."""
+    fd, local = tempfile.mkstemp(suffix=".ps1")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8-sig") as f:  # the BOM: Windows PowerShell 5.1 reads it as UTF-8
+            f.write(script)
+        target = rf"{TOOLS}\{name}"
+        if not await backend.inject_file_via_agent(vm_name, local, target):
+            raise GuestCommandError(f"could not copy {name} into the guest")
+    finally:
+        os.remove(local)
+    command = f"{PRELUDE}Set-ExecutionPolicy -Scope Process Bypass -Force; & {q(target)}"
+    return await backend.run_command(vm_name, command, shell=POWERSHELL, timeout=timeout)
+
+
 class WindowsGuest:
     def __init__(self, orch, run):
         self.orch, self.run = orch, run
@@ -343,7 +360,8 @@ class WindowsGuest:
         """Real-time protection and scanning of the drives on or off; returns what Defender reports afterwards."""
         flag = {True: "$true", False: "$false"}
         script = DEFENDER.replace("{scan}", flag[bool(scan)]).replace("{realtime}", flag[bool(realtime)])
-        out = await self.ps(script.replace("{tools}", q(TOOLS)), timeout=180)
+        script = script.replace("{tools}", q(TOOLS))
+        out = await run_script_file(self.orch.vm_manager, self.run.guest_os, script, "defender.ps1", timeout=180)
         return dict(p.split("=", 1) for p in out.split() if "=" in p)
 
     async def defender_findings(self):
