@@ -591,6 +591,14 @@ def to_html(report):
                 ],
             )  # fmt: skip
         )
+    for c in report.get("configs") or []:
+        parts.append(f"</div><h2>Configuration: {_e(c['family'])} {_e(c['version'])}</h2><div class='card'>")
+        parts.append(f"<p class='muted'>Decoded from {_e(c['source'])}.</p>")
+        rows = [("C2", f"{x['host']}:{x['port']}" if x["port"] else x["host"]) for x in c["c2"]]
+        rows += [(f"Key ({k['kind']})", k["value"]) for k in c["keys"]]
+        rows += [(n, c[k]) for n, k in (("Campaign", "campaign_id"), ("Mutex", "mutex")) if c[k]]
+        rows += [(k, v) for k, v in c["other"].items() if v]
+        parts.append(_table(["Field", "Value"], rows))
     memory = report.get("memory") or {}
     if memory.get("checked"):
         parts.append("</div><h2>Memory (Volatility)</h2><div class='card'>")

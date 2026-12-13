@@ -99,6 +99,9 @@ class ThreatScorer:
             score += w["memory_injection"]
         if findings.get("memory_rootkit", 0) > 0:
             score += w["memory_rootkit"]
+        # a known family's configuration decoded and checked (its C2s, keys)
+        if findings.get("malware_configs", 0) > 0:
+            score += w["malware_config"]
 
         return min(100, score)
 

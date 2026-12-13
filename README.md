@@ -57,6 +57,16 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | Disk diff and dropped programs | `yemu/core/disk_diff.py` |
 | Static analysis: ELF and PE headers, sections, imports, packers, embedded URLs and IPs | `yemu/core/static_info.py` |
 | Capabilities of the code ([capa](https://github.com/mandiant/capa)), mapped to MITRE ATT&CK and MBC | `yemu/core/capa_scan.py` |
+| Memory forensics: the guest's RAM dumped and read by [Volatility 3](https://github.com/volatilityfoundation/volatility3), and old dumps cleaned up | `yemu/core/memory_forensics.py` |
+| Process dumps: the sample's suspicious memory regions copied out of Linux guests | `yemu/core/process_dumps.py` |
+| Malware configurations (Cobalt Strike, Metasploit, Mirai, XorDDoS, AsyncRAT/DcRat) | `yemu/core/configs/` |
+| Network signatures ([Suricata](https://suricata.io), ET Open) | `yemu/core/suricata.py` |
+| Sigma rules over the run's events | `yemu/core/sigma.py` |
+| MITRE ATT&CK mapping of findings | `yemu/core/attack.py` |
+| Event bus and live events (eBPF and Sysmon while the run goes on) | `yemu/core/events.py`, `yemu/core/live.py` |
+| Interactive sessions | `yemu/core/interactive.py` |
+| Process graph | `yemu/core/process_graph.py` |
+| HTTPS decryption: a certificate authority made for each analysis, trusted only in its guest | `yemu/core/tls_ca.py` |
 | Scoring and verdict (weights set in config), behaviour heuristics and calibration corpus | `yemu/core/threat_scorer.py`, `yemu/core/heuristics.py`, `yemu/core/calibration.py` |
 | SQLite storage (`samples`, `analyses`, `events`, `iocs`) | `yemu/storage/db.py` |
 | JSON and PDF reports | `yemu/storage/report_store.py`, `yemu/core/report_generator.py` |
@@ -83,6 +93,7 @@ Only activity from the sample's own process tree (eBPF or strace on Linux, Proce
 | Static signal in the file itself: an ELF without section headers, a UPX-packed ELF, a PE entry point outside every section, or imports for writing into and running code in another process | +15 each, max +30 |
 | [Memory forensics](#memory-forensics-volatility): the sample's processes hold code in memory that no file backs (injected or unpacked; on Windows only a whole PE file counts, since .NET's JIT does the rest) | +35 |
 | Memory forensics: a process hidden from the kernel's process list, or a system call that points outside the kernel (a rootkit) | +60 |
+| [Malware configuration](#malware-configurations): a known family's configuration (C2 addresses, keys) decoded and checked in the sample, a dropped file or a memory dump | +70 |
 
 URLs and IP addresses written in the sample's file are looked up in the threat-intelligence lists too, so a listed C2 address counts even when the sample never got to contact it. The report's **Static** tab shows the file's type, architecture, entropy, sections, imports, packer, appended data, signature block and embedded indicators.
 
@@ -159,6 +170,20 @@ When [Suricata](https://suricata.io) is installed, YEMU runs it over each run's 
 [Sigma](https://github.com/SigmaHQ/sigma) is the community's format for detection rules over logs. `yemu update sigma` downloads SigmaHQ's core rules (release `r2026-07-01`, pinned and SHA-256 checked) and converts each one, once, into an SQLite query with [pySigma](https://github.com/SigmaHQ/pySigma); about 900 of the 1,400 apply to what YEMU records. After a run, the sample's events are laid out the way Sysmon names them (process creation, file and registry changes, network connections, DNS, image loads) and every query runs over them, in the locked-down parser worker. The fake internet's HTTP requests stand in for a proxy log.
 
 The report's **Sigma** tab, and the HTML and PDF reports, list each rule that matched with its level, its author, how many events matched and an example. Matches are shown but not scored yet: on the calibration corpus the core rules match only malicious samples (e.g. *Linux Reverse Shell Indicator*, *Suspicious Startup Folder Persistence*), but scoring waits for more runs. The rules are licensed under the [Detection Rule License 1.1](https://github.com/SigmaHQ/Detection-Rule-License), which asks for the attribution the report shows. `[sigma].enabled = false` turns it off; `yemu doctor` shows the rules in use.
+
+#### Malware configurations
+
+Some families keep their settings (C2 addresses, keys, campaign ID) encoded inside the program. YEMU decodes them for five families, from their published formats:
+
+| Family | What's read |
+|---|---|
+| Cobalt Strike | The beacon's settings block (XORed with 0x69 or 0x2e): C2 hosts and URIs, port, protocol, sleep, user agent, public key, watermark (as the campaign) |
+| Metasploit | Reverse-shell stagers for Linux x86 and x64 and Windows x86: the address and port they connect back to |
+| Mirai and its forks | The string table, XORed with one byte (found from its encoded `/dev/watchdog`): the C2 and report domains |
+| XorDDoS | The C2 list, XORed with its 16-character key |
+| AsyncRAT and DcRat | The AES-encrypted settings: hosts, ports, version, mutex, and the key (only settings whose HMAC checks out count) |
+
+The sample, every file it dropped and its [process dumps](#process-dumps) are checked. A YARA rule picks the extractor, but a match alone names nothing: only a configuration that decodes counts. The report's **Config** tab, and the HTML and PDF reports, show it; its C2 addresses join the network IOCs (and the threat-intelligence lookups), and it adds `malware_config` (+70). Extractors run in the locked-down parser worker. On 720 benign Windows and Git binaries none matched. Each extractor is a module in `yemu/core/configs/` with a `RULE` and `extract(data)`; output uses [MaCo](https://github.com/CybercentreCanada/Maco)'s field names.
 
 #### Syscall tracing (eBPF)
 

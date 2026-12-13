@@ -18,6 +18,7 @@ from yemu import config as yemu_config
 from yemu import paths
 from yemu.core import (
     capa_scan,
+    configs,
     disk_diff,
     ebpf_trace,
     enrichment,
@@ -1134,6 +1135,33 @@ class Orchestrator:
             else:
                 memory_forensics.remove(folder)
 
+    async def _add_configs(self, run, findings):
+        """Malware configurations in the sample, its dropped files and its memory dumps; their C2s join the IOCs."""
+        captures = paths.captures_dir()
+        targets = [("the sample", run.sample_path)]
+        targets += [(f"dropped file {d['path']}", str(captures / f"{run.analysis_id}-dropped" / d["sha256"]))
+                    for d in run.dropped]  # fmt: skip
+        targets += [
+            (f"a memory dump ({p.name[:12]})", str(p)) for p in (captures / f"{run.analysis_id}-dumps").glob("*.bin")
+        ]
+        try:
+            found = await self._parse("configs", {"targets": targets[:200]})
+        except Exception as e:  # noqa: BLE001  (extraction is extra)
+            self._notify_ui(f"Configuration extraction failed: {e}", "WARN")
+            return
+        if not found:
+            return
+        findings["configs"] = found
+        score, reasons = configs.findings(found)
+        findings.update(score)
+        findings["reasons"] += reasons
+        for reason in reasons:
+            self._notify_ui(reason["text"], "CRITICAL")
+        await self.bus.publish(
+            run.analysis_id,
+            [("network", 0, "WARN", {"type": t, "value": v, "source": "config"}) for t, v in configs.iocs(found)],
+        )
+
     async def _add_memory(self, run, findings):
         """Volatility's view of the guest's memory, and what in it counts against the sample."""
         if run.memory_task is None:
@@ -1630,6 +1658,7 @@ class Orchestrator:
                 if found and not findings.get("memory_injected"):  # Volatility may have said so already
                     findings.update(found)
                     findings["reasons"] += reasons
+            await self._add_configs(run, findings)
             await self._threat_intel(run, findings)
             pcap = paths.captures_dir() / f"{run.analysis_id}.pcap"
             scan = suricata.scan(self.config["suricata"], pcap, run.fakenet_rows, self._parse, self._notify_ui)
