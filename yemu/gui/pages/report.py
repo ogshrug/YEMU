@@ -863,6 +863,7 @@ class ReportPage(QWidget):
             n = sum(bool(child.text(1)) for i in range(tactic.childCount()) if (child := tactic.child(i)))
             tactic.setText(1, f"{n} technique{'s' * (n != 1)} seen" if n else "")
             tactic.setExpanded(True)
+
     def _fill_alerts(self, found):
         self.alerts_tree.clear()
         if not found:
