@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.51 (2026-12-13)
 
 - Malware configuration extraction for Cobalt Strike, Metasploit stagers, Mirai, XorDDoS and AsyncRAT/DcRat: C2 addresses, keys and campaign IDs decoded from the sample, its dropped files and its memory dumps, in the locked-down worker. The report's Config tab and the HTML and PDF reports show them, the C2s join the network IOCs, and a decoded configuration adds `malware_config` (+70).
 
