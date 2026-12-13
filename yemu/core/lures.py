@@ -6,9 +6,11 @@ a person would (yemu/core/interactivity.py). The files are the sample's, so this
 """
 
 import base64
+import codecs
 import email
 import email.message
 import email.policy
+import functools
 import hashlib
 import io
 import re
@@ -291,6 +293,7 @@ def qr_links(data):
     return found
 
 
+@functools.cache
 def qr_available():
     try:
         import zxingcpp  # type: ignore[import-not-found,unused-ignore]  # noqa: F401
@@ -353,6 +356,8 @@ def _warm_up():
     registry, and Pillow's image plugins and zxing-cpp for QR codes (the worker can't open files afterwards)."""
     import email.feedparser  # noqa: F401
     import email.parser  # noqa: F401
+
+    codecs.lookup("cp437")  # zipfile reads names that aren't marked UTF-8 as cp437
 
     picture = b""
     if qr_available():

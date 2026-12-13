@@ -276,7 +276,10 @@ def test_a_qr_code_in_an_attached_picture(tmp_path):
 def test_parsing_imports_nothing_after_the_lockdown(tmp_path):
     """The Linux worker can't open files once it's locked down, so prepare() must load every module parsing uses
     (checked in a fresh interpreter, where nothing else has imported them)."""
-    attachments = [("INV-4471.pdf", _pdf(b"https://pay.example/x"), "application", "pdf")]
+    attachments = [
+        ("INV-4471.pdf", _pdf(b"https://pay.example/x"), "application", "pdf"),
+        ("notes.docx", _docx("http://inner.example/x"), "application", "octet-stream"),  # zip names: cp437
+    ]
     if lures.qr_available():
         import zxingcpp
         from PIL import Image
