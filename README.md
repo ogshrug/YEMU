@@ -57,6 +57,16 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | Disk diff and dropped programs | `yemu/core/disk_diff.py` |
 | Static analysis: ELF and PE headers, sections, imports, packers, embedded URLs and IPs | `yemu/core/static_info.py` |
 | Capabilities of the code ([capa](https://github.com/mandiant/capa)), mapped to MITRE ATT&CK and MBC | `yemu/core/capa_scan.py` |
+| Memory forensics: the guest's RAM dumped and read by [Volatility 3](https://github.com/volatilityfoundation/volatility3), and old dumps cleaned up | `yemu/core/memory_forensics.py` |
+| Process dumps: the sample's suspicious memory regions copied out of Linux guests | `yemu/core/process_dumps.py` |
+| Malware configurations (Cobalt Strike, Metasploit, Mirai, XorDDoS, AsyncRAT/DcRat) | `yemu/core/configs/` |
+| Network signatures ([Suricata](https://suricata.io), ET Open) | `yemu/core/suricata.py` |
+| Sigma rules over the run's events | `yemu/core/sigma.py` |
+| MITRE ATT&CK mapping of findings | `yemu/core/attack.py` |
+| Event bus and live events (eBPF and Sysmon while the run goes on) | `yemu/core/events.py`, `yemu/core/live.py` |
+| Interactive sessions | `yemu/core/interactive.py` |
+| Process graph | `yemu/core/process_graph.py` |
+| HTTPS decryption: a certificate authority made for each analysis, trusted only in its guest | `yemu/core/tls_ca.py` |
 | Scoring and verdict (weights set in config), behaviour heuristics and calibration corpus | `yemu/core/threat_scorer.py`, `yemu/core/heuristics.py`, `yemu/core/calibration.py` |
 | SQLite storage (`samples`, `analyses`, `events`, `iocs`) | `yemu/storage/db.py` |
 | JSON and PDF reports | `yemu/storage/report_store.py`, `yemu/core/report_generator.py` |
