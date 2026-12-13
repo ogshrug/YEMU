@@ -66,6 +66,20 @@ def test_mock_analysis_end_to_end_through_gui(gui, tmp_path, monkeypatch):
     assert history.proxy.rowCount() == 0
     history.search.setText("dropper")
     assert history.proxy.rowCount() == 1
+    # Enter searches inside the analyses: the sample's hash finds it, another hash finds nothing
+    import hashlib
+
+    history.search.setText(hashlib.sha256(sample.read_bytes()).hexdigest())
+    assert history.proxy.rowCount() == 0  # not a file name or ID
+    history.search.returnPressed.emit()
+    assert pump(app, lambda: history.proxy.rowCount() == 1 and not history.table.isColumnHidden(6))
+    assert history.model.item(0, 6).text().startswith("hash: ") and "1 analysis contain" in history.hint.text()
+    history.search.setText("0" * 64)
+    history.search.returnPressed.emit()
+    assert pump(app, lambda: history.hint.text().startswith("No analysis contains"))
+    assert history.proxy.rowCount() == 0
+    history.search.setText("dropper")  # typing again goes back to names and IDs
+    assert history.proxy.rowCount() == 1 and history.table.isColumnHidden(6)
 
     win.open_report(analysis_id)
     report = win.pages["report"]

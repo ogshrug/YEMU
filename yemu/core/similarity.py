@@ -13,7 +13,7 @@ not counted: they say nothing about the sample.
 
 import hashlib
 
-from yemu.core import report_model, tlsh_hash
+from yemu.core import report_model, search, tlsh_hash
 
 INDEXED = "_indexed"  # a row every indexed analysis has, so one without features isn't indexed again
 
@@ -80,8 +80,10 @@ async def index(db, analysis_id):
     details = await db.get_analysis_details(analysis_id)
     if not details:
         return set()
-    found = features(report_model.build_report(details, await db.get_analysis_events(analysis_id)))
+    report = report_model.build_report(details, await db.get_analysis_events(analysis_id))
+    found = features(report)
     await db.set_features(analysis_id, found | {(INDEXED, "")})
+    await search.index(db, analysis_id, report)  # the same report, built once
     return found
 
 
