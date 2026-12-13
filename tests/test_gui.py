@@ -654,3 +654,33 @@ def test_report_memory_tab_lists_what_volatility_found(gui):
     assert "48 31 c0" in injected.toolTip(0)
     r._fill_memory({})
     assert r.memory_tree.topLevelItemCount() == 0
+
+
+def test_settings_one_button_switches_dump_cleanup(gui, monkeypatch):
+    import os
+    import stat
+
+    from yemu import paths
+
+    app, ctx, win = gui
+    settings = win.pages["settings"]
+    assert settings.dump_mode.isChecked() and settings.dump_mode.text() == "Automatic cleanup: on"
+    settings.dump_days.setValue(30)  # unsaved form edits stay unsaved when the button is used
+    settings.dump_mode.click()
+    assert yemu_config.load()["memory"]["cleanup"] == "manual" and yemu_config.load()["memory"]["cleanup_days"] == 7
+    assert not settings.dump_days.isEnabled() and settings.dump_mode.text() == "Automatic cleanup: off (manual)"
+    settings.dump_mode.click()
+    assert yemu_config.load()["memory"]["cleanup"] == "auto" and settings.dump_days.isEnabled()
+
+    dump = paths.captures_dir() / "9-memory" / "memory.elf"
+    dump.parent.mkdir(parents=True)
+    dump.write_bytes(b"\0" * 2048)
+    os.chmod(dump, stat.S_IREAD)
+    os.utime(dump, (1, 1))
+    os.utime(dump.parent, (1, 1))
+    settings._show_dump_usage()
+    assert pump(app, lambda: settings.dump_usage.text().startswith("1 dump on disk"))
+    monkeypatch.setattr(widgets.MessageBox, "question", lambda *a: QtWidgets.QMessageBox.StandardButton.Yes)
+    settings._delete_dumps()
+    assert pump(app, lambda: settings.dump_usage.text() == "No memory dumps on disk")
+    assert not dump.parent.exists() and not settings.dump_delete.isEnabled()

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Memory dumps clean up after themselves: dumps you keep, and any an interrupted run or an older YEMU left (0.9.33-0.9.45 leaked one per run on Windows hosts), are deleted once they're older than 7 days, at start-up and before each analysis. Settings has a Memory dumps card: one button switches automatic cleanup on or off (manual), plus the age, the space dumps use, and Delete all dumps now. `yemu cleanup` does the same from the command line. New settings: `[memory].cleanup` (`auto` or `manual`) and `[memory].cleanup_days`.
+
 ## 0.9.49 (2026-12-13)
 
 - Process dumps (Linux guests): at the end of the run YEMU copies the executable regions of the sample's processes that are writable or have no file behind them (injected or unpacked code) out of the guest, with size caps, saves them by SHA-256 and YARA-scans them in the locked-down worker. The Memory tab and the HTML and PDF reports list them; code there counts as injected code, as Volatility's malfind does. `[memory].process_dumps` turns it off.

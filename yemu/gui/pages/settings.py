@@ -39,6 +39,10 @@ RULE_SOURCES = [
 ]
 
 
+def _size(n):
+    return f"{n / 2**30:.1f} GB" if n >= 2**30 else f"{max(1, round(n / 2**20))} MB"
+
+
 def _spin(lo, hi, suffix=""):
     s = QSpinBox()
     s.setButtonSymbols(
@@ -288,6 +292,37 @@ class SettingsPage(QWidget):
         lkl.addLayout(lform)
         self._cards.append((lk_card, True))
 
+        # Memory dumps: Volatility's copies of the guest's RAM, as big as the guest's memory each
+        md_card, mdl = card()
+        mdl.addWidget(label("Memory dumps", "SectionTitle"))
+        mdl.addWidget(
+            label(
+                "Each dump is as big as the guest's RAM and is deleted once Volatility has read it. Dumps you keep, "
+                "and any an interrupted run left, are cleaned up here.",
+                "Muted",
+                wrap=True,
+            )
+        )
+        mform = QFormLayout()
+        self.keep_dump = QCheckBox("Keep each dump after it's read")
+        self.dump_mode = button("")
+        self.dump_mode.setCheckable(True)
+        self.dump_mode.setToolTip("One click switches between automatic and manual cleanup, right away")
+        self.dump_mode.clicked.connect(self._toggle_dump_cleanup)
+        self.dump_days = _spin(1, 365, " days")
+        mform.addRow("", self.keep_dump)
+        mform.addRow("Cleanup", self.dump_mode)
+        mform.addRow("Delete dumps older than", self.dump_days)
+        mdl.addLayout(mform)
+        usage = QHBoxLayout()
+        self.dump_usage = label("", "Muted", wrap=True)
+        self.dump_delete = button("Delete all dumps now", "trash")
+        self.dump_delete.clicked.connect(self._delete_dumps)
+        usage.addWidget(self.dump_usage, 1)
+        usage.addWidget(self.dump_delete)
+        mdl.addLayout(usage)
+        self._cards.append((md_card, False))
+
         actions = QHBoxLayout()
         actions.addStretch(1)
         reset = button("Revert")
@@ -420,7 +455,59 @@ class SettingsPage(QWidget):
         self.vt_lookup.setChecked(bool(e["virustotal"]))
         self.vt_key.setText(e["virustotal_key"])
         self.vt_min.setValue(int(e["virustotal_min_detections"]))
+        m = c["memory"]
+        self.keep_dump.setChecked(bool(m["keep_dump"]))
+        self.dump_days.setValue(int(m["cleanup_days"]))
+        self._show_dump_mode(m["cleanup"] == "auto")
+        self._show_dump_usage()
         self._source_changed()
+
+    # --- memory dumps ---
+    def _show_dump_mode(self, automatic):
+        self.dump_mode.setChecked(automatic)
+        self.dump_mode.setText("Automatic cleanup: on" if automatic else "Automatic cleanup: off (manual)")
+        self.dump_days.setEnabled(automatic)
+
+    def _toggle_dump_cleanup(self):
+        """The one button: automatic <-> manual, saved at once (the rest of the form waits for Save)."""
+        automatic = self.dump_mode.isChecked()
+        c = copy.deepcopy(self.ctx.config)
+        c["memory"]["cleanup"] = "auto" if automatic else "manual"
+        yemu_config.save(c)
+        self.ctx.reload_config()
+        self._show_dump_mode(automatic)
+        if automatic:
+            show_status(self, f"Memory dumps older than {c['memory']['cleanup_days']} days are deleted automatically")
+            self.ctx.clean_up_dumps()
+        else:
+            show_status(self, "Memory dumps are kept until you delete them")
+
+    def _show_dump_usage(self):
+        from yemu.core import memory_forensics
+
+        def done(result):
+            count, size = result
+            self.dump_usage.setText(
+                f"{count} dump{'s' * (count != 1)} on disk, {_size(size)}" if count else "No memory dumps on disk"
+            )
+            self.dump_delete.setEnabled(bool(count))
+
+        self.ctx.bridge.call_sync(memory_forensics.dump_usage, on_result=done)
+
+    def _delete_dumps(self):
+        from yemu.core import memory_forensics
+
+        answer = MessageBox.question(
+            self, "YEMU", "Delete every memory dump? Reports keep what Volatility found; only the raw dumps go."
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        def done(result):
+            show_status(self, f"Deleted {result[0]} memory dump(s), {_size(result[1])}")
+            self._show_dump_usage()
+
+        self.ctx.bridge.call_sync(memory_forensics.cleanup, None, on_result=done)
 
     def _intel_form(self):
         return {
@@ -567,6 +654,11 @@ class SettingsPage(QWidget):
             check_on_startup=self.app_check.isChecked(), include_prereleases=self.prerelease.isChecked()
         )
         c["intel"] = self._intel_form()
+        c["memory"].update(
+            keep_dump=self.keep_dump.isChecked(),
+            cleanup="auto" if self.dump_mode.isChecked() else "manual",
+            cleanup_days=self.dump_days.value(),
+        )
         c["enrichment"] = {
             **c["enrichment"],
             "malwarebazaar": self.mb_lookup.isChecked(),

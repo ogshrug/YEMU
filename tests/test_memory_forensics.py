@@ -251,3 +251,57 @@ def test_a_read_only_dump_is_still_deleted(tmp_path):
     memory_forensics.remove(folder)
     assert not folder.exists()
     memory_forensics.remove(folder)  # gone already: no error
+
+
+def _dump(aid, age_days, size=1000):
+    import os
+    import stat
+    import time
+
+    from yemu import paths
+
+    folder = paths.captures_dir() / f"{aid}-memory"
+    folder.mkdir(parents=True, exist_ok=True)
+    dump = folder / memory_forensics.DUMP_NAME
+    dump.write_bytes(b"\0" * size)
+    os.chmod(dump, stat.S_IREAD)
+    then = time.time() - age_days * 86400
+    os.utime(dump, (then, then))
+    os.utime(folder, (then, then))
+    return folder
+
+
+def test_cleanup_deletes_old_dumps_and_leaves_new_ones():
+    old, recent, busy = _dump(1, 10), _dump(2, 3), _dump(3, 0)
+    assert memory_forensics.dump_usage() == (3, 3000)
+    assert memory_forensics.auto_cleanup({"cleanup": "manual", "cleanup_days": 7}) == (0, 0)
+    assert memory_forensics.auto_cleanup({"cleanup": "auto", "cleanup_days": 7}) == (1, 1000)
+    assert not old.exists() and recent.exists()
+    assert memory_forensics.cleanup(None) == (1, 1000)  # all, except one a run may still be using
+    assert busy.exists() and not recent.exists()
+
+
+def test_the_cli_cleans_up(capsys):
+    from yemu import cli
+
+    _dump(4, 30)
+    _dump(5, 2)
+    assert cli.main(["cleanup", "--older-than", "10"]) == 0
+    out = capsys.readouterr().out
+    assert "Deleted 1 of 2 (memory dumps older than 10 days)" in out and "Automatic cleanup is on" in out
+    cli.main(["cleanup", "--all"])
+    assert memory_forensics.dump_usage()[0] == 0
+
+
+@pytest.mark.parametrize("line", ['cleanup = "sometimes"', "cleanup_days = 0"])
+def test_a_bad_cleanup_setting_is_refused(line):
+    from yemu import config as yemu_config
+
+    cfg = yemu_config.load()
+    path = yemu_config.save(cfg)
+    text = path.read_text(encoding="utf-8")
+    key = line.split(" =")[0]
+    old = next(row for row in text.splitlines() if row.startswith(f"{key} ="))
+    path.write_text(text.replace(old, line), encoding="utf-8")
+    with pytest.raises(yemu_config.ConfigError, match=rf"\[memory\]\.{key}"):
+        yemu_config.load()
