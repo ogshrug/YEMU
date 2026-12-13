@@ -52,7 +52,7 @@ async def test_a_busy_vm_runs_the_next_analysis_on_a_clone(tmp_path):
 @pytest.mark.asyncio
 async def test_without_parallel_a_busy_vm_refuses(tmp_path):
     ids, _details, messages, discarded = await _two_runs(tmp_path, parallel=1)
-    assert ids[0] and ids[1] is None
+    assert sorted(i is None for i in ids) == [False, True]  # either one may get the VM first
     assert any("busy with another analysis" in m and "[analysis].parallel" in m for m in messages)
     assert discarded == []
 
