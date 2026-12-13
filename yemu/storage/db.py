@@ -6,7 +6,7 @@ import aiosqlite
 
 from yemu import paths
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # (version, statements). Never edit a released migration; append a new one.
 MIGRATIONS = [
@@ -74,6 +74,19 @@ MIGRATIONS = [
               UNIQUE (analysis_id, kind, value)
             )""",
             "CREATE INDEX IF NOT EXISTS idx_features_value ON features(kind, value)",
+        ],
+    ),
+    (
+        4,
+        [
+            # search across analyses (yemu/core/search.py): every hash, host, path, key, command line and rule
+            """CREATE TABLE IF NOT EXISTS search_terms (
+              analysis_id INTEGER REFERENCES analyses(id),
+              kind TEXT,
+              value TEXT,
+              UNIQUE (analysis_id, kind, value)
+            )""",
+            "CREATE INDEX IF NOT EXISTS idx_search_terms_value ON search_terms(kind, value)",
         ],
     ),
 ]
@@ -365,6 +378,41 @@ class Database:
             "WHERE s.sha256 = ? AND a.id != ? AND a.finished_at IS NOT NULL",
             (sha256, exclude_id),
         )
+
+    # ------------------------------------------------------------------ search
+    async def set_search_terms(self, analysis_id, terms):
+        if not self.conn:
+            return
+        await self.conn.execute("DELETE FROM search_terms WHERE analysis_id = ?", (analysis_id,))
+        await self.conn.executemany(
+            "INSERT OR IGNORE INTO search_terms (analysis_id, kind, value) VALUES (?, ?, ?)",
+            [(analysis_id, k, v) for k, v in terms],
+        )
+        await self.conn.commit()
+
+    async def unsearchable_analyses(self):
+        rows = await self._rows(
+            "SELECT a.id FROM analyses a WHERE a.finished_at IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM search_terms t WHERE t.analysis_id = a.id)"
+        )
+        return [r[0] for r in rows]
+
+    async def search_rows(self, sql, params):
+        """[(analysis_id, kind, value)] of a search.parse clause (a SELECT over search_terms)."""
+        return await self._rows(sql, params)
+
+    async def analyses_by_id(self, ids):
+        out = []
+        for i in range(0, len(ids), 400):
+            chunk = list(ids[i : i + 400])
+            rows = await self._rows(
+                "SELECT a.id, s.filename, a.started_at, a.verdict, a.threat_score, a.status FROM analyses a "
+                f"JOIN samples s ON a.sample_id = s.id WHERE a.id IN ({','.join('?' for _ in chunk)})",
+                chunk,
+            )
+            keys = ("id", "filename", "started_at", "verdict", "threat_score", "status")
+            out += [dict(zip(keys, r, strict=True)) for r in rows]
+        return out
 
     async def close(self):
         if self.conn:

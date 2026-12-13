@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Search across every analysis: `yemu search <query>`, or Enter in the History page's search box, finds the analyses holding a hash (the sample, its archive, dropped files, memory dumps), a domain (with subdomains and URLs), an IP, a URL, a file path, a registry key, a command line, an ATT&CK technique (with its sub-techniques) or a YARA, Sigma or Suricata rule; a `kind:` prefix picks the kind. The values are indexed when an analysis is saved (DB schema 4); older analyses are indexed on the first search.
+
 ## 0.9.55 (2026-12-13)
 
 - Windows guests can be restarted mid-run to see persistence work: `yemu analyze --reboot` (or **Restart Windows once** in Settings, `[analysis].reboot`) restarts Windows after the sample's wait, starts monitoring again after the logon and watches `[analysis].reboot_wait` seconds (default 120). Procmon's second log follows what the sample left behind (the programs and scripts it wrote, and the ones its autostart values name), so a Run-key program Explorer starts is the sample's again, and anything that starts after the restart is a strong finding. A restart the sample causes itself is followed too, and on WHPX the packet capture carries on across QEMU's restart.

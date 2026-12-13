@@ -320,6 +320,27 @@ def cmd_similar(args, cfg):
     return 0
 
 
+def cmd_search(args, cfg):
+    from yemu.core import search
+
+    kind, found = asyncio.run(_with_db(lambda db: search.search(db, args.query, limit=args.limit), cfg))
+    if args.json:
+        print(json.dumps(found, indent=2, default=_json_default))
+        return 0 if found else 1
+    what = f" (as a {search.KINDS[kind]})" if kind else ""
+    if not found:
+        print(f"No analysis contains {args.query!r}{what}.")
+        return 1
+    print(f"{len(found)} analys{'is' if len(found) == 1 else 'es'} contain {args.query!r}{what}:")
+    for row in found:
+        print(f"#{row['id']:<5} {row['verdict']:<10} {row['score']:>3}/100  {row['filename']}")
+        for match in row["matches"]:
+            print(f"       {search.describe(match)[:200]}")
+        if row["total"] > len(row["matches"]):
+            print(f"       and {row['total'] - len(row['matches'])} more")
+    return 0
+
+
 def _backend(args, cfg):
     return create_backend(getattr(args, "backend", None) or cfg["vm"]["backend"], ui_callback=_printer(), config=cfg)
 
@@ -934,6 +955,21 @@ def build_parser():
     p.add_argument("--limit", type=int, default=10)
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_similar)
+
+    p = sub.add_parser(
+        "search",
+        help="find analyses by hash, domain, IP, URL, file path, registry key, command line, ATT&CK ID or rule",
+        description="Searches every analysis on this machine. A hash, ATT&CK ID, IP or domain is matched as one; "
+        "anything else as a piece of any value. Pick the kind with a prefix: "
+        "hash:, filename:, domain:, ip:, url:, path:, registry:, cmdline:, attack:, yara:, signature:.",
+    )
+    p.add_argument(
+        "query",
+        help='e.g. evil.example.com, T1547, "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", yara:UPX',
+    )
+    p.add_argument("--limit", type=int, default=100)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_search)
 
     p = sub.add_parser("export", help="export one analysis as HTML, STIX 2.1, a MISP event, JSON or PDF")
     p.add_argument("id", type=int)

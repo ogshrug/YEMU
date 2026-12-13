@@ -53,6 +53,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | Zip and 7z samples: listing, passwords and unpacking one file (in the locked-down process) | `yemu/core/archives.py` |
 | Screenshots of the guest while the sample runs | `yemu/core/screenshots.py` |
 | Similar samples: TLSH and shared features | `yemu/core/similarity.py`, `yemu/core/tlsh_hash.py` |
+| Search across every analysis: hashes, hosts, paths, registry keys, command lines, ATT&CK IDs and rules | `yemu/core/search.py` |
 | URL analysis: fetch, redirects, the page's download | `yemu/core/url_fetch.py` |
 | Disk diff and dropped programs | `yemu/core/disk_diff.py` |
 | Static analysis: ELF and PE headers, sections, imports, packers, embedded URLs and IPs | `yemu/core/static_info.py` |
@@ -537,7 +538,7 @@ yemu gui              # or: python main.py, or the yemu-gui launcher
 | Page | What it does |
 |---|---|
 | **Analyze** | Drag a file onto the drop zone (or click to browse; a zip or 7z is opened and you pick the file inside it to run, see [Archives](#archives)), or paste a URL and **Fetch** it (see [Analyzing a URL](#analyzing-a-url)), pick the VM and snapshot, set how long it may run, and optionally turn on PCAP or an [interactive session](#interactive-sessions). While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress. Below it, **Live analysis** shows the process tree, network connections, file and registry changes (reads are hidden until you tick **Show reads**), detections (YARA hits and the behaviour findings) and the score so far, as the run reports them, above the live log. The score so far leaves out capa, memory forensics and lookups, which come at the end. When it finishes, a result card shows the score and verdict. |
-| **History** | Every analysis, with verdict counts, search by file name or ID, and a verdict filter. Double-click a row to open its report. |
+| **History** | Every analysis, with verdict counts, search by file name or ID, and a verdict filter. Press Enter in the search box to search inside every analysis (see [Search](#search)); a **Found** column shows what matched. Double-click a row to open its report. |
 | **Report** | Score gauge and verdict. Hashes and times. Counts of YARA hits, processes, file operations and network IOCs. **Why this verdict** lists every finding that added to the score. Tabs for the **process tree**, a process **graph** (processes, the files they dropped and the hosts they reached, with arrows for spawn, injection, file drop, running a dropped file and connections; click a node to see its events), **YARA** matches (with matched strings), **ATT&CK** (the MITRE ATT&CK techniques by tactic, keeping what the sample did in the run apart from what capa says its code could do), the **static** analysis of the file, its **capabilities** (capa, mapped to MITRE ATT&CK), a filterable **behaviour** timeline (files, processes, network and, for Windows samples, registry), the **files** the sample and the disk diff changed, **network** IOCs, **similar** earlier analyses, **screenshots** of the guest's screen while the sample ran, and raw JSON. Export to PDF, JSON, a one-file HTML report, a STIX 2.1 bundle or a MISP event. |
 | **VMs** | Shows the backend and its acceleration, and each VM's state and snapshots. Create a VM (with live progress), start, stop, open its console, or delete it. |
 | **YARA rules** | Built-in rules (read-only), your own rules and synced rule sets, in an editor with syntax highlighting. **Validate** compiles the rule, and saving also checks it. Synced sets are read-only, because each update replaces them. **Update now** re-syncs every configured source, and the panel shows each source's synced version and date. |
@@ -610,6 +611,7 @@ yemu reports                                  # recent analyses
 yemu report 12                                # one analysis + events, as JSON
 yemu export 12 --format html|stix|misp|json|pdf [-o FILE | -o -]   # default: the reports folder
 yemu similar 12 [--limit N] [--json]          # earlier analyses like this one
+yemu search evil.example [--limit N] [--json] # every analysis with this domain, hash, IP, path, key, rule...
 yemu list-vms
 yemu update [check | rules [--force] | app]  # app + rule updates
 yemu sync-rules [--package core|extended|full | --repo URL --branch BRANCH] [--ref TAG_OR_SHA]
@@ -669,6 +671,20 @@ Each report has a **Similar** tab (and `yemu similar <id>` on the command line) 
 - The guest OS's own traffic doesn't count: PCAP-only indicators, the distros' and Windows' update and time servers, and any value that most of your analyses have.
 
 TLSH is computed in Python, about a second per MB (files over 32 MB get none), or by the `py-tlsh` module when it's installed (`pip install py-tlsh`, which needs a C++ compiler). Analyses from before this version are indexed the first time a report is compared with them; they have no TLSH, so they match on shared features only.
+
+#### Search
+
+`yemu search <query>`, or Enter in the History page's search box, finds every analysis on this machine that holds a value:
+
+| Query | Matched as |
+|---|---|
+| an MD5, SHA-1 or SHA-256 | the sample, the archive it came in, a dropped file or a memory dump, exactly |
+| a domain (`evil.example`) | the domain, its subdomains, and URLs on it |
+| an IP address | an address contacted or embedded in the file, and URLs on it |
+| an ATT&CK ID (`T1547`) | the technique and its sub-techniques, as seen in the run (not capa's possible ones) |
+| anything else | a piece of any value: file paths, registry keys, command lines, URLs, file and process names, YARA, Sigma and Suricata rule names |
+
+A prefix picks the kind: `hash:`, `filename:`, `domain:`, `ip:`, `url:`, `path:`, `registry:`, `cmdline:`, `attack:`, `yara:` or `signature:` (for example `registry:CurrentVersion\Run` or `yara:UPX`). Each analysis's values go into the database's `search_terms` table when it's saved; analyses from older versions are indexed the first time you search. Unlike the Similar tab, nothing is left out: the guest OS's own traffic is searchable too.
 
 #### HTTPS decryption
 
