@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.53 (2026-12-13)
 
 - `yemu vm create <name> --distro windows` installs the newest Windows 11 Enterprise evaluation, 26H2 (build 26300), instead of 24H2; `--windows-version 25H2` or `24H2` (and a Version choice in the Create VM dialog) installs an older one. The ISOs are now pinned by SHA-256 like the other guest downloads, and `scripts/setup_windows.ps1 -Distro windows` builds a Windows guest.
 - Fixed: creating a Windows VM failed in every release since Microsoft replaced Process Monitor with 4.21 (the pinned download no longer matched). YEMU now pins 4.21 (checked: signed by Microsoft).
