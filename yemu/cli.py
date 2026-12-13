@@ -671,6 +671,19 @@ def _check(label, ok, detail=""):
     return ok
 
 
+def cmd_cleanup(args, cfg):
+    from yemu.core import memory_forensics
+
+    days = None if args.all else args.older_than if args.older_than is not None else cfg["memory"]["cleanup_days"]
+    before = memory_forensics.dump_usage()
+    count, freed = memory_forensics.cleanup(days)
+    which = "all memory dumps" if days is None else f"memory dumps older than {days} days"
+    print(f"Deleted {count} of {before[0]} ({which}), {freed / 2**30:.1f} GB freed.")
+    mode = cfg["memory"]["cleanup"]
+    print(f"Automatic cleanup is {'on' if mode == 'auto' else 'off'} ([memory].cleanup = \"{mode}\").")
+    return 0
+
+
 def cmd_doctor(args, cfg):
     print(f"YEMU {__version__} on {platform.system()} {platform.release()} / Python {platform.python_version()}")
     print("\nCore (all platforms):")
@@ -960,6 +973,12 @@ def build_parser():
     p.set_defaults(func=cmd_config)
 
     sub.add_parser("doctor", help="check dependencies for this host").set_defaults(func=cmd_doctor)
+    p = sub.add_parser("cleanup", help="delete memory dumps kept or left on disk")
+    p.add_argument("what", nargs="?", choices=("dumps",), default="dumps")
+    when = p.add_mutually_exclusive_group()
+    when.add_argument("--all", action="store_true", help="every dump (default: older than [memory].cleanup_days)")
+    when.add_argument("--older-than", type=int, metavar="DAYS", help="dumps older than this many days")
+    p.set_defaults(func=cmd_cleanup)
     return parser
 
 

@@ -323,6 +323,8 @@ class Orchestrator:
             more = f" after {hops} redirect{'s' if hops != 1 else ''}" if hops > 0 else ""
             self._notify_ui(f"Sample fetched from {source_url['url']}{more}: {source_url['final_url']}")
         self._notify_ui(f"Starting analysis on {guest_os} (Snapshot: {snapshot_name})...")
+        if (old := await asyncio.to_thread(memory_forensics.auto_cleanup, self.config["memory"]))[0]:
+            self._notify_ui(f"Deleted {old[0]} memory dump(s) older than {self.config['memory']['cleanup_days']} days")
         if origin:
             self._notify_ui(f"Sample {origin['member']} unpacked from {origin['archive']}")
 

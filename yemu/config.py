@@ -160,6 +160,10 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # Linux guests: copy the sample's suspicious memory regions (executable and writable, or executable with no
         # file behind them) out at the end of the run, YARA-scan them, keep them in <data>/captures/<id>-dumps
         "process_dumps": True,
+        # kept dumps, and any an interrupted run left: "auto" deletes those older than cleanup_days (at start-up and
+        # before each analysis); "manual" leaves them until you delete them (Settings, or `yemu cleanup dumps`)
+        "cleanup": "auto",
+        "cleanup_days": 7,
         "symbols_index": "",  # banner -> ISF index for Linux kernels; empty: Abyss-W4tcher/volatility3-symbols
     },
     "suricata": {
@@ -321,6 +325,8 @@ volatility = ""             # the vol program; empty: this Python's volatility3 
 timeout = 900               # seconds for all of Volatility's checks
 keep_dump = false           # keep the dump (as big as the guest's RAM) in <data>/captures/<id>-memory
 process_dumps = true        # Linux: copy the sample's suspicious memory regions out and YARA-scan them
+cleanup = "auto"            # "auto": delete kept or left-over dumps older than cleanup_days; "manual": keep them
+cleanup_days = 7
 symbols_index = ""          # Linux kernel symbols index (banners_plain.json); empty: Abyss-W4tcher/volatility3-symbols
 
 [suricata]
@@ -396,6 +402,7 @@ CHOICES = {
     ("fakenet", "tls"): ("decrypt", "close", "hold"),
     ("fakenet", "unknown_ips"): ("ask", "answer", "fail"),
     ("analysis", "tracer"): ("auto", "ebpf", "strace"),
+    ("memory", "cleanup"): ("auto", "manual"),
 }
 FAKENET_RANGES = {
     "dns_ttl": (0, 86400),
@@ -428,6 +435,8 @@ def _validate(cfg, path):
             raise ConfigError(f"{path}: [{section}].{key} = {cfg[section][key]!r} is not one of {', '.join(choices)}")
     if not 0 <= cfg["analysis"]["screenshot_interval"] <= 3600 or not 0 <= cfg["analysis"]["max_screenshots"] <= 500:
         raise ConfigError(f"{path}: [analysis].screenshot_interval must be 0 to 3600, max_screenshots 0 to 500")
+    if not 1 <= cfg["memory"]["cleanup_days"] <= 365:
+        raise ConfigError(f"{path}: [memory].cleanup_days must be 1 to 365, got {cfg['memory']['cleanup_days']}")
     if not 1 <= cfg["analysis"]["parallel"] <= 16:
         raise ConfigError(f"{path}: [analysis].parallel must be 1 to 16, got {cfg['analysis']['parallel']}")
     if not all(isinstance(p, str) and p for p in cfg["analysis"]["archive_passwords"]):

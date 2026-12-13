@@ -90,6 +90,58 @@ def remove(folder):
         shutil.rmtree(folder, onerror=writable)  # onexc is 3.12+
 
 
+def dump_folders():
+    """The memory dump folders in <data>/captures: whole-memory dumps that were kept ([memory].keep_dump) or that an
+    interrupted run or an older YEMU left behind, and the regions copied out of the sample's processes (<id>-dumps;
+    the report keeps their hashes and YARA results)."""
+    root = paths.captures_dir()
+    if not root.is_dir():
+        return []
+    return sorted(p for pattern in ("*-memory", "*-dumps") for p in root.glob(pattern) if p.is_dir())
+
+
+def _usage(folder):
+    """(bytes, newest modification time) of a folder's files."""
+    size, newest = 0, folder.stat().st_mtime
+    for f in folder.rglob("*"):
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        if f.is_file():
+            size += st.st_size
+        newest = max(newest, st.st_mtime)
+    return size, newest
+
+
+def dump_usage():
+    """(count, bytes) of the memory dumps on disk."""
+    folders = dump_folders()
+    return len(folders), sum(_usage(f)[0] for f in folders)
+
+
+def cleanup(older_than_days=None, busy_seconds=600):
+    """Deletes memory dump folders older than the given days (None: all). A folder written to in the last
+    busy_seconds is skipped: a run may be writing or reading it. Returns (count, bytes) deleted."""
+    now, count, freed = time.time(), 0, 0
+    for folder in dump_folders():
+        size, newest = _usage(folder)
+        age = now - newest
+        if age < busy_seconds or (older_than_days is not None and age < older_than_days * 86400):
+            continue
+        remove(folder)
+        if not folder.exists():
+            count, freed = count + 1, freed + size
+    return count, freed
+
+
+def auto_cleanup(mcfg):
+    """[memory].cleanup = "auto": deletes the dumps older than [memory].cleanup_days. (0, 0) in manual mode."""
+    if mcfg.get("cleanup", "auto") != "auto":
+        return 0, 0
+    return cleanup(max(0, int(mcfg.get("cleanup_days", 7))))
+
+
 def volatility_command(mcfg):
     """How to start Volatility: [memory].volatility, then the bundled or installed volatility3, then `vol` on PATH."""
     configured = (mcfg.get("volatility") or "").strip()

@@ -111,6 +111,18 @@ class AppContext(QObject):
         if updates.app_check_due(self.config):
             self.check_app_update(silent=True)
         self.update_intel_if_due()
+        self.clean_up_dumps()
+
+    def clean_up_dumps(self):
+        """[memory].cleanup = "auto": delete memory dumps older than [memory].cleanup_days, off the UI thread."""
+        from yemu.core import memory_forensics
+
+        def done(result):
+            if result[0]:
+                self.log(f"Deleted {result[0]} memory dump(s) older than {self.config['memory']['cleanup_days']} "
+                         f"days ({result[1] / 2**30:.1f} GB)")  # fmt: skip
+
+        self.bridge.call_sync(memory_forensics.auto_cleanup, self.config["memory"], on_result=done)
 
     def update_intel_if_due(self):
         from yemu.core import threat_intel
