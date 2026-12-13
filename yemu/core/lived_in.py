@@ -63,16 +63,18 @@ LINUX_INSTALL = {
     "arch": "pacman -S --noconfirm --needed",
     "opensuse": "zypper --non-interactive install",
 }
-# sites a person might have open; visited once with the guest's browser while it still has internet
+# sites a person might have open; visited once with the guest's browser while it still has internet. None that
+# send a visitor on to a page for where they are (weather, maps, local news): that would put the host's location in
+# the guest's history
 SITES = (
     "https://www.wikipedia.org/",
     "https://www.bbc.com/news",
-    "https://www.weather.com/",
     "https://www.amazon.com/",
     "https://www.youtube.com/",
-    "https://www.linkedin.com/",
-    "https://www.reddit.com/",
-    "https://outlook.live.com/",
+    "https://github.com/",
+    "https://stackoverflow.com/questions",
+    "https://www.office.com/",
+    "https://www.nytimes.com/",
 )
 
 FIRST = ("Maria", "James", "Anna", "David", "Laura", "Thomas", "Sofia", "Daniel", "Emma", "Michael", "Julia", "Peter")
@@ -86,7 +88,8 @@ class Persona:
     first: str
     last: str
     company: str
-    hostname: str  # Linux only: Windows keeps the DESKTOP-XXXXXXX name Setup gave it
+    hostname: str  # Linux
+    computer_name: str  # Windows: Setup names it after the account (ANALYST-XXXXXXX); this looks like a new PC's
 
     @property
     def full_name(self):
@@ -97,8 +100,13 @@ def persona(vm_name):
     """The same owner for the same VM name, different ones across VMs."""
     h = hashlib.sha256(vm_name.encode()).digest()
     first = FIRST[h[0] % len(FIRST)]
+    letters = "".join("ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[b % 34] for b in h[4:11])
     return Persona(
-        first, LAST[h[1] % len(LAST)], COMPANY[h[2] % len(COMPANY)], f"{first.lower()}-{LAPTOP[h[3] % len(LAPTOP)]}"
+        first,
+        LAST[h[1] % len(LAST)],
+        COMPANY[h[2] % len(COMPANY)],
+        f"{first.lower()}-{LAPTOP[h[3] % len(LAPTOP)]}",
+        f"DESKTOP-{letters}",
     )
 
 
@@ -363,12 +371,12 @@ WINDOWS_BROWSE = r"""
 $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
 foreach ($u in $args) {
     Start-Process $edge -ArgumentList '--no-first-run', '--no-default-browser-check', $u
-    Start-Sleep 8
+    Start-Sleep 12
 }
-Start-Sleep 15
+Start-Sleep 20
 # closed, not killed, so Edge writes its history out
 Get-Process msedge -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }
-Start-Sleep 15
+Start-Sleep 20
 Stop-Process -Name msedge -Force -ErrorAction SilentlyContinue
 """
 
@@ -381,6 +389,9 @@ def windows_script(who, docs, staged):
         PRELUDE,
         "$ErrorActionPreference = 'Continue'",
         f"Set-LocalUser -Name {q(ANALYST)} -FullName {q(who.full_name)}",
+        # takes effect on the next boot, which is the one onto the isolated network
+        f"$name = {q(who.computer_name)}",
+        "if ($env:COMPUTERNAME -ne $name) { Rename-Computer -NewName $name -Force }",
         "$cv = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'",
         f"Set-ItemProperty $cv RegisteredOwner {q(who.full_name)}",
         f"Set-ItemProperty $cv RegisteredOrganization {q(who.company)}",
@@ -400,6 +411,7 @@ def windows_script(who, docs, staged):
             f"$k = Join-Path $recent {q(name + '.lnk')}; $l = $shell.CreateShortcut($k); "
             f"$l.TargetPath = {q(dest)}; $l.Save(); (Get-Item -LiteralPath $k).LastWriteTime = $t",
         ]
+    lines.append(f"Remove-Item -Recurse -Force -ErrorAction SilentlyContinue {q(STAGING['windows'])}")
     lines.append("'YEMU_FURNISHED'")
     return "\n".join(lines)
 

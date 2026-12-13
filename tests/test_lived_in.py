@@ -22,6 +22,8 @@ def test_each_vm_gets_its_own_steady_owner():
     assert a == lived_in.persona("win11-clean") and a != b
     assert re.fullmatch(r"[a-z]+-[a-z]+", a.hostname) and "clean" not in a.hostname
     assert a.full_name == f"{a.first} {a.last}"
+    assert re.fullmatch(r"DESKTOP-[A-Z0-9]{7}", a.computer_name) and a.computer_name != b.computer_name
+    assert not any(s in site for site in lived_in.SITES for s in ("weather", "maps", "local"))
 
 
 def test_presets_are_parsed_and_checked():
@@ -73,6 +75,8 @@ def test_the_windows_script_quotes_every_name():
     assert r"'C:\Users\analyst\Documents\O''Brien report.docx'" in script
     assert f"-FullName '{who.full_name}'" in script and "RegisteredOrganization" in script
     assert script.rstrip().endswith("'YEMU_FURNISHED'")
+    assert f"$name = '{who.computer_name}'" in script and "Rename-Computer -NewName $name" in script
+    assert r"Remove-Item -Recurse -Force -ErrorAction SilentlyContinue 'C:\yemu-tools\home'" in script
     powershell = shutil.which("powershell") or shutil.which("pwsh")
     if powershell:  # it parses, so a quoting slip can't turn into a different command
         check = (
