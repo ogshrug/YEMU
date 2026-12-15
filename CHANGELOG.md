@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: on the Analyze page, a finished run squashed the progress steps until they couldn't be read and hid **Show reads**, at the window's normal size. The steps are now in two columns, and the right side scrolls when it doesn't fit.
+- New screenshots in the README; most were from 0.9.23.
+
 ## 0.9.60 (2026-12-15)
 
 - Fixed: memory forensics could take a leftover process record without a name for a process hidden by a rootkit, which made a harmless Linux script malicious (+60). Such records are still listed in the report but no longer scored.
