@@ -797,11 +797,14 @@ def test_the_real_internet_is_confirmed_and_chosen_for_one_run(gui, tmp_path, mo
     assert "real servers" in asked.pop() and not ctx.analysis_running  # answered No
     answer = QtWidgets.QMessageBox.StandardButton.Yes
     page.start()
-    assert ctx.analysis_running and page.internet.currentData() == "" and not page.cut_btn.isHidden()
+    # while it runs, the page says what the sample has
+    assert ctx.analysis_running and not page.cut_btn.isHidden()
+    assert page.internet.currentData() == "tor" and not page.internet.isEnabled()
     assert pump(app, lambda: page.orch.internet is not None)
     page.cut_btn.click()
     assert pump(app, lambda: page.orch.internet.closed == "you stopped it")
     assert pump(app, lambda: not ctx.analysis_running, 60) and page.cut_btn.isHidden()
+    assert page.internet.currentData() == "" and page.internet.isEnabled()  # never kept for the next run
     report = win.pages["report"]
     report.load(page.last_analysis_id)
     assert pump(app, lambda: "REAL, through Tor" in report.meta["Internet"].text())

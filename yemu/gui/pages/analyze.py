@@ -639,7 +639,7 @@ class AnalyzePage(QWidget):
             "execution_wait": self.run_for.value(),
             "internet": exit_name or None,
         }
-        self.internet.setCurrentIndex(0)  # chosen for one run, never kept
+        self.internet.setEnabled(False)  # shows what this run has; back to the fake internet when it ends
         self.cut_btn.setVisible(bool(exit_name))
         self.cut_btn.setEnabled(True)
         archive, member, config = self.archive, self.member_combo.currentData(), self.ctx.config
@@ -805,6 +805,8 @@ class AnalyzePage(QWidget):
             self._show_session(True)
         elif msg.startswith(("Interactive session stopped", "Interactive session: the time is up")):
             self._show_session(False)
+        elif msg.startswith("Real internet: "):
+            self.cut_btn.hide()  # the sample has ended and is cut off
         for key, _, prefixes in STAGES:
             if msg.startswith(prefixes):
                 self._advance(key)
@@ -817,11 +819,17 @@ class AnalyzePage(QWidget):
         if severity == "CRITICAL" and self.current_stage and ("failed" in msg.lower() or "error" in msg.lower()):
             self.tracker.set_state(self.current_stage, "failed")
 
+    def _reset_internet(self):
+        """The real internet is chosen for one run, never kept."""
+        self.cut_btn.hide()
+        self.internet.setCurrentIndex(0)
+        self.internet.setEnabled(True)
+
     def _finished(self, analysis_id):
         self.ctx.analysis_running = False
         self.live.stop()
         self._show_session(False)
-        self.cut_btn.hide()
+        self._reset_internet()
         if self.current_stage and self.tracker.state(self.current_stage) == "active":
             self.tracker.set_state(self.current_stage, "warn" if self.stage_had_warning else "done")
         self.bar.setValue(len(STAGES))
@@ -837,7 +845,7 @@ class AnalyzePage(QWidget):
         self.ctx.analysis_running = False
         self.live.stop()
         self._show_session(False)
-        self.cut_btn.hide()
+        self._reset_internet()
         self.status.setText("Crashed")
         self.log.append_line(f"Analysis crashed: {error}", "CRITICAL")
         self._update_start()
