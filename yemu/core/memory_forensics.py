@@ -392,6 +392,12 @@ def _public(ip):
     return a.is_global
 
 
+def _hiding(summary):
+    """The hidden processes that count. The scan takes anything in memory shaped like a process record, so it also
+    finds leftovers; those have no name, and the report shows them without scoring them."""
+    return [h for h in summary["hidden"] if h["name"].strip()]
+
+
 def summarise(kind, raw, sample_pids):
     """The report's view: processes, hidden processes, injected code, sockets and hooks. sample_pids: the PIDs of
     the sample's process tree (from the trace), which decide what is scored."""
@@ -517,9 +523,9 @@ def findings(summary):
                     + " (injected or unpacked code).",
             "attack": ["T1055"],
         })  # fmt: skip
-    if summary["hidden"]:
-        found["memory_rootkit"] = found.get("memory_rootkit", 0) + len(summary["hidden"])
-        listing = ", ".join(f"{h['name']} ({h['pid']})" for h in summary["hidden"][:5])
+    if hidden := _hiding(summary):
+        found["memory_rootkit"] = found.get("memory_rootkit", 0) + len(hidden)
+        listing = ", ".join(f"{h['name']} ({h['pid']})" for h in hidden[:5])
         reasons.append(
             {
                 "kind": "memory",
@@ -542,8 +548,8 @@ def findings(summary):
 def describe(summary):
     """One line for the log."""
     parts = [f"{summary['process_count']} processes", f"{summary['socket_count']} sockets"]
-    if summary["hidden"]:
-        parts.append(f"{len(summary['hidden'])} hidden")
+    if hidden := _hiding(summary):
+        parts.append(f"{len(hidden)} hidden")
     if summary["injected"]:
         parts.append(f"{len(summary['injected'])} injected region(s)")
     if summary["hooks"]:
