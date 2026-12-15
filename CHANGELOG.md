@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.60 (2026-12-15)
 
 - Fixed: memory forensics could take a leftover process record without a name for a process hidden by a rootkit, which made a harmless Linux script malicious (+60). Such records are still listed in the report but no longer scored.
 
