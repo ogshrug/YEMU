@@ -12,6 +12,7 @@ ICON = str(ROOT / "yemu" / "gui" / "assets" / ("yemu.ico" if sys.platform == "wi
 datas = [
     (str(ROOT / "yemu" / "rules" / "default.yar"), "yemu/rules"),
     (str(ROOT / "yemu" / "guest" / "fakenet.py"), "yemu/guest"),
+    (str(ROOT / "yemu" / "guest" / "gateway.py"), "yemu/guest"),
     (str(ROOT / "yemu" / "guest" / "autounattend.xml"), "yemu/guest"),
     (str(ROOT / "yemu" / "guest" / "windows-debloat.ps1"), "yemu/guest"),
     (str(ROOT / "yemu" / "guest" / "interact.ps1"), "yemu/guest"),

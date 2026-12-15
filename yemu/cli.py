@@ -22,7 +22,8 @@ from pathlib import Path
 
 from yemu import __version__, paths
 from yemu import config as yemu_config
-from yemu.core import archives, lived_in
+from yemu.core import archives, lived_in, online
+from yemu.core.internet import EXITS
 from yemu.core.report_model import hop_text
 from yemu.core.vm_backend import BACKENDS, create_backend
 from yemu.core.vm_catalog import CATALOG
@@ -164,6 +165,10 @@ def cmd_analyze(args, cfg):
     if args.jobs > 1 and not backend.supports_clones:
         print(f"--jobs needs a backend that can clone VMs (qemu); {backend.name} runs one at a time.", file=sys.stderr)
         return 2
+    if args.internet:
+        if problem := online.problem(cfg, backend, args.internet):
+            print(f"No internet run: {problem}.", file=sys.stderr)
+            return 2
     many = len(args.sample) > 1
     try:
         fetched = _fetch_urls(args, cfg)
@@ -197,6 +202,7 @@ def cmd_analyze(args, cfg):
                     guest_os=args.vm or cfg["vm"]["default_vm"],
                     snapshot_name=args.snapshot or cfg["vm"]["default_snapshot"],
                     run_pcap=args.pcap,
+                    internet=args.internet,
                     execution_wait=args.wait,
                     origin=origin,
                     source_url=url_fetch.summary(fetched[sample]) if sample in fetched else None,
@@ -831,7 +837,7 @@ def cmd_doctor(args, cfg):
 
         _check("PySide6 (Qt)", True, PySide6.__version__)
     except Exception as e:
-        _check("PySide6 (Qt)", False, f"{type(e).__name__}: pip install \"yemu[gui]\"")
+        _check("PySide6 (Qt)", False, f"{type(e).__name__}: pip install PySide6")
 
     print("\nVM backend (qemu, works on Windows and Linux):")
     from yemu.core.qemu_backend import QemuBackend
@@ -923,6 +929,11 @@ def build_parser():
     p.add_argument("--vm", help="VM name (default from config)")
     p.add_argument("--snapshot", help="snapshot to revert to (default from config)")
     p.add_argument("--pcap", action="store_true", help="capture guest traffic")
+    p.add_argument(
+        "--internet",
+        choices=EXITS,
+        help="DANGER: let this sample reach the real internet through your Tor or proxy ([internet] in the config)",
+    )
     p.add_argument("--wait", type=int, metavar="SECONDS", help="most seconds the sample runs (default from config)")
     p.add_argument("--backend", choices=BACKENDS, help="override [vm].backend")
     p.add_argument("--json", action="store_true", help="print the analysis record as JSON")

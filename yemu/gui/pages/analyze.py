@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLineEdit,
+    QMessageBox,
     QProgressBar,
     QSpinBox,
     QSplitter,
@@ -21,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from yemu.core import archives, url_fetch
+from yemu.core import archives, online, url_fetch
 from yemu.core.orchestrator import ASK_CHOICES, ASK_TIMEOUT, Orchestrator
 from yemu.gui.live_panel import LivePanel
 from yemu.gui.vm_screen import VmScreen
@@ -254,6 +255,16 @@ class AnalyzePage(QWidget):
             "what it does, and what you start that opens it or a file it dropped, is scored. Run for sets how long "
             "the session lasts; Add time and Stop and report appear while it runs."
         )
+        self.internet = QComboBox()
+        self.internet.addItem("Fake internet (nothing leaves the VM)", "")
+        self.internet.addItem("Real internet through Tor", "tor")
+        self.internet.addItem("Real internet through my proxy", "proxy")
+        self.internet.setToolTip(
+            "For one run only: it goes back to the fake internet afterwards. The sample can then talk to its real "
+            "servers, through a second VM that can't reach this PC or your network. Web ports are allowed; you're "
+            "asked about most others. Set the Tor address and the proxy on the Fake internet page."
+        )
+        form.addRow("Internet", self.internet)
         ol.addWidget(self.pcap)
         ol.addWidget(self.interactive)
         self.backend_note = label("", "Muted", wrap=True)
@@ -310,6 +321,11 @@ class AnalyzePage(QWidget):
         sr.addWidget(self.add_time_btn)
         sr.addWidget(self.stop_btn)
         self.session_row.hide()
+        self.cut_btn = button("Stop internet", "stop", "Danger")
+        self.cut_btn.setToolTip("Close the sample's real connections now and refuse new ones. The run goes on.")
+        self.cut_btn.clicked.connect(self._cut_internet)
+        self.cut_btn.hide()
+        head.insertWidget(head.count() - 1, self.cut_btn)
         self.session_timer = QTimer(self)
         self.session_timer.setInterval(1000)
         self.session_timer.timeout.connect(self._tick_session)
@@ -594,6 +610,9 @@ class AnalyzePage(QWidget):
     def start(self):
         if self.ctx.analysis_running or not self.sample_path:
             return
+        exit_name = self.internet.currentData()
+        if exit_name and not self._confirm_internet(exit_name):
+            return
         self.ctx.analysis_running = True
         self.tracker.reset()
         self.bar.setValue(0)
@@ -618,7 +637,11 @@ class AnalyzePage(QWidget):
             "run_gui": self.interactive.isChecked(),
             "run_pcap": self.pcap.isChecked(),
             "execution_wait": self.run_for.value(),
+            "internet": exit_name or None,
         }
+        self.internet.setCurrentIndex(0)  # chosen for one run, never kept
+        self.cut_btn.setVisible(bool(exit_name))
+        self.cut_btn.setEnabled(True)
         archive, member, config = self.archive, self.member_combo.currentData(), self.ctx.config
         sample = self.sample_path
         if self.fetched and self.fetched["path"] == sample:
@@ -672,6 +695,30 @@ class AnalyzePage(QWidget):
         if self._reply:
             self._reply(choice)
         self._clear_question()
+
+    def _confirm_internet(self, exit_name):
+        if problem := online.problem(self.ctx.config, self.ctx.backend, exit_name):
+            MessageBox.warning(self, "YEMU", f"This run can't have the real internet: {problem}.")
+            return False
+        return (
+            MessageBox.question(
+                self,
+                "Give the sample the real internet?",
+                "The sample will reach its real servers. It can download more malware, send out anything that is in "
+                "the VM, and its operators can see that it ran. YEMU limits what it can do and hides your address "
+                f"behind {'Tor' if exit_name == 'tor' else 'your proxy'}, but it can't make this harmless.\n\n"
+                "Run it with the real internet?",
+            )
+            == QMessageBox.StandardButton.Yes
+        )
+
+    def _cut_internet(self):
+        async def cut():
+            if self.orch and self.orch.internet:
+                self.orch.internet.cut("you stopped it")
+
+        self.cut_btn.setEnabled(False)
+        self.ctx.bridge.call(cut())
 
     def _session(self):
         return self.orch.session if self.orch else None
@@ -774,6 +821,7 @@ class AnalyzePage(QWidget):
         self.ctx.analysis_running = False
         self.live.stop()
         self._show_session(False)
+        self.cut_btn.hide()
         if self.current_stage and self.tracker.state(self.current_stage) == "active":
             self.tracker.set_state(self.current_stage, "warn" if self.stage_had_warning else "done")
         self.bar.setValue(len(STAGES))
@@ -789,6 +837,7 @@ class AnalyzePage(QWidget):
         self.ctx.analysis_running = False
         self.live.stop()
         self._show_session(False)
+        self.cut_btn.hide()
         self.status.setText("Crashed")
         self.log.append_line(f"Analysis crashed: {error}", "CRITICAL")
         self._update_start()

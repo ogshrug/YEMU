@@ -252,7 +252,7 @@ async def test_whpx_windows_guest_is_restarted_after_it_reboots(monkeypatch):
     async def is_running(name):
         return next(running)
 
-    async def start_vm(name, display=False, capture=None):
+    async def start_vm(name, display=False, capture=None, cable=None):
         starts.append((name, capture))
         return True
 

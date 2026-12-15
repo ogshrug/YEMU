@@ -76,6 +76,10 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "capture_bytes": 64,  # bytes of each request body / raw TCP payload kept in the log
         "max_log_mb": 5,
     },
+    "internet": {  # the ways out an internet run can take; the run itself asks for one (yemu analyze --internet)
+        "tor_proxy": "socks5://127.0.0.1:9050",  # a Tor you run: the Tor service; Tor Browser listens on 9150
+        "proxy": "",  # socks5://host:port or http://host:port
+    },
     "analysis": {
         "execution_wait": 60,  # longest the sample runs; logs are collected as soon as everything it started exits
         "timeout": 900,  # hard limit for a whole analysis; the VM is powered off after it
@@ -262,6 +266,10 @@ max_log_mb = 5
 # [[fakenet.banners]]
 # port = 25
 # text = "220 mail.example ESMTP\r\n"
+
+[internet]                  # ways out for a run started with --internet; the sample then reaches the real internet
+tor_proxy = "socks5://127.0.0.1:9050"   # your own Tor (Tor Browser listens on 9150)
+proxy = ""                  # socks5://host:port or http://host:port
 
 [analysis]
 execution_wait = 60         # most seconds the sample runs; collection starts early once it exits
@@ -478,6 +486,8 @@ def _validate(cfg, path):
         raise ConfigError(f"{path}: [enrichment].virustotal_min_detections must be 1 to 100")
     if not 1 <= cfg["enrichment"]["timeout"] <= 120:
         raise ConfigError(f"{path}: [enrichment].timeout must be 1 to 120 seconds")
+    if problem := internet_problem(cfg["internet"]):
+        raise ConfigError(f"{path}: {problem}")
     u = cfg["url"]
     if not 0 <= u["max_redirects"] <= 30 or not 1 <= u["max_mb"] <= 2048 or not 1 <= u["timeout"] <= 300:
         raise ConfigError(f"{path}: [url].max_redirects must be 0 to 30, max_mb 1 to 2048, timeout 1 to 300")
@@ -512,6 +522,14 @@ def _guest_ip(value, allow_empty=False):
     except (ipaddress.AddressValueError, ValueError, TypeError):
         return False
     return not (ip.is_loopback or ip.is_unspecified or ip.is_multicast)
+
+
+def internet_problem(i):
+    """What is wrong with an [internet] table, or ""."""
+    for key in ("tor_proxy", "proxy"):
+        if problem := "needs a proxy, not direct" if i[key] == "direct" else proxy_problem(i[key]):
+            return f"[internet].{key}: {problem}"
+    return ""
 
 
 def fakenet_problem(f):
@@ -698,6 +716,9 @@ def redacted(cfg):
         out["url"]["proxy"] = redact_proxy(out["url"]["proxy"])
     if out.get("enrichment", {}).get("virustotal_key"):
         out["enrichment"]["virustotal_key"] = "***"
+    for key in ("tor_proxy", "proxy"):
+        if out.get("internet", {}).get(key):
+            out["internet"][key] = redact_proxy(out["internet"][key])
     if out.get("fakenet", {}).get("relay_proxy"):
         out["fakenet"]["relay_proxy"] = redact_proxy(out["fakenet"]["relay_proxy"])
     return out

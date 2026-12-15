@@ -116,6 +116,12 @@ class VMBackend(ABC):
 
     # True when a guest on this backend's NAT network can reach services on the host's loopback
     nat_reaches_host = False
+    # True when new_gateway() gives a gateway VM for internet runs (gateway_vm.GatewayVM)
+    supports_internet = False
+
+    def new_gateway(self):
+        raise NotImplementedError(f"{self.name} has no internet gateway")
+
     # True when start_vm(capture=path) records the guest's traffic on the host
     host_capture = False
 
@@ -125,9 +131,10 @@ class VMBackend(ABC):
 
     # --- lifecycle ---
     @abstractmethod
-    async def start_vm(self, vm_name, display=False, capture=None):
+    async def start_vm(self, vm_name, display=False, capture=None, cable=None):
         """display: show the VM's screen in a window, where the backend can open one itself.
-        capture: a host path to write the guest's network traffic to (pcap), on backends with host_capture."""
+        capture: a host path to write the guest's network traffic to (pcap), on backends with host_capture.
+        cable: the gateway VM to connect the guest's network card to, and to nothing else (supports_internet)."""
 
     @abstractmethod
     async def stop_vm(self, vm_name): ...
