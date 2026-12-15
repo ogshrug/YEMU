@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from yemu import config as yemu_config
+from yemu.core import vpn
 from yemu.gui.widgets import MessageBox, button, card, label, page_header, show_status
 
 BANNER_PRESETS = {
@@ -262,6 +263,13 @@ class FakenetPage(QWidget):
             field.setToolTip("For a run you start with the real internet, on the Analyze page. Tor must be running.")
         f.addRow("Internet runs: Tor", self.tor_proxy)
         f.addRow("Internet runs: proxy", self.exit_proxy)
+        self.exit_vpn = QComboBox()
+        self.exit_vpn.setEditable(True)
+        self.exit_vpn.setToolTip(
+            "For a run you start with the real internet: your VPN's network adapter. The list shows the ones that are "
+            "connected now. Every connection is tied to it, so nothing leaves the normal way if the VPN drops."
+        )
+        f.addRow("Internet runs: VPN", self.exit_vpn)
         tl.addLayout(f)
         tl.addStretch(1)
         grid.addWidget(t_card, 2, 0)
@@ -317,6 +325,12 @@ class FakenetPage(QWidget):
         self.answer_ip.setText(f["answer_ip"])
         self.tor_proxy.setText(self.ctx.config["internet"]["tor_proxy"])
         self.exit_proxy.setText(self.ctx.config["internet"]["proxy"])
+        self.exit_vpn.clear()
+        try:
+            self.exit_vpn.addItems([a.name for a in vpn.candidates()])
+        except OSError:
+            pass  # the name can still be typed
+        self.exit_vpn.setCurrentText(self.ctx.config["internet"]["vpn"])
         self.unknown.setCurrentIndex(max(0, self.unknown.findData(f["unknown_names"])))
         self.ttl.setValue(f["dns_ttl"])
         self.read_timeout.setValue(f["read_timeout"])
@@ -408,6 +422,7 @@ class FakenetPage(QWidget):
             **self.ctx.config["internet"],
             "tor_proxy": self.tor_proxy.text().strip(),
             "proxy": self.exit_proxy.text().strip(),
+            "vpn": self.exit_vpn.currentText().strip(),
         }
         problem = yemu_config.fakenet_problem(fcfg) or yemu_config.internet_problem(exits)
         if problem:

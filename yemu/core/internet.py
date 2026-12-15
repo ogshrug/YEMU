@@ -4,12 +4,13 @@ The real internet for one run: what the gateway VM (gateway_vm) asks for, and wh
 The analysis VM and the gateway have no way out. The host keeps connections open into the gateway; the gateway hands
 it one per DNS question or TCP connection, and everything is decided here, where nothing in either VM can reach:
 only public addresses, never mail, file sharing or remote desktop ports, limits on how much and how often, and only
-through the exit (Tor or a proxy). There is no path that uses the host's own address: an exit that stops working
-closes every connection, and nothing is dialled without it.
+through the exit (Tor, a proxy or a VPN's adapter). There is no path that uses the host's own address: an exit that
+stops working closes every connection, and nothing is dialled without it.
 """
 
 import asyncio
 import fnmatch
+import ipaddress
 import json
 import logging
 import re
@@ -17,9 +18,10 @@ import ssl
 import time
 from urllib.parse import quote, urlsplit
 
-from yemu.core.relay import dial, proxy_problem, redact_proxy, relayable
+from yemu.core import relay, vpn
+from yemu.core.relay import proxy_problem, redact_proxy, relayable
 
-EXITS = ("tor", "proxy")
+EXITS = ("tor", "proxy", "vpn")
 POOL_SIZE = 8  # idle connections kept open into the gateway
 DIAL_TIMEOUT = 30  # Tor builds a circuit first
 CHECK_EVERY, CHECK_TIMEOUT = 5, 10
@@ -38,6 +40,7 @@ MAX_QUESTIONS = 10  # ports the analyst is asked about in one run
 MAX_RECORDS = 2000
 RESOLVERS = ("1.1.1.1", "1.0.0.1")  # DNS over HTTPS, asked through the exit: the host's provider sees no lookups
 TOR_CHECK = "check.torproject.org"
+VPN_CHECK = "one.one.one.one"  # looked up to see that names work
 NAME = re.compile(r"(?=.{1,253}$)[A-Za-z0-9_]([A-Za-z0-9_-]{0,62})(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,62}))*")
 TYPE_A = 1
 
@@ -46,10 +49,19 @@ class ExitProblem(Exception):
     """The exit doesn't work, with a reason for the analyst."""
 
 
-def exit_proxy(icfg, name):
-    """The proxy URL of an exit ("tor" or "proxy"); ExitProblem when it isn't set up."""
+def way_out(icfg, name):
+    """What an exit dials through: the proxy's URL for "tor" and "proxy", the VPN's network adapter for "vpn".
+    ExitProblem when it isn't set up."""
     if name not in EXITS:
-        raise ExitProblem(f"unknown exit {name!r}: use {' or '.join(EXITS)}")
+        raise ExitProblem(f"unknown exit {name!r}: use {', '.join(EXITS)}")
+    if name == "vpn":
+        try:
+            if not icfg["vpn"]:
+                names = ", ".join(a.name for a in vpn.candidates()) or "none"
+                raise ExitProblem(f"set [internet].vpn to your VPN's network adapter first (connected now: {names})")
+            return vpn.find(icfg["vpn"])
+        except OSError as e:
+            raise ExitProblem(str(e)) from e
     url = icfg["tor_proxy"] if name == "tor" else icfg["proxy"]
     if not url:
         raise ExitProblem(f"set [internet].{'tor_proxy' if name == 'tor' else 'proxy'} first")
@@ -60,9 +72,24 @@ def exit_proxy(icfg, name):
     return url
 
 
-async def https_get(proxy, ip, host, path, accept="*/*", limit=1 << 16):
-    """The body of https://host/path from ip, through the proxy. The certificate is checked against host."""
-    reader, writer = await dial(proxy, ip, 443)
+async def dial(way, ip, port):
+    if isinstance(way, vpn.Adapter):
+        return await vpn.dial(way, ip, port)
+    return await relay.dial(way, ip, port)
+
+
+async def public_address(way):
+    """The address the internet sees, as Cloudflare reports it."""
+    body = await asyncio.wait_for(https_get(way, RESOLVERS[0], RESOLVERS[0], "/cdn-cgi/trace"), CHECK_TIMEOUT)
+    for line in body.decode("ascii", "replace").splitlines():
+        if line.startswith("ip="):
+            return str(ipaddress.ip_address(line[3:]))
+    raise OSError("no address in the answer")
+
+
+async def https_get(way, ip, host, path, accept="*/*", limit=1 << 16):
+    """The body of https://host/path from ip, through the exit. The certificate is checked against host."""
+    reader, writer = await dial(way, ip, 443)
     incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
     tls = ssl.create_default_context().wrap_bio(incoming, outgoing, server_hostname=host)
 
@@ -107,15 +134,13 @@ async def https_get(proxy, ip, host, path, accept="*/*", limit=1 << 16):
     return body
 
 
-async def resolve(proxy, name):
-    """(known, [public IPv4 addresses]) of a name, looked up through the proxy. An answer that points into a private
+async def resolve(way, name):
+    """(known, [public IPv4 addresses]) of a name, looked up through the exit. An answer that points into a private
     network is dropped: a name must not lead where an address may not."""
     error = None
     for server in RESOLVERS:
         try:
-            body = await https_get(
-                proxy, server, server, f"/dns-query?name={quote(name)}&type=A", "application/dns-json"
-            )
+            body = await https_get(way, server, server, f"/dns-query?name={quote(name)}&type=A", "application/dns-json")
             found = json.loads(body)
             answers = found.get("Answer") or []
             ips = [a.get("data") for a in answers if isinstance(a, dict) and a.get("type") == TYPE_A]
@@ -131,11 +156,11 @@ class Internet:
     """One run's way to the internet. notify(message, severity) reports progress; ask(text) -> bool asks the analyst
     about a port (None: nobody to ask, so refused)."""
 
-    def __init__(self, exit_name, proxy, port, token, notify=None, ask=None, refuse_names=()):
-        self.exit_name, self.proxy, self.port, self.token = exit_name, proxy, port, token
+    def __init__(self, exit_name, way, port, token, notify=None, ask=None, refuse_names=()):
+        self.exit_name, self.way, self.port, self.token = exit_name, way, port, token
         self.notify = notify or (lambda message, severity="INFO": None)
         self.ask, self.refuse_names = ask, refuse_names
-        self.shown = "Tor" if exit_name == "tor" else redact_proxy(proxy)
+        self.shown = {"tor": "Tor", "vpn": str(way)}.get(exit_name) or redact_proxy(way)
         self.records: list[dict] = []
         self.dropped = 0  # past MAX_RECORDS: counted, not kept
         self.opened = False  # refuses everything until open(): the guest's own boot traffic stays inside
@@ -157,22 +182,31 @@ class Internet:
 
     # --- the exit ---
     async def check_exit(self):
-        """Before the sample starts: the exit must work, and Tor must really be Tor. Raises ExitProblem."""
+        """Before the sample starts: the exit must work, Tor must really be Tor and a VPN must hide this computer's
+        address. Raises ExitProblem."""
         try:
-            known, ips = await asyncio.wait_for(resolve(self.proxy, TOR_CHECK), 90)
+            if self.exit_name == "vpn":
+                self.address = await vpn.check(self.way, public_address)
+                if not (await asyncio.wait_for(resolve(self.way, VPN_CHECK), DIAL_TIMEOUT))[1]:
+                    raise OSError("names can't be looked up through it")
+                return
+            known, ips = await asyncio.wait_for(resolve(self.way, TOR_CHECK), 90)
             if not known or not ips:
                 raise OSError("names can't be looked up through it")
             if self.exit_name == "tor":
-                body = await asyncio.wait_for(https_get(self.proxy, ips[0], TOR_CHECK, "/api/ip"), 60)
+                body = await asyncio.wait_for(https_get(self.way, ips[0], TOR_CHECK, "/api/ip"), 60)
                 found = json.loads(body)
                 if found.get("IsTor") is not True:
-                    raise ExitProblem(f"{self.proxy} is not a Tor proxy: the Tor Project says so")
+                    raise ExitProblem(f"{self.way} is not a Tor proxy: the Tor Project says so")
                 self.address = str(found.get("IP", ""))[:45]
         except (OSError, ValueError, AttributeError, asyncio.TimeoutError, asyncio.IncompleteReadError) as e:
             raise ExitProblem(f"{self.shown} does not work: {e or 'no answer in time'}") from e
 
     async def _exit_alive(self):
-        parts = urlsplit(self.proxy)
+        if self.exit_name == "vpn":
+            vpn.alive(self.way)
+            return
+        parts = urlsplit(self.way)
         reader, writer = await asyncio.open_connection(parts.hostname, parts.port)
         try:
             if parts.scheme != "http":  # a SOCKS greeting: more than an open port
@@ -310,7 +344,7 @@ class Internet:
         if name not in self._lookups:
             if len(self._lookups) >= MAX_NAMES_PER_MINUTE:
                 return None
-            answer = asyncio.ensure_future(asyncio.wait_for(resolve(self.proxy, name), DIAL_TIMEOUT))
+            answer = asyncio.ensure_future(asyncio.wait_for(resolve(self.way, name), DIAL_TIMEOUT))
             answer.add_done_callback(lambda f: f.cancelled() or f.exception())  # whoever waits reports it
             self._lookups[name] = (now, answer)
         return self._lookups[name][1]
@@ -364,7 +398,7 @@ class Internet:
                 record["result"] = "refused: the internet was cut"
                 return
             try:
-                up_reader, up_writer = await asyncio.wait_for(dial(self.proxy, ip, port), DIAL_TIMEOUT)
+                up_reader, up_writer = await asyncio.wait_for(dial(self.way, ip, port), DIAL_TIMEOUT)
             except (OSError, ValueError, asyncio.TimeoutError, asyncio.IncompleteReadError) as e:
                 record["result"] = f"failed: {e or 'timed out'}"
                 return

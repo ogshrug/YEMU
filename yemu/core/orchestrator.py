@@ -269,7 +269,7 @@ class _Run:
         self.attempts: list[dict] = []  # Windows: connection attempts seen by the firewall audit
         self.relay = None  # Windows on QEMU with [fakenet].relay_proxy: the host side of the real-internet relay
         self.relay_task = None
-        self.internet_exit = None  # "tor" or "proxy": this run gets the real internet through it (online.py)
+        self.internet_exit = None  # "tor", "proxy" or "vpn": this run gets the real internet through it (online.py)
         self.gateway = self.internet = self.internet_task = None
         self.asked_hint = False
         self.clock_skew = 0.0  # seconds the guest's clock is ahead of the host's; its own log times are moved back
@@ -328,7 +328,7 @@ class Orchestrator:
     ):
         """execution_wait: the most seconds this sample runs; default [analysis].execution_wait.
         origin: the archive the sample was taken out of ({archive, sha256, member, kind}), shown in the report.
-        internet: "tor" or "proxy" lets this sample reach the real internet through it (online.py)."""
+        internet: "tor", "proxy" or "vpn" lets this sample reach the real internet through it (online.py)."""
         acfg = self.config["analysis"]
         run = _Run(sample_path, guest_os, snapshot_name, run_gui, run_pcap)
         run.submitted = asyncio.get_running_loop().time()

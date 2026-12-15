@@ -7,7 +7,7 @@ serve the gateway while the sample runs, and put what went out into the report. 
 import asyncio
 import logging
 
-from yemu.core.internet import ExitProblem, Internet, exit_proxy
+from yemu.core.internet import ExitProblem, Internet, way_out
 
 START_TIME = 300  # the gateway's boot and the exit check, on top of [analysis].timeout
 PORT_TIMEOUT = 60
@@ -22,7 +22,7 @@ def problem(config, backend, exit_name):
     if not backend.supports_internet:
         return f"internet runs need the QEMU backend, not {backend.name}"
     try:
-        exit_proxy(config["internet"], exit_name)
+        way_out(config["internet"], exit_name)
     except ExitProblem as e:
         return str(e)
     return ""
@@ -34,7 +34,7 @@ async def start(orch, run):
         return
     if why := problem(orch.config, orch.vm_manager, run.internet_exit):
         raise ExitProblem(why)
-    proxy = exit_proxy(orch.config["internet"], run.internet_exit)
+    way = way_out(orch.config["internet"], run.internet_exit)
 
     async def ask(where):
         if not orch.ask:
@@ -49,7 +49,7 @@ async def start(orch, run):
 
     run.gateway = orch.vm_manager.new_gateway()
     orch.internet = run.internet = net = Internet(
-        run.internet_exit, proxy, 0, run.gateway.token, orch._notify_ui, ask, orch.config["internet"]["refuse_names"]
+        run.internet_exit, way, 0, run.gateway.token, orch._notify_ui, ask, orch.config["internet"]["refuse_names"]
     )
     orch._notify_ui(f"Checking {net.shown} before the sample gets the real internet...")
     await net.check_exit()
