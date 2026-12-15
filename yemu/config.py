@@ -44,7 +44,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "bin_dir": "",  # folder with qemu-system-x86_64 / qemu-img; empty = PATH + usual dirs
         "accel": "auto",  # auto | whpx | kvm | hvf | tcg
         "extra_args": [],
-        "disguise": True,  # report a real PC's firmware, board and disk instead of QEMU's names
+        "disguise": True,  # report a real PC's firmware, board, disk and CPU instead of QEMU's names
         "memory_snapshots": True,  # KVM/TCG: snapshot the running guest, so runs start it in seconds, not a boot
     },
     "network": {
@@ -79,7 +79,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "analysis": {
         "execution_wait": 60,  # longest the sample runs; logs are collected as soon as everything it started exits
         "timeout": 900,  # hard limit for a whole analysis; the VM is powered off after it
-        "simulate_user": True,  # move the mouse while the sample runs (samples that wait for a user)
+        "simulate_user": True,  # move and click the mouse while the sample runs (samples that wait for a user)
         # open an email's attachments, follow the links in it and its documents, open what they download, and click
         # through installer and security dialogs (Windows), as the person a sample is aimed at would
         "interactivity": True,
@@ -227,7 +227,7 @@ furnish = true              # new VMs get an owner, documents, recent files and 
 bin_dir = ""                # e.g. 'C:\Program Files\qemu'; empty = PATH + usual install dirs
 accel = "auto"              # auto | whpx | kvm | hvf | tcg
 extra_args = []
-disguise = true             # the guest sees a real PC's firmware, board and disk names, not QEMU's
+disguise = true             # the guest sees a real PC's firmware, board, disk and CPU names, not QEMU's
 memory_snapshots = true     # KVM/TCG: the snapshot keeps the running guest's RAM, so a run starts without a boot
 
 [network]
@@ -266,7 +266,7 @@ max_log_mb = 5
 [analysis]
 execution_wait = 60         # most seconds the sample runs; collection starts early once it exits
 timeout = 900               # seconds; the VM is powered off when it expires
-simulate_user = true        # move the mouse while the sample runs; some samples wait for a user
+simulate_user = true        # move and click the mouse while the sample runs; some samples wait for a user
 interactivity = true        # open attachments, follow links, open downloads, click through dialogs (Windows)
 screenshot_interval = 5     # seconds between screenshots of the guest while the sample runs; 0 = none
 max_screenshots = 30        # per analysis, plus one when the sample exits

@@ -604,6 +604,10 @@ class MockVMManager(VMBackend):
         self.pointer = (x, y)
         return True
 
+    async def click_pointer(self, vm_name, double=False):
+        self.clicks = getattr(self, "clicks", []) + [(getattr(self, "pointer", None), double)]
+        return True
+
     async def dump_memory(self, vm_name, path):
         # an ELF header and nothing else: enough for the pipeline, which tests run with Volatility stubbed out
         with open(path, "wb") as f:
