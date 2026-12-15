@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.57 (2026-12-15)
 
 - Windows guests on WHPX are harder to tell from a real PC: with `[qemu].disguise` on (the default), the processor reports the host's own vendor and model name instead of `QEMU Virtual CPU`, and the hypervisor bit is off.
 - The simulated user (`[analysis].simulate_user`) now also clicks and double-clicks now and then, only in the middle of the screen, on the QEMU backend. With lived-in guests, pafish 0.6 detects a Windows 11 guest with 5 checks, down from 9.
