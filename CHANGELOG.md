@@ -3,6 +3,8 @@
 ## Unreleased
 
 - The real internet for one run: `yemu analyze --internet tor` (or `proxy`), or **Internet** on the Analyze page, lets a sample reach its real servers through your own Tor or proxy (`[internet]` in the config; QEMU backend). The analysis VM is cabled to a throwaway gateway VM that has no way out, and YEMU on the host makes each connection after checking it: public addresses only, ports 80 and 443 (the app asks about most others; mail, file sharing and remote desktop are always refused), limits on requests, addresses and data, and a kill switch that closes everything when the exit stops working. Off by default, asked for each run, and never through your own address.
+- Fixed: a Windows sample that downloaded a file with `curl -o`, `bitsadmin` or `certutil` was also reported as having run it, which added points to its score.
+- Fixed: on Windows guests, YEMU's own `icacls` command was reported as something the sample ran.
 - Fixed: the real-internet relay for Windows guests accepted multicast addresses as public ones. It now takes public IPv4 addresses only.
 - Docs: the README said a VM that can reach the network only gets a warning; the run has long been stopped instead.
 

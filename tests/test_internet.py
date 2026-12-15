@@ -392,3 +392,21 @@ def test_folders_of_dead_gateways_are_deleted_once_old(tmp_path, monkeypatch):
             os.utime(tmp_path / name, (1, 1))
     assert gateway_vm.sweep() == 1
     assert sorted(p.name for p in tmp_path.iterdir()) == ["other-old", "yemu-gw-new"]
+
+
+@pytest.mark.asyncio
+async def test_the_guest_systems_own_traffic_is_refused_and_not_counted(monkeypatch):
+    async with World(monkeypatch) as w:
+        w.net.refuse_names = ["*.Update.microsoft.com"]
+
+        async def ask(name, kind=1):
+            return (await w.gw.ask_host({"op": "dns", "name": name, "type": kind}))[2]
+
+        for _ in range(3):
+            assert await ask("slscr.update.Microsoft.com") == {"found": False, "ips": []}
+        assert (await ask("site.example"))["ips"] == [SITE]
+        assert await ask("site.example", 28) == await ask("7.0.2.10.in-addr.arpa", 12) == {"found": True, "ips": []}
+        await ask("site.example", 16)  # TXT, which tunnels use, stays in the report
+        assert [(r["name"], r["result"].split(":")[0]) for r in w.net.records] == [
+            ("slscr.update.Microsoft.com", "refused"), ("site.example", "resolved"), ("site.example", "not answered"),
+        ] and len(w.net._lookups) == 1  # fmt: skip

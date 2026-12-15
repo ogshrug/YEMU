@@ -404,7 +404,11 @@ class FakenetPage(QWidget):
         except ValueError as e:
             MessageBox.warning(self, "YEMU", str(e))
             return
-        exits = {"tor_proxy": self.tor_proxy.text().strip(), "proxy": self.exit_proxy.text().strip()}
+        exits = {
+            **self.ctx.config["internet"],
+            "tor_proxy": self.tor_proxy.text().strip(),
+            "proxy": self.exit_proxy.text().strip(),
+        }
         problem = yemu_config.fakenet_problem(fcfg) or yemu_config.internet_problem(exits)
         if problem:
             MessageBox.warning(self, "YEMU", f"Not saved: {problem}.")

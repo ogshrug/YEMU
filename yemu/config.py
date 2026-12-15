@@ -79,6 +79,30 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "internet": {  # the ways out an internet run can take; the run itself asks for one (yemu analyze --internet)
         "tor_proxy": "socks5://127.0.0.1:9050",  # a Tor you run: the Tor service; Tor Browser listens on 9150
         "proxy": "",  # socks5://host:port or http://host:port
+        # names that get no answer: the guest system's own updates and telemetry, which would use up the run's limits.
+        # Connectivity checks and certificate lists aren't here, because samples depend on them
+        "refuse_names": [
+            "*.dsp.mp.microsoft.com",
+            "*.dsx.mp.microsoft.com",
+            "*.delivery.mp.microsoft.com",
+            "*.update.microsoft.com",
+            "edge.microsoft.com",
+            "*.edge.microsoft.com",
+            "storeedge.microsoft.com",
+            "edge-consumer-static.azureedge.net",
+            "config.edge.skype.com",
+            "client.wns.windows.com",
+            "*.events.data.microsoft.com",
+            "settings-win.data.microsoft.com",
+            "ecs.office.com",
+            "officeclient.microsoft.com",
+            "odc.officeapps.live.com",
+            "*.ubuntu.com",
+            "*.snapcraft.io",
+            "*.fedoraproject.org",
+            "*.opensuse.org",
+            "*.archlinux.org",
+        ],
     },
     "analysis": {
         "execution_wait": 60,  # longest the sample runs; logs are collected as soon as everything it started exits
@@ -270,6 +294,8 @@ max_log_mb = 5
 [internet]                  # ways out for a run started with --internet; the sample then reaches the real internet
 tor_proxy = "socks5://127.0.0.1:9050"   # your own Tor (Tor Browser listens on 9150)
 proxy = ""                  # socks5://host:port or http://host:port
+# refuse_names = ["*.delivery.mp.microsoft.com"]   # names that get no answer; default: the guest system's own updates
+#                           # and telemetry (Windows Update, Edge, apt, snap). [] looks up everything
 
 [analysis]
 execution_wait = 60         # most seconds the sample runs; collection starts early once it exits
@@ -529,6 +555,8 @@ def internet_problem(i):
     for key in ("tor_proxy", "proxy"):
         if problem := "needs a proxy, not direct" if i[key] == "direct" else proxy_problem(i[key]):
             return f"[internet].{key}: {problem}"
+    if not isinstance(i["refuse_names"], list) or not all(isinstance(n, str) and n for n in i["refuse_names"]):
+        return "[internet].refuse_names must be a list of names"
     return ""
 
 

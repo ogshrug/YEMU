@@ -9,6 +9,7 @@ closes every connection, and nothing is dialled without it.
 """
 
 import asyncio
+import fnmatch
 import json
 import logging
 import re
@@ -28,6 +29,7 @@ BLOCKED_PORTS = (23, 25, 135, 137, 138, 139, 445, 465, 587, 2323, 3389, *range(5
 MAX_OPEN = 10  # more wait for one to close
 MAX_NEW_PER_MINUTE = 60
 MAX_NAMES_PER_MINUTE = 120  # different names; more are refused, not a reason to cut: guests look up a lot themselves
+SILENT_TYPES = (12, 28, 65)  # PTR, AAAA and HTTPS: asked beside every A record, or by the tools that watch the run
 NAME_TTL = 60  # seconds an answer is used again without asking
 MAX_ADDRESSES = 30
 MAX_OUT, MAX_IN = 20 << 20, 200 << 20
@@ -129,10 +131,10 @@ class Internet:
     """One run's way to the internet. notify(message, severity) reports progress; ask(text) -> bool asks the analyst
     about a port (None: nobody to ask, so refused)."""
 
-    def __init__(self, exit_name, proxy, port, token, notify=None, ask=None):
+    def __init__(self, exit_name, proxy, port, token, notify=None, ask=None, refuse_names=()):
         self.exit_name, self.proxy, self.port, self.token = exit_name, proxy, port, token
         self.notify = notify or (lambda message, severity="INFO": None)
-        self.ask = ask
+        self.ask, self.refuse_names = ask, refuse_names
         self.shown = "Tor" if exit_name == "tor" else redact_proxy(proxy)
         self.records: list[dict] = []
         self.dropped = 0  # past MAX_RECORDS: counted, not kept
@@ -144,6 +146,7 @@ class Internet:
         self.names: dict[str, str] = {}  # address -> the last name that led to it
         self._addresses: set[str] = set()
         self._recent: list[float] = []
+        self._own: set[str] = set()  # refused names already in the records
         self._lookups: dict[str, tuple[float, asyncio.Future]] = {}  # name -> when, its answer
         self._decided: dict[tuple[str, int], asyncio.Future] = {}
         self._open = asyncio.Semaphore(MAX_OPEN)
@@ -268,11 +271,20 @@ class Internet:
 
     async def _dns(self, writer, request):
         name = str(request.get("name", ""))[:254].rstrip(".")
+        kind, own = request.get("type"), any(fnmatch.fnmatchcase(name.lower(), p.lower()) for p in self.refuse_names)
+        if not self.closed and (kind in SILENT_TYPES or (own and name.lower() in self._own)):
+            await self._answer(writer, {"found": not own, "ips": []})  # not worth a line in the report
+            return
         record = self._record(kind="dns", name=name)
         if self.closed or not NAME.fullmatch(name):
             record["result"] = "refused: " + ("the internet was cut" if self.closed else "not a host name")
             return
-        if request.get("type") != TYPE_A:
+        if own:
+            self._own.add(name.lower())
+            record["result"] = "refused: the guest system's own traffic"
+            await self._answer(writer, {"found": False, "ips": []})
+            return
+        if kind != TYPE_A:
             record["result"] = "not answered: only A records are looked up"
             await self._answer(writer, {"found": True, "ips": []})
             return
