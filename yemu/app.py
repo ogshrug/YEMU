@@ -8,8 +8,7 @@ def main(argv=None):
         from yemu.gui.app import main as qt_main
     except ImportError as e:
         print(
-            f"The YEMU desktop app needs PySide6 ({e}). Install it with:  pip install \"yemu[gui]\"  "
-            "(or pip install PySide6)",
+            f"The YEMU desktop app needs PySide6 ({e}). Install it with:  pip install PySide6",
             file=sys.stderr,
         )
         return 1

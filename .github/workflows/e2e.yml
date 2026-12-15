@@ -75,6 +75,9 @@ jobs:
           done
       - name: Draw the VM's screen
         run: $RUN ".venv/bin/python tests/e2e/screen.py ${{ matrix.backend }} e2e"
+      - name: Isolation of internet runs
+        if: matrix.backend == 'qemu'
+        run: $RUN ".venv/bin/python tests/e2e/internet.py e2e"
       - name: Delete the VM
         if: always()
         run: $RUN ".venv/bin/yemu vm delete e2e --yes --backend ${{ matrix.backend }}" || true

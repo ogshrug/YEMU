@@ -258,7 +258,8 @@ def analyse(events, kind="", fake_ips=()):
                     downloaded.add(low)
             if executes:
                 # the program itself, or a file it was given (rundll32 x.dll,Entry; regsvr32 x.dll; wscript x.vbs)
-                ran = {low, *WIN_PATH.findall(cmdline.lower())}
+                named = WIN_PATH.findall(cmdline.lower())
+                ran = {low, *(named[:-1] if _fetches(low, cmdline) else named)}  # the last is where a download goes
                 if ran & downloaded:
                     chain("download_exec", f"Downloaded {min(ran & downloaded)} and ran it")
                 if ran & hidden:

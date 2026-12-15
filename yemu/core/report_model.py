@@ -58,6 +58,8 @@ def describe_event(event_type, det):
             return where
         if det.get("action") == "relay":  # an address the analyst let through to the real internet
             where = f"{det.get('dst_ip', '?')}:{det.get('dst_port', '?')}"
+            if det.get("name"):
+                where = f"{det['name']} ({where})"
             if det.get("result", "relayed") != "relayed":
                 return f"real internet {where} ({det['result']})"
             return f"real internet {where}: {det.get('bytes_out', 0)} bytes out, {det.get('bytes_in', 0)} in"
@@ -115,6 +117,18 @@ def archive_text(archive):
     return f"{archive.get('member', '?')} from {archive.get('archive', '?')} ({archive.get('kind', 'archive')}{sha})"
 
 
+def internet_text(net):
+    """One line for a run that had the real internet (internet.py), else ""."""
+    if not net:
+        return ""
+    out = f"REAL, through {net.get('via', '?')}"
+    if net.get("exit_address"):
+        out += f" (seen as {net['exit_address']})"
+    out += f": {net.get('connections', 0)} connections, {net.get('refused', 0)} requests refused"
+    out += f", {net.get('bytes_out', 0):,} bytes sent, {net.get('bytes_in', 0):,} received"
+    return out + (f". Cut: {net['cut']}" if net.get("cut") else "")
+
+
 def url_text(url):
     """One line for a sample fetched from a URL: where it was asked for and where the file came from."""
     if not url:
@@ -142,9 +156,11 @@ def hop_text(hop):
     return ", ".join(parts)
 
 
-def static_rows(static, archive=None, url=None):
+def static_rows(static, archive=None, url=None, internet=None):
     """(label, value) rows describing the file, for the report page and the PDF."""
     rows = []
+    if internet:
+        rows.append(("Internet", internet_text(internet)))
     if url:
         rows.append(("Fetched from", url_text(url)))
         rows += [(f"Step {i}", hop_text(hop)) for i, hop in enumerate(url.get("chain") or [], 1)]
@@ -272,6 +288,8 @@ def build_report(details, events):
         # the archive the sample was taken out of: {archive, sha256, member, kind}
         "archive": (scoring.get("findings") or {}).get("archive") or {},
         "url": (scoring.get("findings") or {}).get("url") or {},
+        # the real internet, when the run had it: {exit, via, exit_address, connections, refused, bytes_*, cut}
+        "internet": (scoring.get("findings") or {}).get("internet") or {},
         # the guest's screen while the sample ran: [{path (a PNG), t (seconds after it started)}]
         "screenshots": screenshots.frames(details.get("id") or 0, (scoring.get("findings") or {}).get("screenshots")),
         # capa: {"capabilities": [{name, namespace, attack, mbc, matches}], "techniques": [...], "total", "version"}

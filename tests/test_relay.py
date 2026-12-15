@@ -3,6 +3,7 @@ import importlib.util
 
 import pytest
 
+from yemu.core import relay as relay_module
 from yemu.core.orchestrator import FAKENET_SCRIPT, Orchestrator
 from yemu.core.relay import Relay, proxy_problem, relayable
 
@@ -19,7 +20,9 @@ def test_proxy_settings_and_public_only():
     assert proxy_problem("socks5://127.0.0.1:9050") is None and proxy_problem("http://u:p@proxy:3128") is None
     assert proxy_problem("ftp://x:1") and proxy_problem("socks5://host")
     assert relayable("45.33.32.156")
-    assert not any(relayable(ip) for ip in ("127.0.0.1", "10.0.2.2", "192.168.1.1", "169.254.1.1", "nonsense"))
+    assert not any(
+        relayable(ip) for ip in ("127.0.0.1", "10.0.2.2", "192.168.1.1", "169.254.1.1", "224.0.0.1", "nonsense")
+    )
     with pytest.raises(ValueError):
         Relay(1, "direct").allow("127.0.0.1", 80)  # never the host's own or private addresses
 
@@ -46,7 +49,9 @@ async def _socks5_proxy(reader, writer):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("through_socks", [False, True])
-async def test_an_approved_connection_reaches_the_real_server_and_others_are_refused(tmp_path, through_socks):
+async def test_an_approved_connection_reaches_the_real_server_and_others_are_refused(
+    tmp_path, through_socks, monkeypatch
+):
     fn = _fakenet()
     fn.LOG = str(tmp_path / "fakenet.log")
 
@@ -69,12 +74,12 @@ async def test_an_approved_connection_reaches_the_real_server_and_others_are_ref
     task = asyncio.create_task(relay.run())
     # the relay dials the address the sample asked for; loopback stands in for a public one here
     relay.allowed.add(("127.0.0.1", sample_port))
-    original = relay._dial
+    original = relay_module.dial
 
-    async def dial(ip, port):  # the sample's destination is the fake listener; the real server is elsewhere
-        return await original("127.0.0.1", real_port)
+    async def dial(through, ip, port):  # the sample's destination is the fake listener; the real server is elsewhere
+        return await original(through, "127.0.0.1", real_port)
 
-    relay._dial = dial
+    monkeypatch.setattr(relay_module, "dial", dial)
     try:
         reader, writer = await asyncio.open_connection("127.0.0.1", sample_port)
         writer.write(b"beacon")

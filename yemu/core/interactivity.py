@@ -205,7 +205,10 @@ async def start_windows(orch, run):
     try:
         await w.ps(
             f"New-Item -ItemType Directory -Force {q(it.stages)}, {q(it.tools)} | Out-Null; "
-            f"icacls {q(it.stages)} /grant {users} | Out-Null; icacls {q(it.tools)} /grant {users} | Out-Null"
+            # the folder by its name alone: a command line with the sample's path counts as the sample's (procmon.py)
+            f"Push-Location -LiteralPath {q(it.stages.rsplit(chr(92), 1)[0])}; "
+            f"icacls {q(it.stages.rsplit(chr(92), 1)[1])} /grant {users} | Out-Null; Pop-Location; "
+            f"icacls {q(it.tools)} /grant {users} | Out-Null"
         )
         for entry in it.plan["files"]:
             guest = rf"{it.stages}\{entry['name']}"

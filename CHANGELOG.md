@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The real internet for one run: `yemu analyze --internet tor` (or `proxy`), or **Internet** on the Analyze page, lets a sample reach its real servers through your own Tor or proxy (`[internet]` in the config; QEMU backend). The analysis VM is cabled to a throwaway gateway VM that has no way out, and YEMU on the host makes each connection after checking it: public addresses only, ports 80 and 443 (the app asks about most others; mail, file sharing and remote desktop are always refused), limits on requests, addresses and data, and a kill switch that closes everything when the exit stops working. Off by default, asked for each run, and never through your own address.
+- Fixed: a Windows sample that downloaded a file with `curl -o`, `bitsadmin` or `certutil` was also reported as having run it, which added points to its score.
+- Fixed: on Windows guests, YEMU's own `icacls` command was reported as something the sample ran.
+- Fixed: the real-internet relay for Windows guests accepted multicast addresses as public ones. It now takes public IPv4 addresses only.
+- Docs: the README said a VM that can reach the network only gets a warning; the run has long been stopped instead.
+
 ## 0.9.58 (2026-12-15)
 
 - Interactive sessions show the VM's screen inside the YEMU window, beside the live panels: click into it to use the guest (Linux or Windows), with a Ctrl+Alt+Del button. It's YEMU's own small VNC client (raw and CopyRect only, every rectangle bounds-checked, no clipboard or file transfer), so nothing new to install. QEMU's VNC server is now on a unix socket (Linux) or behind mutual TLS with certificates made for each start (Windows), where it used to accept any local connection; new libvirt VMs get a VNC display with no listener, which libvirt connects YEMU to. **Console** on the VMs page opens the same screen for a VM running without a window. On Windows hosts outside VNC viewers can no longer connect. An outside viewer is still used when the backend has no VNC display.

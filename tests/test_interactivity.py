@@ -300,3 +300,28 @@ def test_parsing_imports_nothing_after_the_lockdown(tmp_path):
     )
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True).stdout
     assert json.loads(out.strip().splitlines()[-1]) == []
+
+
+@pytest.mark.asyncio
+async def test_yemus_own_command_does_not_name_the_sample(monkeypatch):
+    """Procmon takes every process whose command line has the sample's path for the sample's."""
+    commands = []
+
+    class Stop(Exception):
+        pass
+
+    class Windows:
+        async def ps(self, script):
+            commands.append(script)
+            raise Stop
+
+    run = type("Run", (), {"interaction": None, "interaction_folder": None, "windows": Windows()})()
+    run.guest_sample, run.workdir = r"C:\yemu-1\a.bat", r"C:\yemu-1"
+    orch = type("Orch", (), {"vm_manager": None, "_notify_ui": lambda *a: None})()
+    monkeypatch.setattr(interactivity, "enabled", lambda *a: True)
+    try:
+        await interactivity.start_windows(orch, run)
+    except Stop:
+        pass
+    grants = [c for c in commands[0].split(";") if "icacls" in c]
+    assert len(grants) == 2 and not any(run.guest_sample in c for c in grants)

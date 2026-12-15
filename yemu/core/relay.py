@@ -50,11 +50,13 @@ def redact_proxy(url):
 
 
 def relayable(ip):
-    """Only public addresses: the relay must never become a way into the host or its network."""
+    """Only public IPv4 addresses (the guests have no IPv6): the relay must never become a way into the host or its
+    network. Python calls multicast addresses global."""
     try:
-        return ipaddress.ip_address(ip).is_global
+        address = ipaddress.IPv4Address(ip)
     except ValueError:
         return False
+    return address.is_global and not (address.is_multicast or address.is_reserved)
 
 
 async def _pipe(src, dst):
@@ -107,6 +109,23 @@ async def _http_connect(reader, writer, ip, port, user, password):
         raise OSError(f"the HTTP proxy answered {head.splitlines()[0].decode(errors='replace')}")
 
 
+async def dial(proxy, ip, port):
+    """A connection to ip:port through the proxy ("direct": the host's own network). ip must be an address: a name
+    would be looked up by the proxy, after the caller checked it."""
+    if proxy == "direct":
+        return await asyncio.open_connection(ip, port)
+    parts = urlsplit(proxy)
+    user, password = unquote(parts.username or ""), unquote(parts.password or "")
+    reader, writer = await asyncio.open_connection(parts.hostname, parts.port)
+    try:
+        handshake = _http_connect if parts.scheme == "http" else _socks5
+        await handshake(reader, writer, ip, port, user, password)
+    except BaseException:
+        writer.close()
+        raise
+    return reader, writer
+
+
 class Relay:
     def __init__(self, port, proxy, notify=None):
         self.port, self.proxy = port, proxy
@@ -152,20 +171,6 @@ class Relay:
             self.tasks.add(task)
             task.add_done_callback(self.tasks.discard)
 
-    async def _dial(self, ip, port):
-        if self.proxy == "direct":
-            return await asyncio.open_connection(ip, port)
-        parts = urlsplit(self.proxy)
-        user, password = unquote(parts.username or ""), unquote(parts.password or "")
-        reader, writer = await asyncio.open_connection(parts.hostname, parts.port)
-        try:
-            handshake = _http_connect if parts.scheme == "http" else _socks5
-            await handshake(reader, writer, ip, port, user, password)
-        except BaseException:
-            writer.close()
-            raise
-        return reader, writer
-
     async def _serve(self, reader, writer, line):
         ip, _, port_text = line.decode(errors="replace").strip().rpartition(":")
         port = int(port_text) if port_text.isdigit() else 0
@@ -179,7 +184,7 @@ class Relay:
             writer.close()
             return
         try:
-            up_reader, up_writer = await asyncio.wait_for(self._dial(ip, port), DIAL_TIMEOUT)
+            up_reader, up_writer = await asyncio.wait_for(dial(self.proxy, ip, port), DIAL_TIMEOUT)
         except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ValueError) as e:
             record["result"] = f"failed: {e or 'timed out'}"
             self.notify(f"Real internet: could not reach {ip}:{port} ({record['result'][8:]})", "WARN")

@@ -211,6 +211,7 @@ class QemuBackend(VMBackend):
     name = "qemu"
     nat_reaches_host = True  # slirp NAT maps 10.0.2.2 to the host's 127.0.0.1
     host_capture = True
+    supports_internet = True
 
     def __init__(self, ui_callback=None, config=None):
         super().__init__(ui_callback=ui_callback)
@@ -424,7 +425,10 @@ class QemuBackend(VMBackend):
             )
             # only VMs made since 0.9.14 have one: a guest's network config may be tied to the old address
             mac = f",mac={vm['mac']}" if vm.get("mac") else ""
-            cmd += ["-netdev", f"user,id=n0{restrict}{relay}", "-device", f"{nic},netdev=n0{mac}"]
+            netdev = f"user,id=n0{restrict}{relay}"
+            if state.get("cable"):  # an internet run: the only thing at the other end is the gateway VM
+                netdev = f"stream,id=n0,server=off,addr.type=unix,addr.path={state['cable'].replace(',', ',,')}"
+            cmd += ["-netdev", netdev, "-device", f"{nic},netdev=n0{mac}"]
             if state.get("capture"):
                 cmd += ["-object", f"filter-dump,id=cap0,netdev=n0,file={state['capture'].replace(',', ',,')}"]
         else:
@@ -491,6 +495,11 @@ class QemuBackend(VMBackend):
             self.logger.error(f"Failed to list snapshots for {vm_name}: {e}")
             return []
 
+    def new_gateway(self):
+        from yemu.core.gateway_vm import GatewayVM
+
+        return GatewayVM(self)
+
     async def vm_state(self, vm_name):
         return "running" if await self.is_running(vm_name) else "stopped"
 
@@ -511,12 +520,18 @@ class QemuBackend(VMBackend):
         return []
 
     # --- lifecycle ---
-    async def start_vm(self, vm_name, display=False, capture=None):
+    async def start_vm(self, vm_name, display=False, capture=None, cable=None):
+        """cable: the gateway VM's socket (gateway_vm); the VM's network card then leads there and nowhere else."""
         vm = self._require(vm_name)
         if await self.is_running(vm_name):
             return True
         vm_dir = self._vm_dir(vm_name)
-        state: dict[str, Any] = {"display": bool(display), "vnc_display": _free_vnc_display(), "capture": capture}
+        state: dict[str, Any] = {
+            "display": bool(display),
+            "vnc_display": _free_vnc_display(),
+            "capture": capture,
+            "cable": cable,
+        }
         if UNIX_SOCKETS:
             # mkdtemp: mode 0700, and a short path (unix socket paths max out near 100 bytes)
             state["socket_dir"] = sock = tempfile.mkdtemp(prefix="yemu-")
@@ -529,6 +544,8 @@ class QemuBackend(VMBackend):
         # a restart after the guest rebooted keeps the relay's port: the run's relay is already listening for it
         state["relay_port"] = self._keep_relay.pop(vm_name, None) or _free_port()
         loadvm = self._loadvm.pop(vm_name, None)
+        if loadvm and cable:  # its memory was saved on the other network; the disk is the same snapshot
+            loadvm = None
         if loadvm:
             state["loadvm"] = loadvm
         self._resumed.discard(vm_name)
@@ -765,7 +782,9 @@ class QemuBackend(VMBackend):
                         capture = f"{base}.part{len(capture_parts(base)) + 1}"
                     if state.get("relay_port"):
                         self._keep_relay[vm_name] = state["relay_port"]
-                    if await self.start_vm(vm_name, display=state.get("display", False), capture=capture):
+                    if await self.start_vm(
+                        vm_name, display=state.get("display", False), capture=capture, cable=state.get("cable")
+                    ):
                         state = self._run_state(vm_name) or state
                         continue
                 self.logger.warning(f"VM {vm_name} is not running")

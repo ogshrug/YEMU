@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from yemu.core import process_graph, similarity
-from yemu.core.report_model import archive_text, build_report, static_rows, url_text
+from yemu.core.report_model import archive_text, build_report, internet_text, static_rows, url_text
 from yemu.gui import theme
 from yemu.gui.graph_view import ProcessGraphView
 from yemu.gui.widgets import (
@@ -309,11 +309,12 @@ class ReportPage(QWidget):
         meta.setVerticalSpacing(4)
         self.meta = {}
         self.meta_names = {}
-        for i, key in enumerate(("SHA-256", "MD5", "Size", "Started", "Finished", "Fetched from", "Unpacked from")):
+        where = ("Fetched from", "Unpacked from", "Internet")  # shown when the run has them
+        for i, key in enumerate(("SHA-256", "MD5", "Size", "Started", "Finished", *where)):
             self.meta_names[key] = label(key, "Muted")
             meta.addWidget(self.meta_names[key], i, 0)
             # where the sample came from can be a long URL or path: cut in the middle, in full in the tooltip
-            val = PathLabel("") if key in ("Fetched from", "Unpacked from") else label("", selectable=True)
+            val = PathLabel("") if key in where else label("", selectable=True)
             if key in ("SHA-256", "MD5"):
                 val.setProperty("mono", True)
                 # a clipped hash is worse than a wider page: never shrink below the text
@@ -615,6 +616,10 @@ class ReportPage(QWidget):
         self.meta["Fetched from"].set_path(fetched)
         for widget in (self.meta["Fetched from"], self.meta_names["Fetched from"]):
             widget.setVisible(bool(fetched))
+        online = internet_text(r.get("internet"))
+        self.meta["Internet"].set_path(online)
+        for widget in (self.meta["Internet"], self.meta_names["Internet"]):
+            widget.setVisible(bool(online))
         from_archive = archive_text(r.get("archive"))
         self.meta["Unpacked from"].set_path(from_archive)
         for widget in (self.meta["Unpacked from"], self.meta_names["Unpacked from"]):

@@ -769,3 +769,42 @@ def test_console_draws_the_screen_of_a_vm_without_a_window(gui, monkeypatch):
     assert pump(app, lambda: "closed" in page.screen_dialog.screen_view.message)
     assert opened == ["mock-ubuntu"] and "mock-ubuntu" in page.screen_dialog.windowTitle()
     page.screen_dialog.close()
+
+
+def test_the_real_internet_is_confirmed_and_chosen_for_one_run(gui, tmp_path, monkeypatch):
+    from yemu.core.internet import Internet
+
+    app, ctx, win = gui
+    page, asked = win.pages["analyze"], []
+    answer = QtWidgets.QMessageBox.StandardButton.No
+    monkeypatch.setattr(widgets.MessageBox, "question", lambda *a: asked.append(a[2]) or answer)
+    monkeypatch.setattr(widgets.MessageBox, "warning", lambda *a: asked.append(a[2]))
+
+    async def fine(self):
+        pass
+
+    monkeypatch.setattr(Internet, "check_exit", fine)
+    sample = tmp_path / "a.sh"
+    sample.write_text("#!/bin/sh\n", encoding="utf-8")
+    page.set_sample(str(sample))
+    page.run_for.setValue(5)
+    assert page.internet.currentData() == ""  # the fake internet unless chosen
+    page.internet.setCurrentIndex(page.internet.findData("proxy"))
+    page.start()
+    assert "set [internet].proxy first" in asked.pop() and not ctx.analysis_running
+    page.internet.setCurrentIndex(page.internet.findData("tor"))
+    page.start()
+    assert "real servers" in asked.pop() and not ctx.analysis_running  # answered No
+    answer = QtWidgets.QMessageBox.StandardButton.Yes
+    page.start()
+    # while it runs, the page says what the sample has
+    assert ctx.analysis_running and not page.cut_btn.isHidden()
+    assert page.internet.currentData() == "tor" and not page.internet.isEnabled()
+    assert pump(app, lambda: page.orch.internet is not None)
+    page.cut_btn.click()
+    assert pump(app, lambda: page.orch.internet.closed == "you stopped it")
+    assert pump(app, lambda: not ctx.analysis_running, 60) and page.cut_btn.isHidden()
+    assert page.internet.currentData() == "" and page.internet.isEnabled()  # never kept for the next run
+    report = win.pages["report"]
+    report.load(page.last_analysis_id)
+    assert pump(app, lambda: "REAL, through Tor" in report.meta["Internet"].text())

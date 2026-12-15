@@ -29,6 +29,7 @@ from yemu.core import (
     live,
     lived_in,
     memory_forensics,
+    online,
     process_dumps,
     reboot,
     screenshots,
@@ -268,6 +269,8 @@ class _Run:
         self.attempts: list[dict] = []  # Windows: connection attempts seen by the firewall audit
         self.relay = None  # Windows on QEMU with [fakenet].relay_proxy: the host side of the real-internet relay
         self.relay_task = None
+        self.internet_exit = None  # "tor" or "proxy": this run gets the real internet through it (online.py)
+        self.gateway = self.internet = self.internet_task = None
         self.asked_hint = False
         self.clock_skew = 0.0  # seconds the guest's clock is ahead of the host's; its own log times are moved back
         self.guest_env = ""  # extra environment for the sample on a Linux guest: its locale (lived_in.apply_locale)
@@ -290,6 +293,7 @@ class Orchestrator:
         "text" and "choices" (keys of ASK_CHOICES); without it, questions get [fakenet].unknown_ips' answer."""
         self.ask = ask
         self.session = None  # the interactive session, once it has started
+        self.internet = None  # an internet run's Internet (internet.py): cut() ends its access
         self.show_screen = None  # the app's own VM screen: async (vm_name) -> True when it's drawing it
         self.db = db
         self.config = config or yemu_config.load()
@@ -320,14 +324,17 @@ class Orchestrator:
         execution_wait=None,
         origin=None,
         source_url=None,
+        internet=None,
     ):
         """execution_wait: the most seconds this sample runs; default [analysis].execution_wait.
-        origin: the archive the sample was taken out of ({archive, sha256, member, kind}), shown in the report."""
+        origin: the archive the sample was taken out of ({archive, sha256, member, kind}), shown in the report.
+        internet: "tor" or "proxy" lets this sample reach the real internet through it (online.py)."""
         acfg = self.config["analysis"]
         run = _Run(sample_path, guest_os, snapshot_name, run_gui, run_pcap)
         run.submitted = asyncio.get_running_loop().time()
         run.execution_wait = int(execution_wait or acfg["execution_wait"])
         run.origin = origin
+        run.internet_exit = internet
         run.source_url = source_url
         if source_url:
             hops = len(source_url.get("chain", [])) - 1
@@ -389,7 +396,6 @@ class Orchestrator:
             lock.close()
 
     async def _run(self, run):
-        acfg = self.config["analysis"]
         await self._static_scan(run)
         if not await self._create_records(run):
             return None
@@ -398,11 +404,11 @@ class Orchestrator:
         try:
             try:
                 run.pipeline_started = asyncio.get_running_loop().time()
-                await asyncio.wait_for(self._pipeline(run), timeout=acfg["timeout"] + reboot.extra_time(self, run))
+                await asyncio.wait_for(self._pipeline(run), timeout=self._time_limit(run))
                 if run.keep_vm:
                     status = "manual"
             except asyncio.TimeoutError:
-                status, error = "timeout", f"Analysis exceeded {acfg['timeout']}s ([analysis].timeout)"
+                status, error = "timeout", f"Analysis exceeded {self._time_limit(run)}s ([analysis].timeout)"
                 self._notify_ui(error, "CRITICAL")
             except AnalysisAborted as e:
                 status, error = "failed", str(e)
@@ -428,6 +434,7 @@ class Orchestrator:
                     await self.vm_manager.stop_vm(run.guest_os)
                 except Exception as stop_err:
                     self._notify_ui(f"Failed to stop VM: {stop_err}", "CRITICAL")
+                await online.stop(run)
                 if run.memory_task and not self.config["memory"]["keep_dump"]:
                     # QEMU on Windows holds the dump open until its process is gone, a moment after it stops
                     folder = paths.captures_dir() / f"{run.analysis_id}-memory"
@@ -539,6 +546,9 @@ class Orchestrator:
             self._notify_ui(f"Failed to initialize analysis in database: {e}", "CRITICAL")
             return False
 
+    def _time_limit(self, run):
+        return self.config["analysis"]["timeout"] + reboot.extra_time(self, run) + online.extra_time(run)
+
     async def _pipeline(self, run):
         await self._prepare_vm(run)
         login = None
@@ -557,6 +567,7 @@ class Orchestrator:
                 await self._start_fakenet(run)
             await self.bus.publish(run.analysis_id, [("process", 0.1, "INFO", {"msg": "Execution started"})])
             await interactivity.plan(self, run)
+            online.open_up(run)
             await run.windows.execute(start_sample=not run.run_gui and interactivity.launches_sample(run))
             await interactivity.start_windows(self, run)
             live.start(self, run)
@@ -573,6 +584,7 @@ class Orchestrator:
                 for task in (watcher, run.relay_task, user, screens):
                     if task:
                         task.cancel()
+                await online.close(self, run)
             await interactivity.stop(self, run)
             await self._screenshot(run, final=True)
             await self._dump_memory(run)
@@ -626,6 +638,7 @@ class Orchestrator:
             for task in (user, screens):
                 if task:
                     task.cancel()
+            await online.close(self, run)
         await interactivity.stop(self, run)
         await self._screenshot(run, final=True)
         # after the wait, so unpacked or injected code is in memory; long-lived processes are what's left
@@ -683,6 +696,12 @@ class Orchestrator:
                 raise AnalysisAborted(f"{where}. Set [network].allow_internet = true to run samples online.")
             self._notify_ui(f"WARNING: {where}. Samples may contact live infrastructure.", "CRITICAL")
 
+        try:
+            await online.start(self, run)
+        except (online.ExitProblem, RuntimeError) as e:
+            raise AnalysisAborted(f"No internet for this run, so the sample was not started: {e}") from e
+        cable = {"cable": run.gateway.cable} if run.gateway else {}
+
         self._notify_ui(f"Reverting VM to snapshot {run.snapshot}...")
         try:
             await vm.revert_to_snapshot(run.guest_os, snapshot_name=run.snapshot)
@@ -695,7 +714,7 @@ class Orchestrator:
             # captured by QEMU on the host side of the NIC, where nothing in the guest can stop or edit it
             run.host_pcap = str(paths.captures_dir() / f"{run.analysis_id}.pcap")
         display = run.run_gui and not self.show_screen  # no window of QEMU's own when the app draws the screen
-        if not await vm.start_vm(run.guest_os, display=display, capture=run.host_pcap):
+        if not await vm.start_vm(run.guest_os, display=display, capture=run.host_pcap, **cable):
             raise AnalysisAborted("Failed to start VM.")
 
         self._notify_ui("Waiting for guest agent...")
@@ -724,7 +743,7 @@ class Orchestrator:
             await vm.stop_vm(run.guest_os)
             if not await vm.inject_file(run.guest_os, run.sample_path, run.guest_sample):
                 raise AnalysisAborted("Failed to copy the sample into the VM.")
-            await vm.start_vm(run.guest_os)
+            await vm.start_vm(run.guest_os, **cable)
             if not await vm.wait_for_guest_agent(run.guest_os, timeout=self.config["vm"]["agent_timeout"]):
                 raise AnalysisAborted("The guest agent did not come back after offline injection.")
         guest_hash = (await self._cmd(run, f"sha256sum {q(run.guest_sample)} 2>/dev/null")).split()[:1]
@@ -740,6 +759,7 @@ class Orchestrator:
             await self._start_fakenet(run)
         await self._disk_manifest(run)
         await self._start_tracer(run)
+        online.open_up(run)
         started = f"Execution started (traced with {self._tracer_name(run)})"
         await self.bus.publish(run.analysis_id, [("process", 0.1, "INFO", {"msg": started})])
         live.start(self, run)
@@ -874,6 +894,8 @@ class Orchestrator:
         await self._cmd(run, f"pkill -KILL -f -- {running}")
 
     async def _start_fakenet(self, run):
+        if run.internet:  # the real one answers
+            return
         if (
             not run.windows
             and (await self._cmd(run, "command -v python3 >/dev/null && command -v nft >/dev/null && echo ok")).strip()
@@ -1645,6 +1667,7 @@ class Orchestrator:
                 fake_ips=fake_ips(self.config["fakenet"]),
             )
             static_info.add_findings(findings, run.static_info)
+            online.add_findings(findings, run)
             if run.origin:
                 findings["archive"] = run.origin
             if run.source_url:

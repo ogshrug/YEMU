@@ -254,6 +254,14 @@ class FakenetPage(QWidget):
             "internet through this proxy (a VPN's SOCKS proxy, Tor...). Empty: never. Windows guests on QEMU."
         )
         f.addRow("Real internet via", self.relay_proxy)
+        self.tor_proxy = QLineEdit()
+        self.tor_proxy.setPlaceholderText("socks5://127.0.0.1:9050 (Tor Browser: 9150)")
+        self.exit_proxy = QLineEdit()
+        self.exit_proxy.setPlaceholderText("socks5://host:port or http://host:port")
+        for field in (self.tor_proxy, self.exit_proxy):
+            field.setToolTip("For a run you start with the real internet, on the Analyze page. Tor must be running.")
+        f.addRow("Internet runs: Tor", self.tor_proxy)
+        f.addRow("Internet runs: proxy", self.exit_proxy)
         tl.addLayout(f)
         tl.addStretch(1)
         grid.addWidget(t_card, 2, 0)
@@ -307,6 +315,8 @@ class FakenetPage(QWidget):
         f = fcfg or self.ctx.config["fakenet"]
         self.enabled.setChecked(self.ctx.config["network"]["fake_internet"] if enabled is None else enabled)
         self.answer_ip.setText(f["answer_ip"])
+        self.tor_proxy.setText(self.ctx.config["internet"]["tor_proxy"])
+        self.exit_proxy.setText(self.ctx.config["internet"]["proxy"])
         self.unknown.setCurrentIndex(max(0, self.unknown.findData(f["unknown_names"])))
         self.ttl.setValue(f["dns_ttl"])
         self.read_timeout.setValue(f["read_timeout"])
@@ -394,12 +404,18 @@ class FakenetPage(QWidget):
         except ValueError as e:
             MessageBox.warning(self, "YEMU", str(e))
             return
-        problem = yemu_config.fakenet_problem(fcfg)
+        exits = {
+            **self.ctx.config["internet"],
+            "tor_proxy": self.tor_proxy.text().strip(),
+            "proxy": self.exit_proxy.text().strip(),
+        }
+        problem = yemu_config.fakenet_problem(fcfg) or yemu_config.internet_problem(exits)
         if problem:
             MessageBox.warning(self, "YEMU", f"Not saved: {problem}.")
             return
         c = copy.deepcopy(self.ctx.config)
         c["fakenet"] = fcfg
+        c["internet"] = exits
         c["network"]["fake_internet"] = self.enabled.isChecked()
         path = yemu_config.save(c)
         self.ctx.reload_config()

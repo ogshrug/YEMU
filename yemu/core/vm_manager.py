@@ -287,7 +287,9 @@ class VMManager(VMBackend):
             self.logger.error(f"Failed to create snapshot: {e}")
             return False
 
-    async def start_vm(self, vm_name, display=False, capture=None):
+    async def start_vm(self, vm_name, display=False, capture=None, cable=None):
+        if cable:
+            raise RuntimeError("libvirt VMs can't be connected to the internet gateway")
         self.logger.info(f"Starting VM: {vm_name}")
         dom = self._get_domain(vm_name)
         if not dom:
@@ -619,10 +621,28 @@ def _libvirt_screenshot(dom, conn, path, limit=64 << 20):
         f.write(screenshots.ppm_to_png(bytes(data)) if data[:2] == b"P6" else bytes(data))
 
 
+class MockGateway:
+    """Stands in for gateway_vm.GatewayVM: no VM, and nothing to connect to."""
+
+    def __init__(self):
+        self.token, self.port, self.cable, self.up = "0" * 64, 9, "mock-cable", False
+
+    async def start(self):
+        self.up = True
+
+    async def stop(self):
+        self.up = False
+
+
 class MockVMManager(VMBackend):
     """Canned responses so the UI, CLI and tests run without virtualization."""
 
     name = "mock"
+    supports_internet = True
+
+    def new_gateway(self):
+        self.gateway = MockGateway()
+        return self.gateway
 
     def list_vms(self):
         return ["mock-ubuntu", "mock-windows"]
@@ -675,7 +695,8 @@ class MockVMManager(VMBackend):
     async def create_snapshot(self, vm_name, snapshot_name="clean-baseline", description="Clean state"):
         return True
 
-    async def start_vm(self, vm_name, display=False, capture=None):
+    async def start_vm(self, vm_name, display=False, capture=None, cable=None):
+        self.cable = cable
         return True
 
     async def wait_for_guest_agent(self, vm_name, timeout=300):

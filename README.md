@@ -48,6 +48,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | eBPF syscall tracer (bpftrace program, and its records as strace logs) | `yemu/guest/trace.bt`, `yemu/core/ebpf_trace.py` |
 | PCAP → IP and domain IOCs (scapy) | `yemu/core/network_capture.py` |
 | Fake internet in the guest (DNS, HTTP, TLS, banners), and the real-internet relay on the host | `yemu/guest/fakenet.py`, `yemu/core/relay.py` |
+| The real internet for one run, through Tor or a proxy and a gateway VM with no way out of its own | `yemu/core/internet.py`, `yemu/core/gateway_vm.py`, `yemu/guest/gateway.py` |
 | Threat intelligence (abuse.ch lists, matched locally) and online hash lookups | `yemu/core/threat_intel.py`, `yemu/core/enrichment.py` |
 | Locked-down parser process for everything the sample controls | `yemu/core/isolate.py` |
 | Zip and 7z samples: listing, passwords and unpacking one file (in the locked-down process) | `yemu/core/archives.py` |
@@ -143,7 +144,7 @@ At the end of the run, before anything else runs in the guest, YEMU writes the g
 
 How it runs:
 
-- Volatility 3 comes with YEMU: the installer and the Windows and Linux bundles include it, and `pip install yemu` installs it. `[memory].volatility` can point at another `vol` program instead. Volatility has its own license (the [Volatility Software License](https://www.volatilityfoundation.org/license/vsl-v1.0)); see NOTICE. `yemu doctor` shows which one is used.
+- Volatility 3 comes with YEMU: the installer and the Windows and Linux bundles include it, and installing YEMU with pip installs it too. `[memory].volatility` can point at another `vol` program instead. Volatility has its own license (the [Volatility Software License](https://www.volatilityfoundation.org/license/vsl-v1.0)); see NOTICE. `yemu doctor` shows which one is used.
 - The dump is as big as the guest's RAM (3 GB for the catalog's Ubuntu VM: about 10 s to write). It goes to `<data>/captures/<id>-memory/` and is deleted once read, unless `[memory].keep_dump = true`. YEMU checks there's room first.
 - Dumps you keep, any an interrupted run left, and the [process dumps](#process-dumps) (up to 64 MB a run) are deleted automatically once they're older than `[memory].cleanup_days` (7 by default; the report keeps the process dumps' hashes and YARA results), when the app starts and before each analysis. In **Settings → Memory dumps**, one button switches that between automatic and manual (`[memory].cleanup = "auto"` or `"manual"`); the card also shows how much space dumps take and has **Delete all dumps now**. From the command line: `yemu cleanup` (older than `cleanup_days`), `yemu cleanup --older-than 3` or `yemu cleanup --all`. A dump written in the last 10 minutes is never touched, since a run may be using it.
 - Volatility runs on the host while the run collects its logs, one check at a time in a separate process with the parser worker's limits (memory, CPU, Low integrity on Windows; on Linux no network). The whole set takes about 2 minutes for a 3 GB Linux dump and 3 to 4 for the Windows 11 VM's 6 GB; `[memory].timeout` (default 900 s) caps it.
@@ -308,6 +309,7 @@ yemu config           # shows the effective settings
 | `[qemu]` | `bin_dir` (where QEMU is installed, if not on PATH), `accel` (`auto`/`whpx`/`kvm`/`hvf`/`tcg`), `extra_args`, `disguise` (default `true`: the guest sees an ordinary PC's firmware, board, disk and (Windows guests on WHPX) processor names instead of QEMU's; see [Anti-evasion](#anti-evasion)) |
 | `[network]` | `name`, `allow_internet` (lets samples run on a libvirt NAT network; QEMU's NAT is always refused), `fake_internet` (default `true`: every DNS name resolves to `203.0.113.1` and every TCP connection is answered inside the guest, so the report shows the domains, HTTP requests, TLS server names and raw connections the sample tried; needs `python3` and `nft` in the guest) |
 | `[fakenet]` | What the fake internet answers; the desktop app's **Fake internet** page edits all of it. `answer_ip` and `unknown_names` (`fake`, or `nxdomain` so only listed names resolve), `dns_ttl`, `[[fakenet.dns_overrides]]` (`name` with wildcards, `ip`; an empty `ip` answers NXDOMAIN), `tcp_ports` (empty = every port), the default HTTP response (`http_status`, `http_content_type`, `http_headers`, `http_body`) and `[[fakenet.http_rules]]` (`host`/`path` wildcards, `status`, `content_type`, `body`; first match wins), `tls` (`decrypt`, the default: answer HTTPS with a certificate the guest trusts and log the request, see [HTTPS decryption](#https-decryption); `close`; or `hold`), `[[fakenet.banners]]` (`port`, `text` sent on connect, for SMTP/FTP-style protocols), `read_timeout`, `capture_bytes` (request payload kept in the log) and `max_log_mb`. Connections to any answer address count as the sample reaching out. Windows guests also have `unknown_ips` (a connection to a hard-coded address: `ask` in the desktop app, `answer` with the fake internet, or `fail`) and `relay_proxy` (`socks5://host:port`, `http://host:port` or `direct`: when set, the question also offers to send that one connection to the real internet through it; qemu backend only) |
+| `[internet]` | The exits for [a run with the real internet](#real-internet-for-one-run): `tor_proxy` (your Tor's SOCKS address) and `proxy` (`socks5://host:port` or `http://host:port`). `direct` is refused. Setting them gives no sample the internet: each run asks for it |
 | `[analysis]` | `execution_wait` (most seconds a sample runs; logs are collected as soon as it exits; per sample with `yemu analyze --wait` or the Analyze page's **Run for**), `simulate_user` (default `true`: move and click the guest's mouse while the sample runs), `interactivity` (default `true`: open an email's attachments, follow links and open downloads, click through dialogs; see [Automated interactivity](#automated-interactivity)), `screenshot_interval` (default 5 seconds; 0 turns [screenshots](#screenshots) off) and `max_screenshots` (default 30), `timeout`, `parallel` (default 1: analyses of one VM at a time; see [Parallel analyses](#parallel-analyses)), `max_sample_mb`, `max_events`, `max_pcap_mb`, `disk_diff` (default `true`: compare the guest's files before and after the run; see [Disk changes](#disk-changes)), `isolate_parsers` (default `true`: the sample, guest logs and captures are parsed in a separate locked-down process; see the [threat model](docs/threat-model.md)), `parser_timeout` and `parser_memory_mb` (its limits), `run_as_root` (default `false`: samples run as the unprivileged `analyst`), `windows_defender` and `windows_defender_scan` (Windows guests: Defender's real-time protection, and whether it may scan the sample; both `false`, also on the Settings page and as `yemu analyze --defender on --defender-scan on`), `archive_passwords` (tried in order on a password-protected zip or 7z sample; default `infected`, `malware`, `virus`; see [Archives](#archives)), `guest_timezone` and `guest_locale` (the guest's time zone, an IANA name such as `Europe/Berlin`, and locale, such as `de-DE`, for every run; empty keeps the VM's own; per run with `yemu analyze --timezone --locale`), `reboot` and `reboot_wait` (Windows guests: restart Windows once after the sample's wait and watch `reboot_wait` seconds more, default 120; see [Restarting Windows](#restarting-windows)) |
 | `[scoring]` | score weights and verdict thresholds |
 | `[rules]` | `sources` (one `[[rules.sources]]` table per rule set, see [YARA rules](#yara-rules)), `auto_update`, `update_interval_days`, `max_download_mb` (per source) |
@@ -697,6 +699,36 @@ With `[fakenet].tls = "decrypt"` (the default), the fake internet doesn't stop a
 - Programs that use the system's certificates accept it: curl, wget, Python's `urllib` and `ssl`, Edge and Chrome on Windows, PowerShell and .NET. Programs with a CA list of their own (Python `requests` and `certifi`, Node, Java) or a pinned certificate refuse it. The report then shows `certificate refused` with the reason, which says something about the sample too.
 - `close` or `hold` (on the **Fake internet** page under TLS) only log the server name, as before.
 
+#### Real internet for one run
+
+Some malware does nothing without its real servers. A run can have the real internet, through **your own Tor or proxy**:
+
+```
+yemu analyze sample.exe --vm win11-clean --internet tor
+```
+
+or pick it under **Internet** on the Analyze page. It is off by default, chosen for one run at a time and never saved as a setting. The app asks you to confirm, and **Stop internet** cuts it off during the run. It needs the QEMU backend.
+
+**This is live malware on the real internet.** It can download more malware, send out whatever is in the VM and abuse the sites it can reach, and its operators can see that it ran. The limits below make that smaller, not harmless. Check that your Tor or proxy provider and the law where you live allow it.
+
+How it works: the analysis VM's only network card is a private cable to a second, throwaway VM, the gateway. The gateway has no way out either. It can only hand each connection to YEMU on your computer, which checks it and makes it through Tor or the proxy:
+
+- **Never your own address.** If the exit doesn't work, the sample isn't started. It's checked every 5 seconds during the run; when it fails, every open connection is closed and nothing new is allowed. For Tor, the Tor Project confirms first that it really is Tor.
+- **Only public addresses.** Your computer, your network and private addresses are refused, also when a name leads to them.
+- **Ports.** 80 and 443 are allowed. Mail, Windows file sharing, telnet, remote desktop and VNC are always refused. For others the app asks you, and the command line refuses them.
+- **TCP only.** UDP (except DNS lookups, which YEMU makes over HTTPS through the exit), ping and IPv6 go nowhere.
+- **Limits per run.** 60 connections a minute, 30 different addresses, 20 MB sent, 200 MB received. Past any of them the internet is cut for the rest of the run, and the report says so. At most 10 connections are open at once and 1 MB is sent per second; more has to wait, and more than 120 names looked up in a minute get no answer. Nothing gets out before the sample starts. The guest system's own updates and telemetry (Windows Update, Edge, apt, snap) get no answer, so they don't use up the limits; `refuse_names` in the config is that list. Anything else Windows or Ubuntu does by itself counts.
+
+The report shows the exit, every name and connection asked for, whether it was allowed, and the bytes each way. HTTPS isn't decrypted in these runs. The sample starts about a minute later, because the gateway boots first (it uses 1 GB of memory).
+
+Set the exits on the **Fake internet** page or in the config. Tor must already be running: the Tor service listens on port 9050, Tor Browser on 9150.
+
+```toml
+[internet]
+tor_proxy = "socks5://127.0.0.1:9050"
+proxy = ""                # socks5://host:port or http://host:port
+```
+
 #### Parallel analyses
 
 One VM can run more than one analysis at a time on the QEMU backend. The first run uses the VM itself, as before. While it's busy, a second run (from `yemu analyze --jobs N`, another `yemu analyze` or the desktop app) gets a throwaway clone, `<vm>.clone<n>`: a qcow2 overlay on a read-only export of the `clean-baseline` snapshot, on the restricted network, with its own ports and folder. It's deleted when the run ends. `[analysis].parallel` (1 to 16) caps how many runs of one VM go at once; `--jobs` raises it for that command.
@@ -737,6 +769,7 @@ YEMU collects nothing about you: no account, no telemetry, no analytics, and it 
 | GitHub (YARA Forge, capa rules, rule repositories) | downloading YARA and capa rules | on | `[rules].auto_update = false` |
 | abuse.ch | downloading lists of known-bad addresses and hashes, matched on your machine | on | `[intel].auto_update = false` (or `[intel].enabled = false`) |
 | MalwareBazaar, VirusTotal | looking up the sample's SHA-256 (never the file) | **off** | leave `[enrichment].malwarebazaar` and `virustotal` false |
+| Your Tor or proxy | a run you start with the real internet: the sample's own traffic, DNS lookups (Cloudflare, over HTTPS) and, for Tor, a check with check.torproject.org | **off** | don't pass `--internet` or pick it on the Analyze page |
 | A proxy you choose | the real-internet relay, only for connections you approve | **off** | leave `[fakenet].relay_proxy` empty |
 | GitHub (Abyss-W4tcher/volatility3-symbols), Microsoft's symbol server | Volatility's symbols for the guest's kernel, once per kernel (Linux) or kernel build (Windows); only with Volatility installed | on | `[memory].enabled = false` |
 | The URL you analyze (through `[url].proxy` if set) | fetching it and what it redirects to | when asked | don't analyze URLs |
@@ -751,7 +784,7 @@ Read [docs/threat-model.md](docs/threat-model.md) before analysing real malware.
 The most important points:
 
 
-- **The analysis network is offline by default.** Before every run, YEMU checks the VM's interfaces. If any interface can reach the host LAN or the internet, it logs a `CRITICAL` warning. On libvirt that means a NAT or routed network, or a bridge/direct interface. On qemu it means user-mode networking without `restrict=on`. To deliberately give samples internet access, attach the VM to a libvirt NAT network yourself and set `allow_internet = true` under `[network]` in the config. QEMU's user-mode NAT is always refused, because it also reaches the host's loopback.
+- **The analysis network is offline by default.** Before every run, YEMU checks the VM's interfaces. If any interface can reach the host LAN or the internet, the run stops before the sample starts. On libvirt that means a NAT or routed network, or a bridge/direct interface. On qemu it means user-mode networking without `restrict=on`. To deliberately give samples internet access, attach the VM to a libvirt NAT network yourself and set `allow_internet = true` under `[network]` in the config. QEMU's user-mode NAT is always refused, because it also reaches the host's loopback.
   ```bash
   virsh net-dumpxml malware-analysis   # an isolated network has no <forward> element
   ```

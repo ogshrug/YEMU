@@ -128,7 +128,7 @@ async def test_a_whpx_restart_keeps_the_relay_port_and_captures_into_a_part(tmp_
     async def is_running(vm):
         return bool(started)
 
-    async def start_vm(vm, display=False, capture=None):
+    async def start_vm(vm, display=False, capture=None, cable=None):
         started.append((capture, backend._keep_relay.get(vm)))
         states.append({"capture": capture, "relay_port": backend._keep_relay.pop(vm, None)})
         return True
