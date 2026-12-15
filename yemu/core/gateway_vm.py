@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import yaml
@@ -21,7 +22,7 @@ from yemu.core.qemu_tools import NO_WINDOW
 
 HOST = "127.0.0.1"
 IMAGE_DISTRO = "ubuntu"
-RAM_MB = 768
+RAM_MB = 1024  # Ubuntu 26.04 can run out while it boots with 768
 HOST_PORT = 65000  # in the gateway: where the host's connections come in
 DNS_PORT, TCP_PORT = 5353, 8080
 CABLE_MAC, UPLINK_MAC = "52:54:00:79:65:01", "52:54:00:79:65:02"
@@ -29,38 +30,53 @@ CABLE_NET = "10.0.2"  # what QEMU's own network uses, so the analysis VM sees th
 UPLINK_NET = "10.0.99.0/24"
 MAX_SOCKET_PATH = 100  # sockaddr_un holds 108 bytes
 READY = "YEMU gateway ready"
+FOLDER_PREFIX = "yemu-gw-"
 
 NFT = f"""flush ruleset
 table inet yemu {{
   chain from_cable {{
     type nat hook prerouting priority dstnat; policy accept;
-    iifname "cable" meta nfproto ipv4 udp dport 53 redirect to :{DNS_PORT}
-    iifname "cable" meta nfproto ipv4 meta l4proto tcp redirect to :{TCP_PORT}
+    iifname "CABLE" meta nfproto ipv4 udp dport 53 redirect to :{DNS_PORT}
+    iifname "CABLE" meta nfproto ipv4 meta l4proto tcp redirect to :{TCP_PORT}
   }}
   chain incoming {{
     type filter hook input priority filter; policy drop;
     iifname "lo" accept
-    iifname "cable" udp dport {{ 67, {DNS_PORT} }} accept
-    iifname "cable" tcp dport {TCP_PORT} accept
-    iifname "uplink" tcp dport {HOST_PORT} accept
-    iifname "uplink" udp sport 67 udp dport 68 accept
+    iifname "CABLE" udp dport {{ 67, {DNS_PORT} }} accept
+    iifname "CABLE" tcp dport {TCP_PORT} accept
+    iifname "UPLINK" tcp dport {HOST_PORT} accept
+    iifname "UPLINK" udp sport 67 udp dport 68 accept
   }}
   chain routed {{ type filter hook forward priority filter; policy drop; }}
   chain outgoing {{
     type filter hook output priority filter; policy drop;
     oifname "lo" accept
     ct state established accept
-    oifname "cable" udp sport 67 accept
-    oifname "uplink" udp sport 68 udp dport 67 accept
+    oifname "CABLE" udp sport 67 accept
+    oifname "UPLINK" udp sport 68 udp dport 67 accept
   }}
 }}
+"""
+
+# the network cards by their address: a card that is already up when cloud-init wants to rename it keeps its name
+FIREWALL = f"""set -e
+card() {{
+  for dir in /sys/class/net/*; do
+    if [ "$(cat "$dir/address")" = "$1" ]; then basename "$dir"; return 0; fi
+  done
+  return 1
+}}
+cable=$(card {CABLE_MAC})
+uplink=$(card {UPLINK_MAC})
+sed "s/CABLE/$cable/; s/UPLINK/$uplink/" /etc/yemu/gateway.nft | /usr/sbin/nft -f -
 """
 
 UNIT = f"""[Unit]
 Description=YEMU internet gateway
 After=network.target
+StartLimitIntervalSec=0
 [Service]
-ExecStartPre=/usr/sbin/nft -f /etc/yemu/gateway.nft
+ExecStartPre=/bin/sh /etc/yemu/firewall.sh
 ExecStart=/usr/bin/python3 -I /etc/yemu/gateway.py /etc/yemu/token {DNS_PORT} {TCP_PORT} {HOST_PORT}
 ExecStartPost=/bin/sh -c 'echo "{READY}" > /dev/console'
 Restart=always
@@ -92,6 +108,7 @@ def seed_files(token, name):
             {"path": "/etc/yemu/token", "permissions": "0600", "content": token},
             {"path": "/etc/yemu/gateway.py", "permissions": "0644", "content": script},
             {"path": "/etc/yemu/gateway.nft", "permissions": "0644", "content": NFT},
+            {"path": "/etc/yemu/firewall.sh", "permissions": "0644", "content": FIREWALL},
             {"path": "/etc/systemd/system/yemu-gateway.service", "permissions": "0644", "content": UNIT},
             {"path": "/etc/systemd/network/10-netplan-cable.network.d/yemu.conf", "permissions": "0644",
              "content": DHCP},
@@ -106,9 +123,9 @@ def seed_files(token, name):
     network = {
         "version": 2,
         "ethernets": {
-            "cable": {"match": {"macaddress": CABLE_MAC}, "set-name": "cable", "addresses": [f"{CABLE_NET}.2/24",
+            "cable": {"match": {"macaddress": CABLE_MAC}, "addresses": [f"{CABLE_NET}.2/24",
                       f"{CABLE_NET}.3/24"], "link-local": [], "optional": True},
-            "uplink": {"match": {"macaddress": UPLINK_MAC}, "set-name": "uplink", "dhcp4": True, "link-local": [],
+            "uplink": {"match": {"macaddress": UPLINK_MAC}, "dhcp4": True, "link-local": [],
                        "optional": True},
         },
     }  # fmt: skip
@@ -121,6 +138,19 @@ def seed_files(token, name):
 
 def _quote(path):
     return str(path).replace(",", ",,")
+
+
+def sweep(max_age_hours=24):
+    """Delete gateway folders a killed YEMU left behind (the VM itself switches off); returns how many."""
+    cutoff, removed = time.time() - max_age_hours * 3600, 0
+    for folder in Path(tempfile.gettempdir()).glob(f"{FOLDER_PREFIX}*"):
+        try:
+            if folder.is_dir() and not folder.is_symlink() and folder.stat().st_mtime < cutoff:
+                shutil.rmtree(folder, ignore_errors=True)
+                removed += not folder.exists()
+        except OSError:
+            pass
+    return removed
 
 
 class GatewayVM:
@@ -159,7 +189,8 @@ class GatewayVM:
         from yemu.core.qemu_backend import _free_port
         from yemu.core.vm_provisioner import VMProvisioner
 
-        self.folder = Path(tempfile.mkdtemp(prefix="yemu-gw-"))  # only this user can open it
+        await asyncio.to_thread(sweep)
+        self.folder = Path(tempfile.mkdtemp(prefix=FOLDER_PREFIX))  # only this user can open it
         try:
             if len(self.cable.encode()) > MAX_SOCKET_PATH:
                 raise RuntimeError(f"the temporary folder's path is too long for the VMs' cable: {self.cable}")
@@ -181,8 +212,11 @@ class GatewayVM:
             for _ in range(timeout * 2):
                 if self.proc.poll() is not None:
                     raise RuntimeError(f"QEMU stopped: {self._tail('qemu.log')}")
-                if READY in self._tail("console.log", 1 << 16):
+                console = self._tail("console.log", 1 << 16)
+                if READY in console:
                     return
+                if "Kernel panic" in console:
+                    raise RuntimeError(f"its system crashed while starting: {console[-300:]}")
                 await asyncio.sleep(0.5)
             raise RuntimeError(f"it wasn't ready within {timeout} s: {self._tail('console.log', 300)}")
         except BaseException:

@@ -17,15 +17,19 @@ import hmac
 import json
 import socket
 import struct
+import subprocess
 import sys
+import time
 
 SO_ORIGINAL_DST = 80  # linux/netfilter_ipv4.h
 WAIT_FOR_HOST = 10
 ANSWER_TIMEOUT = 100  # the analyst may be asked about a port: longer than YEMU waits for that answer
 TTL = 60
+ALONE = 180  # seconds without any connection from the host: YEMU is gone, so this VM switches itself off
 
 TOKEN = b""
 POOL: asyncio.Queue = asyncio.Queue()  # idle connections from the host
+HOSTS: set = set()  # every connection from the host that is still open: (reader, writer)
 
 
 async def from_host(reader, writer):
@@ -36,7 +40,18 @@ async def from_host(reader, writer):
     if not hmac.compare_digest(line.strip(), TOKEN):
         writer.close()
         return
+    HOSTS.add((reader, writer))
     await POOL.put((reader, writer))
+
+
+async def until_alone(limit=ALONE, every=10):
+    """Returns once the host has had no connection open for that long."""
+    last = time.monotonic()
+    while time.monotonic() - last < limit:
+        await asyncio.sleep(every)
+        HOSTS.difference_update([h for h in HOSTS if h[0].at_eof() or h[0].exception() or h[1].is_closing()])
+        if HOSTS:
+            last = time.monotonic()
 
 
 async def ask_host(request):
@@ -154,7 +169,10 @@ async def main(token_file, dns_port, tcp_port, host_port):
         await asyncio.start_server(tcp, "0.0.0.0", int(tcp_port)),
         await asyncio.start_server(from_host, "0.0.0.0", int(host_port)),
     ]
-    await asyncio.gather(*(s.serve_forever() for s in servers))
+    for server in servers:
+        await server.start_serving()
+    await until_alone()
+    subprocess.run(["systemctl", "poweroff"])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 import asyncio
 import importlib.util
 import json
+import os
 import socket
 import struct
 
@@ -368,3 +369,26 @@ def test_the_cli_refuses_an_exit_that_is_not_set_up(tmp_path, capsys):
     sample.write_text("x", encoding="utf-8")
     assert main(["analyze", str(sample), "--backend", "mock", "--internet", "proxy"]) == 2
     assert "set [internet].proxy first" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_the_gateway_switches_off_once_yemu_is_gone(monkeypatch):
+    async with World(monkeypatch) as w:
+        waiting = asyncio.create_task(w.gw.until_alone(0.3, 0.02))
+        await asyncio.sleep(0.8)
+        assert w.gw.HOSTS and not waiting.done()
+        w.net.cut("a test")  # a cut isn't YEMU's end: the host comes straight back
+        w.task.cancel()
+        await asyncio.wait_for(waiting, 5)
+        assert not w.gw.HOSTS
+
+
+def test_folders_of_dead_gateways_are_deleted_once_old(tmp_path, monkeypatch):
+    monkeypatch.setattr(gateway_vm.tempfile, "gettempdir", lambda: str(tmp_path))
+    for name in ("yemu-gw-old", "yemu-gw-new", "other-old"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "disk.qcow2").write_text("x", encoding="utf-8")
+        if name.endswith("old"):
+            os.utime(tmp_path / name, (1, 1))
+    assert gateway_vm.sweep() == 1
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["other-old", "yemu-gw-new"]

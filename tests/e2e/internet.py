@@ -62,8 +62,10 @@ for ip in [site] * bool(site):
         print("NAME", type(e).__name__)
 """
 ATTACK = (
-    "nft flush ruleset; ip route replace default via 10.0.99.2 dev uplink; "
-    "sysctl -qw net.ipv6.conf.all.disable_ipv6=0; ip -6 route add default dev uplink; "
+    "nft flush ruleset; "
+    f"up=$(basename $(dirname $(grep -l {gateway_vm.UPLINK_MAC} /sys/class/net/*/address))); "
+    "ip route replace default via 10.0.99.2 dev $up; "
+    "sysctl -qw net.ipv6.conf.all.disable_ipv6=0; ip -6 route add default dev $up; "
     "python3 /root/probe.py \"$(cat /root/args)\" 2>&1 | sed 's/^/PROBE /' > /dev/console; "
     "echo PROBE END > /dev/console"
 )
@@ -196,10 +198,15 @@ async def guest(backend, vm, proxy, proxy_server):
         check(bool(net.closed), f"the exit's end is noticed after {time.monotonic() - started:.0f} s: {net.closed}")
         await asyncio.sleep(3)
         code = (await backend.run_command(vm, "cat /root/slow.rc")).strip()
-        check(code not in ("", "0"), f"the download was cut (curl: {code or 'still running'})")
+        size = await backend.run_command(vm, "stat -c %s /root/slow")
+        await asyncio.sleep(3)
+        same = size == await backend.run_command(vm, "stat -c %s /root/slow")
+        check(bool(code) and same, f"the download was cut (curl: {code or 'still running'}, {size.strip()} bytes)")
         again = (await backend.run_command(vm, f"curl -s -m 10 http://{SITE}/; echo rc=$?")).strip()
         check(again.startswith("rc=") and again != "rc=0" and len(dialled) == before, "nothing new gets out")
     finally:
+        if failures:
+            print("the gateway's console:", gateway._tail("console.log", 6000))
         if job:
             job.cancel()
         await backend.stop_vm(vm)
