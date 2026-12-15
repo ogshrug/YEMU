@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.61 (2026-12-15)
 
 - Fixed: on the Analyze page, a finished run squashed the progress steps until they couldn't be read and hid **Show reads**, at the window's normal size. The steps are now in two columns, and the right side scrolls when it doesn't fit.
 - New screenshots in the README; most were from 0.9.23.
