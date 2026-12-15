@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: memory forensics could take a leftover process record without a name for a process hidden by a rootkit, which made a harmless Linux script malicious (+60). Such records are still listed in the report but no longer scored.
+
 ## 0.9.59 (2026-12-15)
 
 - The real internet for one run: `yemu analyze --internet tor` (or `proxy`), or **Internet** on the Analyze page, lets a sample reach its real servers through your own Tor or proxy (`[internet]` in the config; QEMU backend). The analysis VM is cabled to a throwaway gateway VM that has no way out, and YEMU on the host makes each connection after checking it: public addresses only, ports 80 and 443 (the app asks about most others; mail, file sharing and remote desktop are always refused), limits on requests, addresses and data, and a kill switch that closes everything when the exit stops working. Off by default, asked for each run, and never through your own address.

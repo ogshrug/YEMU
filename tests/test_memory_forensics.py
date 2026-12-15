@@ -126,6 +126,15 @@ def test_linux_summary_finds_hidden_processes_injected_code_and_hooks():
     assert score == 35 + 60
 
 
+def test_a_nameless_leftover_is_shown_but_is_no_rootkit():
+    leftover = {"PID": 1024, "TID": 1024, "COMM": "", "EXIT_STATE": "TASK_RUNNING"}  # from a real Ubuntu dump
+    listed = [{"PID": 1, "PPID": 0, "COMM": "systemd"}]
+    s = summarise("linux", {"rows": {"processes": listed, "scan": [leftover]}}, [])
+    assert s["hidden"] == [{"pid": 1024, "name": "", "sample": False}]
+    found, reasons = findings(s)
+    assert not found.get("memory_rootkit") and not reasons
+
+
 def test_powershell_jit_code_alone_is_not_scored():
     # PowerShell's .NET JIT leaves executable private memory in every run
     raw = {"rows": {"processes": [{"PID": 5472, "PPID": 1, "ImageFileName": "powershell.exe"}], "injected": [
