@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- YEMU's unattended Windows 11 install: one MBR partition (BIOS boot), TPM/Secure Boot/RAM checks bypassed,
      a local `analyst` administrator that logs in by itself, and the virtio-win guest tools (QEMU guest agent)
-     installed at first logon. {password} and {driver_paths} are filled in by VMProvisioner. -->
+     installed at first logon. VMProvisioner fills in the password and the driver paths (never name them in braces
+     here: a random password may hold two dashes, which a comment can't). -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
     <settings pass="windowsPE">
         <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
