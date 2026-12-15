@@ -145,6 +145,10 @@ class VMBackend(ABC):
         """Moves the guest's mouse to (x, y), each 0 to 32767 across the screen. False where it can't."""
         return False
 
+    async def click_pointer(self, vm_name, double=False):
+        """A left click (or a double-click) where the guest's pointer is. False where it can't."""
+        return False
+
     async def screenshot(self, vm_name, path):
         """Saves a PNG of the guest's screen to path (a host file). False where it can't."""
         return False

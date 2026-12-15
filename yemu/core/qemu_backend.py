@@ -71,6 +71,41 @@ def disguise_serial(name, length=7):
     return "".join(alphabet[b % len(alphabet)] for b in digest[:length])
 
 
+def host_cpu():
+    """(vendor, brand) of this PC's processor, or None: a disguised WHPX guest reports them instead of QEMU's."""
+    try:
+        if sys.platform == "win32":
+            import winreg
+
+            key = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+                vendor = winreg.QueryValueEx(k, "VendorIdentifier")[0]
+                brand = winreg.QueryValueEx(k, "ProcessorNameString")[0]
+        else:
+            info = dict(
+                line.split(":", 1)
+                for line in open("/proc/cpuinfo", encoding="utf-8").read().splitlines()
+                if ":" in line
+            )
+            vendor, brand = info["vendor_id"], info["model name"]
+    except (OSError, KeyError, ValueError, ImportError):
+        return None
+    vendor, brand = str(vendor).strip(), " ".join(str(brand).split())
+    if vendor not in ("GenuineIntel", "AuthenticAMD") or not brand or not brand.isprintable():
+        return None
+    return vendor, brand[:47]  # the brand string is 48 bytes with its terminator
+
+
+def whpx_cpu(disguise):
+    """-cpu for a Windows guest under WHPX: with the disguise, the host's own vendor and name in place of QEMU's
+    "QEMU Virtual CPU", and no hypervisor bit."""
+    cpu = WINDOWS_WHPX_CPU
+    found = host_cpu() if disguise else None
+    if found:
+        cpu += f",vendor={found[0]},model-id={found[1].replace(',', ',,')}" + HIDE_HYPERVISOR
+    return cpu
+
+
 def new_mac():
     return random.choice(INTEL_OUIS) + "".join(f":{random.randrange(256):02x}" for _ in range(3))
 
@@ -78,6 +113,7 @@ def new_mac():
 # QMP and the guest agent take no password, so where the host can, they listen on unix sockets in a private
 # folder rather than on loopback TCP, which any local process (or a NAT guest, via 10.0.2.2) can reach
 WINDOWS_WHPX_CPU = "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+xsave,+avx,+aes,+pclmulqdq,-svm"
+HIDE_HYPERVISOR = ",-hypervisor"
 UNIX_SOCKETS = sys.platform != "win32"
 
 
@@ -347,7 +383,7 @@ class QemuBackend(VMBackend):
         elif accel == "tcg":
             cmd += ["-cpu", "max"]
         elif windows:
-            cmd += ["-cpu", WINDOWS_WHPX_CPU]
+            cmd += ["-cpu", whpx_cpu(self.disguise)]
         if self.restarts_on_reboot(vm):
             cmd += ["-no-reboot"]
         cmd += ["-m", str(vm["ram_mb"]), "-smp", str(vm["cpus"])]
@@ -743,6 +779,22 @@ class QemuBackend(VMBackend):
         events = [{"type": "abs", "data": {"axis": axis, "value": int(v)}} for axis, v in (("x", x), ("y", y))]
         try:
             await QMP(*_endpoint(state, "qmp"), timeout=2).command("input-send-event", {"events": events})
+            return True
+        except (OSError, asyncio.TimeoutError, AgentError, KeyError, json.JSONDecodeError):
+            return False
+
+    async def click_pointer(self, vm_name, double=False):
+        state = self._run_state(vm_name)
+        if not state:
+            return False
+        qmp = QMP(*_endpoint(state, "qmp"), timeout=2)
+        try:
+            for n in range(2 if double else 1):
+                if n:
+                    await asyncio.sleep(0.12)  # well inside Windows' 500 ms double-click time
+                for down in (True, False):
+                    event = {"type": "btn", "data": {"down": down, "button": "left"}}
+                    await qmp.command("input-send-event", {"events": [event]})
             return True
         except (OSError, asyncio.TimeoutError, AgentError, KeyError, json.JSONDecodeError):
             return False

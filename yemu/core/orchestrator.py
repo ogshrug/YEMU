@@ -4,7 +4,6 @@ import hashlib
 import json
 import logging
 import os
-import random
 import re
 import secrets
 import shlex
@@ -39,6 +38,7 @@ from yemu.core import (
     suricata,
     tls_ca,
     tlsh_hash,
+    user_sim,
 )
 from yemu.core.qemu_backend import RELAY_GUEST_PORT, join_capture
 from yemu.core.relay import Relay, relayable
@@ -1330,26 +1330,9 @@ class Orchestrator:
         return True
 
     async def _simulate_user(self, run):
-        """Moves the mouse around while the sample runs, as a person would: some samples sleep until the pointer
-        moves, to tell a sandbox from a desktop."""
-        if not self.config["analysis"].get("simulate_user", True):
-            return
-        rng = random.Random()
-        x, y = 16384, 16384
-        try:
-            while True:
-                tx, ty = rng.randrange(2000, 30000), rng.randrange(2000, 30000)
-                steps = rng.randrange(6, 14)
-                for i in range(1, steps + 1):  # a short glide, not a jump
-                    if not await self.vm_manager.move_pointer(
-                        run.guest_os, x + (tx - x) * i // steps, y + (ty - y) * i // steps
-                    ):
-                        return  # the backend can't: stop trying
-                    await asyncio.sleep(rng.uniform(0.02, 0.06))
-                x, y = tx, ty
-                await asyncio.sleep(rng.uniform(1.0, 4.0))
-        except asyncio.CancelledError:
-            pass
+        """Moves and clicks the mouse while the sample runs, as a person would (yemu/core/user_sim.py)."""
+        if self.config["analysis"].get("simulate_user", True):
+            await user_sim.run(self.vm_manager, run.guest_os)
 
     async def _wait_for_exit(self, run):
         """Let the sample run until everything it started has exited, up to execution_wait from launch."""
