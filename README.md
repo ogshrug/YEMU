@@ -727,7 +727,7 @@ Set the exits on the **Fake internet** page or in the config. Tor must already b
 [internet]
 tor_proxy = "socks5://127.0.0.1:9050"
 proxy = ""                # socks5://host:port or http://host:port
-vpn = ""                  # the VPN's network adapter, e.g. "wg0" or "ProtonVPN"
+vpn = ""                  # the VPN's network adapter, e.g. "wg0" or "ProTUN" (Proton VPN)
 ```
 
 #### Parallel analyses
