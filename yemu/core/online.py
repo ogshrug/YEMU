@@ -63,6 +63,12 @@ async def start(orch, run):
     )
 
 
+def open_up(run):
+    """Right before the sample starts; what the guest itself asked for until now was refused."""
+    if run.internet:
+        run.internet.open()
+
+
 async def stop(run):
     """Cuts the sample off and removes the gateway. Safe to call twice, and never raises: it's part of the cleanup."""
     if run.internet_task:

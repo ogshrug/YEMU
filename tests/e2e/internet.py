@@ -141,7 +141,7 @@ async def hostile_gateway(backend, isolated):
     gateway = backend.new_gateway()
     try:
         await gateway.start(600)
-        lines = [x[6:] for x in gateway._tail("console.log", 1 << 22).splitlines() if x.startswith("PROBE ")]
+        lines = [x.split("PROBE ", 1)[1] for x in gateway._tail("console.log", 1 << 22).splitlines() if "PROBE " in x]
     finally:
         await gateway.stop()
         gateway_vm.seed_files, gateway_vm.GatewayVM.build_command = real_seed, real_command
@@ -163,6 +163,8 @@ async def guest(backend, vm, proxy, proxy_server):
         for name, text in (("probe.py", PROBE), ("args", args)):
             data = base64.b64encode(text.encode()).decode()
             await backend.run_command(vm, f"echo {data} | base64 -d > /root/{name}")
+        check(not net.records and not dialled, "nothing gets out before the sample starts")
+        net.open()
         await backend.run_command(
             vm, "(python3 /root/probe.py \"$(cat /root/args)\" >/root/out 2>&1; echo END >>/root/out) >/dev/null 2>&1 &"
         )

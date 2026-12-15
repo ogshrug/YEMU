@@ -64,6 +64,7 @@ class World:
         self.net.port = hosts.sockets[0].getsockname()[1]
         self.net._exit_alive = self._alive
         self.task = asyncio.create_task(self.net.run())
+        self.net.open()
         return self
 
     async def _alive(self):
@@ -150,7 +151,7 @@ async def test_limits_cut_the_internet_and_become_a_finding(monkeypatch):
     async with World(monkeypatch) as w:
         for _ in range(3):
             assert await w.connect(SITE, 80)
-        assert await w.connect(SITE, 80) is None and "3 requests in a minute" in w.net.closed
+        assert await w.connect(SITE, 80) is None and "3 connections in a minute" in w.net.closed
 
     monkeypatch.setattr(internet, "MAX_NEW_PER_MINUTE", 60)
     monkeypatch.setattr(internet, "MAX_OUT", 1000)
@@ -197,6 +198,33 @@ async def test_names_are_looked_up_through_the_exit_and_odd_ones_refused(monkeyp
             assert await ask(bad) is None, bad
         assert await w.connect(SITE, 443)
         assert w.net.records[-1]["name"] == "site.example"
+
+
+@pytest.mark.asyncio
+async def test_lookups_are_reused_and_limited_without_cutting_the_run(monkeypatch):
+    monkeypatch.setattr(internet, "MAX_NAMES_PER_MINUTE", 2)
+    async with World(monkeypatch) as w:
+        asked = []
+        resolve = w._resolve
+
+        async def counted(proxy, name):
+            asked.append(name)
+            return await resolve(proxy, name)
+
+        monkeypatch.setattr(internet, "resolve", counted)
+        for name in ("site.example", "SITE.example", "b.example", "c.example", "site.example"):
+            await w.gw.ask_host({"op": "dns", "name": name, "type": 1})
+        assert asked == ["site.example", "b.example"] and not w.net.closed
+        assert "names in a minute" in w.net.records[3]["result"] and w.net.records[4]["result"] == "resolved"
+
+
+@pytest.mark.asyncio
+async def test_nothing_gets_out_before_the_sample_starts(monkeypatch):
+    async with World(monkeypatch) as w:
+        w.net.opened = False
+        assert await w.connect(SITE, 443) is None and not w.dialled and not w.net.records
+        w.net.open()
+        assert await w.connect(SITE, 443)
 
 
 @pytest.mark.asyncio

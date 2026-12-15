@@ -717,7 +717,7 @@ How it works: the analysis VM's only network card is a private cable to a second
 - **Only public addresses.** Your computer, your network and private addresses are refused, also when a name leads to them.
 - **Ports.** 80 and 443 are allowed. Mail, Windows file sharing, telnet, remote desktop and VNC are always refused. For others the app asks you, and the command line refuses them.
 - **TCP only.** UDP (except DNS lookups, which YEMU makes over HTTPS through the exit), ping and IPv6 go nowhere.
-- **Limits per run.** 60 requests a minute, 30 different addresses, 20 MB sent, 200 MB received. Past any of them the internet is cut for the rest of the run, and the report says so. At most 10 connections are open at once and 1 MB is sent per second; more has to wait.
+- **Limits per run.** 60 connections a minute, 30 different addresses, 20 MB sent, 200 MB received. Past any of them the internet is cut for the rest of the run, and the report says so. At most 10 connections are open at once and 1 MB is sent per second; more has to wait, and more than 120 names looked up in a minute get no answer. Nothing gets out before the sample starts. What Windows or Ubuntu does by itself while the sample runs counts too.
 
 The report shows the exit, every name and connection asked for, whether it was allowed, and the bytes each way. HTTPS isn't decrypted in these runs. The sample starts about a minute later, because the gateway boots first (it uses 768 MB of memory).
 

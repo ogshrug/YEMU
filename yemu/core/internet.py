@@ -27,6 +27,8 @@ ALLOWED_PORTS = (80, 443)
 BLOCKED_PORTS = (23, 25, 135, 137, 138, 139, 445, 465, 587, 2323, 3389, *range(5900, 5910))
 MAX_OPEN = 10  # more wait for one to close
 MAX_NEW_PER_MINUTE = 60
+MAX_NAMES_PER_MINUTE = 120  # different names; more are refused, not a reason to cut: guests look up a lot themselves
+NAME_TTL = 60  # seconds an answer is used again without asking
 MAX_ADDRESSES = 30
 MAX_OUT, MAX_IN = 20 << 20, 200 << 20
 OUT_PER_SECOND = 1 << 20
@@ -134,6 +136,7 @@ class Internet:
         self.shown = "Tor" if exit_name == "tor" else redact_proxy(proxy)
         self.records: list[dict] = []
         self.dropped = 0  # past MAX_RECORDS: counted, not kept
+        self.opened = False  # refuses everything until open(): the guest's own boot traffic stays inside
         self.closed = ""  # why the internet was cut for the rest of the run
         self.over_limit = False  # ... because the sample went over a limit
         self.bytes_out = self.bytes_in = 0
@@ -141,6 +144,7 @@ class Internet:
         self.names: dict[str, str] = {}  # address -> the last name that led to it
         self._addresses: set[str] = set()
         self._recent: list[float] = []
+        self._lookups: dict[str, tuple[float, asyncio.Future]] = {}  # name -> when, its answer
         self._decided: dict[tuple[str, int], asyncio.Future] = {}
         self._open = asyncio.Semaphore(MAX_OPEN)
         self._pace = asyncio.Lock()
@@ -183,6 +187,10 @@ class Internet:
                 await asyncio.wait_for(self._exit_alive(), CHECK_TIMEOUT)
             except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as e:
                 self.cut(f"{self.shown} stopped working ({e or 'no answer'})")
+
+    def open(self):
+        """The sample starts now."""
+        self.opened = True
 
     def cut(self, why, over_limit=False):
         """The kill switch: close everything now, refuse everything from now on."""
@@ -233,6 +241,8 @@ class Internet:
 
     async def _serve(self, reader, writer, request):
         try:
+            if not self.opened:
+                return
             if request.get("op") == "dns":
                 await self._dns(writer, request)
             elif request.get("op") == "tcp":
@@ -262,15 +272,16 @@ class Internet:
         if self.closed or not NAME.fullmatch(name):
             record["result"] = "refused: " + ("the internet was cut" if self.closed else "not a host name")
             return
-        if not self._within_rate():
-            record["result"] = f"refused: {self.closed}"
-            return
         if request.get("type") != TYPE_A:
             record["result"] = "not answered: only A records are looked up"
             await self._answer(writer, {"found": True, "ips": []})
             return
+        lookup = self._lookup(name.lower())
+        if lookup is None:
+            record["result"] = f"refused: more than {MAX_NAMES_PER_MINUTE} names in a minute"
+            return
         try:
-            known, ips = await asyncio.wait_for(resolve(self.proxy, name), DIAL_TIMEOUT)
+            known, ips = await asyncio.shield(lookup)
         except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as e:
             record["result"] = f"failed: {e or 'timed out'}"
             return
@@ -279,11 +290,24 @@ class Internet:
         record.update(result="resolved" if ips else "no address", ips=ips[:8])
         await self._answer(writer, {"found": known, "ips": ips[:8]})
 
+    def _lookup(self, name):
+        """The answer for a name, asked for once a minute at most; None past the limit."""
+        now = time.monotonic()
+        for old in [n for n, (when, _) in self._lookups.items() if now - when > NAME_TTL]:
+            del self._lookups[old]
+        if name not in self._lookups:
+            if len(self._lookups) >= MAX_NAMES_PER_MINUTE:
+                return None
+            answer = asyncio.ensure_future(asyncio.wait_for(resolve(self.proxy, name), DIAL_TIMEOUT))
+            answer.add_done_callback(lambda f: f.cancelled() or f.exception())  # whoever waits reports it
+            self._lookups[name] = (now, answer)
+        return self._lookups[name][1]
+
     def _within_rate(self):
         now = time.monotonic()
         self._recent = [t for t in self._recent if now - t < 60]
         if len(self._recent) >= MAX_NEW_PER_MINUTE:
-            self.cut(f"more than {MAX_NEW_PER_MINUTE} requests in a minute", over_limit=True)
+            self.cut(f"more than {MAX_NEW_PER_MINUTE} connections in a minute", over_limit=True)
             return False
         self._recent.append(now)
         return True

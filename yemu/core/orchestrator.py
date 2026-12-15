@@ -567,6 +567,7 @@ class Orchestrator:
                 await self._start_fakenet(run)
             await self.bus.publish(run.analysis_id, [("process", 0.1, "INFO", {"msg": "Execution started"})])
             await interactivity.plan(self, run)
+            online.open_up(run)
             await run.windows.execute(start_sample=not run.run_gui and interactivity.launches_sample(run))
             await interactivity.start_windows(self, run)
             live.start(self, run)
@@ -758,6 +759,7 @@ class Orchestrator:
             await self._start_fakenet(run)
         await self._disk_manifest(run)
         await self._start_tracer(run)
+        online.open_up(run)
         started = f"Execution started (traced with {self._tracer_name(run)})"
         await self.bus.publish(run.analysis_id, [("process", 0.1, "INFO", {"msg": started})])
         live.start(self, run)
