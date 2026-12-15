@@ -101,9 +101,13 @@ def dump_folders():
 
 
 def _usage(folder):
-    """(bytes, newest modification time) of a folder's files."""
-    size, newest = 0, folder.stat().st_mtime
-    for f in folder.rglob("*"):
+    """(bytes, newest modification time) of a folder's files; None if it was deleted meanwhile."""
+    try:
+        size, newest = 0, folder.stat().st_mtime
+        files = list(folder.rglob("*"))
+    except OSError:
+        return None
+    for f in files:
         try:
             st = f.stat()
         except OSError:
@@ -116,8 +120,8 @@ def _usage(folder):
 
 def dump_usage():
     """(count, bytes) of the memory dumps on disk."""
-    folders = dump_folders()
-    return len(folders), sum(_usage(f)[0] for f in folders)
+    found = [u for u in map(_usage, dump_folders()) if u]
+    return len(found), sum(size for size, _ in found)
 
 
 def cleanup(older_than_days=None, busy_seconds=600):
@@ -125,7 +129,10 @@ def cleanup(older_than_days=None, busy_seconds=600):
     busy_seconds is skipped: a run may be writing or reading it. Returns (count, bytes) deleted."""
     now, count, freed = time.time(), 0, 0
     for folder in dump_folders():
-        size, newest = _usage(folder)
+        usage = _usage(folder)
+        if not usage:
+            continue
+        size, newest = usage
         age = now - newest
         if age < busy_seconds or (older_than_days is not None and age < older_than_days * 86400):
             continue

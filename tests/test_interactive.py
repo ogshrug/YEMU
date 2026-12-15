@@ -130,3 +130,40 @@ async def test_a_mock_interactive_session_is_traced_and_scored(tmp_path, caplog)
     assert details["status"] == "completed" and details["verdict"] != "manual"
     assert json.loads(details["scoring"])  # scored like any run
     assert orch.session is not None and orch.session.remaining() == 0
+
+
+@pytest.mark.asyncio
+async def test_the_apps_own_screen_replaces_the_outside_viewer(tmp_path):
+    from yemu.core.orchestrator import Orchestrator
+    from yemu.core.vm_manager import MockVMManager
+    from yemu.storage.db import Database
+
+    sample = tmp_path / "s.sh"
+    sample.write_text("echo hi\n", encoding="utf-8")
+    db = Database(str(tmp_path / "t.db"))
+    await db.connect()
+    backend, opened, shown = MockVMManager(), [], []
+
+    async def open_gui(name):
+        opened.append(name)
+        return True
+
+    async def show_screen(name):
+        shown.append(name)
+        return True
+
+    windows, start = [], backend.start_vm
+
+    async def start_vm(name, display=False, capture=None):
+        windows.append(display)
+        return await start(name, display=display, capture=capture)
+
+    backend.open_gui, backend.start_vm = open_gui, start_vm
+    try:
+        orch = Orchestrator(db, vm_manager=backend)
+        orch.show_screen = show_screen
+        await orch.run_analysis(str(sample), guest_os="mock-ubuntu", run_gui=True, execution_wait=1)
+    finally:
+        await db.close()
+    assert shown == ["mock-ubuntu"] and opened == []
+    assert windows == [False]  # QEMU has no screen to offer the app when it draws a window of its own

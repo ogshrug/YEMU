@@ -24,10 +24,34 @@ from yemu.core.vm_backend import VM_NAME_RULE, valid_vm_name
 from yemu.core.vm_catalog import CATALOG
 from yemu.core.vm_provisioner import VMProvisioner
 from yemu.gui import theme
+from yemu.gui.vm_screen import VmScreen
 from yemu.gui.widgets import EmptyState, LogView, MessageBox, button, card, label, page_header
 
 # palette token per VM state
 STATE_COLORS = {"running": "ok", "stopped": "muted", "unknown": "muted"}
+
+
+class ScreenDialog(QDialog):
+    """A running VM's screen, for one that was started without a window."""
+
+    def __init__(self, name, endpoint, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"{name}: screen")
+        self.resize(1040, 720)
+        lay = QVBoxLayout(self)
+        self.screen_view = VmScreen()
+        lay.addWidget(self.screen_view, 1)
+        keys = button("Ctrl+Alt+Del", "keyboard")
+        keys.setAutoDefault(False)
+        keys.clicked.connect(self.screen_view.ctrl_alt_del)
+        row = QHBoxLayout()
+        row.addWidget(label("Click into the screen to use the VM. Closing this window leaves it running.", "Muted"))
+        row.addStretch(1)
+        row.addWidget(keys)
+        lay.addLayout(row)
+        self.finished.connect(lambda _: self.screen_view.close_screen())
+        self.screen_view.open(endpoint)
+        self.screen_view.setFocus()
 
 
 class CreateVMDialog(QDialog):
@@ -383,12 +407,21 @@ class VMsPage(QWidget):
         async def console():
             if await b.vm_state(name) != "running":
                 await b.start_vm(name, display=True)
-            return await b.open_gui(name)
+            endpoint = await b.vnc_endpoint(name)
+            if not endpoint:  # it has a window of its own, or only an outside viewer can show it
+                await b.open_gui(name)
+            return endpoint
+
+        def done(result):
+            self.refresh()
+            if action == "console" and result:
+                self.screen_dialog = ScreenDialog(name, result, self)
+                self.screen_dialog.show()
 
         actions = {"start": lambda: b.start_vm(name), "stop": lambda: b.stop_vm(name), "console": console}
         self.ctx.bridge.call(
             actions[action](),
-            lambda _: self.refresh(),
+            done,
             lambda e: MessageBox.warning(self, "YEMU", f"{action.capitalize()} failed: {e}"),
         )
 

@@ -289,6 +289,8 @@ class Orchestrator:
         """ask(question) -> choice: the desktop app's prompt, awaited on this loop. question is a dict with
         "text" and "choices" (keys of ASK_CHOICES); without it, questions get [fakenet].unknown_ips' answer."""
         self.ask = ask
+        self.session = None  # the interactive session, once it has started
+        self.show_screen = None  # the app's own VM screen: async (vm_name) -> True when it's drawing it
         self.db = db
         self.config = config or yemu_config.load()
         self.vm_manager = vm_manager or create_backend(self.config["vm"]["backend"], ui_callback=ui_callback)
@@ -692,7 +694,8 @@ class Orchestrator:
         if run.run_pcap and vm.host_capture:
             # captured by QEMU on the host side of the NIC, where nothing in the guest can stop or edit it
             run.host_pcap = str(paths.captures_dir() / f"{run.analysis_id}.pcap")
-        if not await vm.start_vm(run.guest_os, display=run.run_gui, capture=run.host_pcap):
+        display = run.run_gui and not self.show_screen  # no window of QEMU's own when the app draws the screen
+        if not await vm.start_vm(run.guest_os, display=display, capture=run.host_pcap):
             raise AnalysisAborted("Failed to start VM.")
 
         self._notify_ui("Waiting for guest agent...")
@@ -1191,8 +1194,9 @@ class Orchestrator:
         except Exception as e:  # noqa: BLE001  (memory forensics is extra: the verdict goes on without it)
             self._notify_ui(f"Memory forensics failed: {e}", "WARN")
             return
-        pids = {str(e.get("pid")) for e in run.events if e.get("pid")}
-        pids |= {str(m.get("pid")) for m in run.memory_matches if m.get("pid")}
+        pids = {str(e.get("pid")) for e in interactive.scored(run.events) if e.get("pid")}
+        manual = {str(e.get("pid")) for e in run.events if e.get("manual")}  # what the analyst opened isn't scored
+        pids |= {str(m.get("pid")) for m in run.memory_matches if m.get("pid")} - manual
         summary = memory_forensics.summarise("windows" if run.windows else "linux", raw, pids)
         findings["memory"] = summary
         for key, why in summary["errors"].items():

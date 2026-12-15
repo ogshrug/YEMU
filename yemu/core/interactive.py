@@ -73,7 +73,8 @@ async def open_console(orch, run):
         user = "analyst" if (await orch._cmd(run, "id -u analyst 2>/dev/null")).strip() else "ubuntu"
         await orch.vm_manager.set_user_password(run.guest_os, user, password)
         await orch._cmd(run, f"chmod 755 {q(run.workdir)} {q(run.guest_sample)}")
-    await orch.vm_manager.open_gui(run.guest_os)
+    if not (orch.show_screen and await orch.show_screen(run.guest_os)):
+        await orch.vm_manager.open_gui(run.guest_os)  # a window of QEMU's own, or an outside viewer
     return user, password
 
 

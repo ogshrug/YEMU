@@ -722,11 +722,50 @@ def test_settings_one_button_switches_dump_cleanup(gui, monkeypatch):
     dump.parent.mkdir(parents=True)
     dump.write_bytes(b"\0" * 2048)
     os.chmod(dump, stat.S_IREAD)
-    os.utime(dump, (1, 1))
-    os.utime(dump.parent, (1, 1))
+    old = time.time() - 3600  # past the "still being written" guard, too new for the automatic cleanup to take
+    os.utime(dump, (old, old))
+    os.utime(dump.parent, (old, old))
     settings._show_dump_usage()
     assert pump(app, lambda: settings.dump_usage.text().startswith("1 dump on disk"))
     monkeypatch.setattr(widgets.MessageBox, "question", lambda *a: QtWidgets.QMessageBox.StandardButton.Yes)
     settings._delete_dumps()
     assert pump(app, lambda: settings.dump_usage.text() == "No memory dumps on disk")
     assert not dump.parent.exists() and not settings.dump_delete.isEnabled()
+
+
+def test_vm_screen_takes_the_options_room_during_a_session(gui):
+    app, ctx, win = gui
+    page = win.pages["analyze"]
+    import asyncio
+
+    assert asyncio.run(ctx.backend.vnc_endpoint("mock-ubuntu")) is None  # mock: QEMU's window or a viewer instead
+    page._show_session(True)
+    page._open_screen({"host": "127.0.0.1", "port": 1})  # nothing listens: the screen says so
+    assert page.vm_screen.isVisibleTo(win) and not page.left_column.isVisibleTo(win) and page.cad_btn.isVisibleTo(win)
+    assert pump(app, lambda: "closed" in page.vm_screen.message)
+    page._show_session(False)
+    assert not page.vm_screen.isVisibleTo(win) and page.left_column.isVisibleTo(win)
+    assert page.tracker.isVisibleTo(win)
+
+
+def test_console_draws_the_screen_of_a_vm_without_a_window(gui, monkeypatch):
+    app, ctx, win = gui
+    page, opened = win.pages["vms"], []
+    monkeypatch.setattr(page, "_selected", lambda: "mock-ubuntu")
+
+    async def open_gui(name):
+        opened.append(name)
+        return True
+
+    async def endpoint(name):
+        return {"host": "127.0.0.1", "port": 1}  # nothing listens: the screen says so
+
+    monkeypatch.setattr(ctx.backend, "open_gui", open_gui)
+    page._act("console")  # the mock backend has no screen to draw: an outside viewer, as before
+    assert pump(app, lambda: opened == ["mock-ubuntu"])
+    monkeypatch.setattr(ctx.backend, "vnc_endpoint", endpoint)
+    page._act("console")
+    assert pump(app, lambda: getattr(page, "screen_dialog", None) is not None)
+    assert pump(app, lambda: "closed" in page.screen_dialog.screen_view.message)
+    assert opened == ["mock-ubuntu"] and "mock-ubuntu" in page.screen_dialog.windowTitle()
+    page.screen_dialog.close()

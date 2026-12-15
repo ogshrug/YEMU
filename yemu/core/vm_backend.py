@@ -172,6 +172,11 @@ class VMBackend(ABC):
     @abstractmethod
     async def open_gui(self, vm_name): ...
 
+    async def vnc_endpoint(self, vm_name):
+        """Where the app can draw the VM's screen: {"path": unix socket}, {"fd": a connected socket, the caller's
+        to close} or {"host", "port", "tls": folder of vnc_tls.make}; None when the backend or its display can't."""
+        return None
+
     # --- guest I/O ---
     @abstractmethod
     async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
