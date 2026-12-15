@@ -4,6 +4,7 @@ from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -354,7 +355,7 @@ class DropZone(QFrame):
 
 
 class StageTracker(QWidget):
-    """Vertical list of pipeline stages: pending, active, done, warned or failed."""
+    """The pipeline's stages in two columns, read downwards: pending, active, done, warned or failed."""
 
     SYMBOLS = {"pending": "○", "active": "◉", "done": "✓", "warn": "!", "failed": "✕", "skipped": "–"}
     # palette token per state
@@ -371,10 +372,12 @@ class StageTracker(QWidget):
         super().__init__(parent)
         self.stages = stages
         self.rows = {}
-        lay = QVBoxLayout(self)
+        lay = QGridLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
-        for key, title in stages:
+        lay.setHorizontalSpacing(16)
+        lay.setVerticalSpacing(6)
+        half = (len(stages) + 1) // 2
+        for n, (key, title) in enumerate(stages):
             row = QHBoxLayout()
             mark = QLabel()
             mark.setFixedWidth(18)
@@ -382,7 +385,7 @@ class StageTracker(QWidget):
             text = QLabel(title)
             row.addWidget(mark)
             row.addWidget(text, 1)
-            lay.addLayout(row)
+            lay.addLayout(row, n % half, n // half)
             self.rows[key] = (mark, text)
         self.reset()
 

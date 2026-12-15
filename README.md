@@ -654,7 +654,7 @@ While the sample runs, YEMU takes a screenshot of the guest's screen every `[ana
 - The HTML export embeds up to 12 of them, spread over the run.
 - Interactive sessions take them too. Set `screenshot_interval = 0` to turn them off.
 
-![The Screenshots tab of a report: a harmless test script's window on the Ubuntu guest, in six frames](docs/screenshots/screenshots.png)
+![The Screenshots tab of a report: a harmless test script's window on the Ubuntu guest, in four frames](docs/screenshots/screenshots.png)
 
 #### Analyzing a URL
 

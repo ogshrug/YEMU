@@ -383,7 +383,9 @@ class AnalyzePage(QWidget):
         right.addWidget(log_card, 2)
         rw = QWidget()
         rw.setLayout(right)
-        grid.addWidget(rw, 0, 1)
+        rw.setObjectName("Page")
+        right.setContentsMargins(0, 0, 6, 0)
+        grid.addWidget(VScrollArea(rw), 0, 1)
         grid.setColumnStretch(0, 5)
         grid.setColumnStretch(1, 6)
         self.grid, self.right = grid, right
@@ -867,7 +869,5 @@ class AnalyzePage(QWidget):
                 "The verdict is based on partial results."
             )
         else:
-            self.result_meta.setText(
-                "Analysis complete. Open the report to see why it got this verdict, the process tree and network IOCs."
-            )
+            self.result_meta.setText("Open the report to see why it got this verdict.")
         self.result_card.show()

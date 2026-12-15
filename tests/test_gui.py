@@ -808,3 +808,20 @@ def test_the_real_internet_is_confirmed_and_chosen_for_one_run(gui, tmp_path, mo
     report = win.pages["report"]
     report.load(page.last_analysis_id)
     assert pump(app, lambda: "REAL, through Tor" in report.meta["Internet"].text())
+
+
+def test_a_finished_run_squeezes_nothing_at_the_default_size(gui, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QLabel
+
+    app, ctx, win = gui
+    page = win.pages["analyze"]
+    page.result_card.show()
+    page.result_title.setText("#1  dropper.sh")
+    win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    for height in (860, 680):
+        win.resize(1320, height)
+        win.show()
+        pump(app, lambda: False, 0.3)
+        cut = [w.text() for w in page.tracker.findChildren(QLabel) if w.height() < w.fontMetrics().height()]
+        assert not cut and page.live.height() >= page.live.minimumHeight(), (height, cut)
