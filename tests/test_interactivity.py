@@ -315,8 +315,8 @@ async def test_yemus_own_command_does_not_name_the_sample(monkeypatch):
             commands.append(script)
             raise Stop
 
-    run = type("Run", (), {"interaction": None, "interaction_folder": None, "windows": Windows(), "guest_sample": r"C:\yemu-1\a.bat",
-                           "workdir": r"C:\yemu-1"})()  # fmt: skip
+    run = type("Run", (), {"interaction": None, "interaction_folder": None, "windows": Windows()})()
+    run.guest_sample, run.workdir = r"C:\yemu-1\a.bat", r"C:\yemu-1"
     orch = type("Orch", (), {"vm_manager": None, "_notify_ui": lambda *a: None})()
     monkeypatch.setattr(interactivity, "enabled", lambda *a: True)
     try:
