@@ -204,6 +204,8 @@ async def guest(backend, vm, proxy, proxy_server):
         check(bool(code) and same, f"the download was cut (curl: {code or 'still running'}, {size.strip()} bytes)")
         again = (await backend.run_command(vm, f"curl -s -m 10 http://{SITE}/; echo rc=$?")).strip()
         check(again.startswith("rc=") and again != "rc=0" and len(dialled) == before, "nothing new gets out")
+        starts = gateway._tail("console.log", 1 << 22).count(gateway_vm.READY)
+        check(starts == 1, f"the gateway's program never restarted ({starts} start)")
     finally:
         if failures:
             print("the gateway's console:", gateway._tail("console.log", 6000))
