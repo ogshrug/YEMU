@@ -259,10 +259,11 @@ class AnalyzePage(QWidget):
         self.internet.addItem("Fake internet (nothing leaves the VM)", "")
         self.internet.addItem("Real internet through Tor", "tor")
         self.internet.addItem("Real internet through my proxy", "proxy")
+        self.internet.addItem("Real internet through my VPN", "vpn")
         self.internet.setToolTip(
             "For one run only: it goes back to the fake internet afterwards. The sample can then talk to its real "
             "servers, through a second VM that can't reach this PC or your network. Web ports are allowed; you're "
-            "asked about most others. Set the Tor address and the proxy on the Fake internet page."
+            "asked about most others. Set the Tor address, the proxy and the VPN on the Fake internet page."
         )
         form.addRow("Internet", self.internet)
         ol.addWidget(self.pcap)
@@ -702,13 +703,14 @@ class AnalyzePage(QWidget):
         if problem := online.problem(self.ctx.config, self.ctx.backend, exit_name):
             MessageBox.warning(self, "YEMU", f"This run can't have the real internet: {problem}.")
             return False
+        exits = {"tor": "Tor", "proxy": "your proxy", "vpn": "your VPN"}
         return (
             MessageBox.question(
                 self,
                 "Give the sample the real internet?",
                 "The sample will reach its real servers. It can download more malware, send out anything that is in "
                 "the VM, and its operators can see that it ran. YEMU limits what it can do and hides your address "
-                f"behind {'Tor' if exit_name == 'tor' else 'your proxy'}, but it can't make this harmless.\n\n"
+                f"behind {exits[exit_name]}, but it can't make this harmless.\n\n"
                 "Run it with the real internet?",
             )
             == QMessageBox.StandardButton.Yes

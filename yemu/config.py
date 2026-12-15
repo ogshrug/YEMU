@@ -79,6 +79,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "internet": {  # the ways out an internet run can take; the run itself asks for one (yemu analyze --internet)
         "tor_proxy": "socks5://127.0.0.1:9050",  # a Tor you run: the Tor service; Tor Browser listens on 9150
         "proxy": "",  # socks5://host:port or http://host:port
+        "vpn": "",  # the name of your VPN's network adapter: connections are tied to it
         # names that get no answer: the guest system's own updates and telemetry, which would use up the run's limits.
         # Connectivity checks and certificate lists aren't here, because samples depend on them
         "refuse_names": [
@@ -86,6 +87,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
             "*.dsx.mp.microsoft.com",
             "*.delivery.mp.microsoft.com",
             "*.update.microsoft.com",
+            "definitionupdates.microsoft.com",  # Defender's definitions: over 200 MB
+            "*.api.iris.microsoft.com",
             "edge.microsoft.com",
             "*.edge.microsoft.com",
             "storeedge.microsoft.com",
@@ -294,6 +297,7 @@ max_log_mb = 5
 [internet]                  # ways out for a run started with --internet; the sample then reaches the real internet
 tor_proxy = "socks5://127.0.0.1:9050"   # your own Tor (Tor Browser listens on 9150)
 proxy = ""                  # socks5://host:port or http://host:port
+vpn = ""                    # your VPN's network adapter, by name (Windows: Network Connections; Linux: ip link)
 # refuse_names = ["*.delivery.mp.microsoft.com"]   # names that get no answer; default: the guest system's own updates
 #                           # and telemetry (Windows Update, Edge, apt, snap). [] looks up everything
 
@@ -555,6 +559,8 @@ def internet_problem(i):
     for key in ("tor_proxy", "proxy"):
         if problem := "needs a proxy, not direct" if i[key] == "direct" else proxy_problem(i[key]):
             return f"[internet].{key}: {problem}"
+    if not isinstance(i["vpn"], str):
+        return "[internet].vpn must be the name of a network adapter"
     if not isinstance(i["refuse_names"], list) or not all(isinstance(n, str) and n for n in i["refuse_names"]):
         return "[internet].refuse_names must be a list of names"
     return ""

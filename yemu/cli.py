@@ -932,7 +932,7 @@ def build_parser():
     p.add_argument(
         "--internet",
         choices=EXITS,
-        help="DANGER: let this sample reach the real internet through your Tor or proxy ([internet] in the config)",
+        help="DANGER: let this sample reach the real internet through your Tor, proxy or VPN (set in [internet])",
     )
     p.add_argument("--wait", type=int, metavar="SECONDS", help="most seconds the sample runs (default from config)")
     p.add_argument("--backend", choices=BACKENDS, help="override [vm].backend")

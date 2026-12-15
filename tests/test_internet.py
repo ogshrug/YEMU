@@ -10,7 +10,7 @@ import pytest
 from yemu import config as yemu_config
 from yemu import paths
 from yemu.core import gateway_vm, internet, online, report_model
-from yemu.core.internet import ExitProblem, Internet, exit_proxy
+from yemu.core.internet import ExitProblem, Internet, way_out
 from yemu.core.orchestrator import Orchestrator
 from yemu.core.qemu_backend import QemuBackend
 from yemu.core.vm_manager import MockVMManager
@@ -266,11 +266,11 @@ async def test_tor_must_be_tor(monkeypatch):
 
 def test_an_exit_is_never_this_computers_own_address():
     with pytest.raises(ExitProblem, match="direct"):
-        exit_proxy({"tor_proxy": "", "proxy": "direct"}, "proxy")
+        way_out({"tor_proxy": "", "proxy": "direct"}, "proxy")
     with pytest.raises(ExitProblem, match="first"):
-        exit_proxy({"tor_proxy": "", "proxy": ""}, "tor")
+        way_out({"tor_proxy": "", "proxy": ""}, "tor")
     with pytest.raises(ExitProblem, match="unknown"):
-        exit_proxy({"tor_proxy": "", "proxy": ""}, "direct")
+        way_out({"tor_proxy": "", "proxy": ""}, "direct")
     path = paths.config_file()
     path.write_text('[internet]\nproxy = "direct"\n', encoding="utf-8")
     with pytest.raises(yemu_config.ConfigError, match="not direct"):

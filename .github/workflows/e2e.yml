@@ -78,6 +78,11 @@ jobs:
       - name: Isolation of internet runs
         if: matrix.backend == 'qemu'
         run: $RUN ".venv/bin/python tests/e2e/internet.py e2e"
+      - name: A VPN exit that never falls back
+        if: matrix.backend == 'qemu'
+        run: |
+          sudo apt-get install -y wireguard-tools
+          sudo env PYTHONPATH="$PWD" "$PWD/.venv/bin/python" tests/e2e/vpn.py
       - name: Delete the VM
         if: always()
         run: $RUN ".venv/bin/yemu vm delete e2e --yes --backend ${{ matrix.backend }}" || true

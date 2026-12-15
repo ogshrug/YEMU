@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `yemu analyze --internet vpn`, or **Real internet through my VPN** on the Analyze page: the real internet for one run through your VPN. Every connection is tied to the VPN's network adapter (`[internet].vpn`, or the Fake internet page), so it fails when the VPN drops and never uses your normal connection. A VPN that shows your own address is refused before the sample starts.
+- Fixed: in a run with the real internet, Defender's definition update in a Windows VM could use up the whole 200 MB, and the sample was then cut off. It now gets no answer, like the system's other updates.
+- Fixed: on Windows, a network capture over the size limit stayed on the disk, with an error about the file being in use.
+
 ## 0.9.61 (2026-12-15)
 
 - Fixed: on the Analyze page, a finished run squashed the progress steps until they couldn't be read and hid **Show reads**, at the window's normal size. The steps are now in two columns, and the right side scrolls when it doesn't fit.
