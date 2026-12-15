@@ -161,6 +161,7 @@ def test_qemu_windows_hardware():
 
 def test_autounattend_is_valid_xml():
     p = VMProvisioner()
+    p.guest_password = "-a--b_c-"  # what token_urlsafe can return
     for virtio in (False, True):
         xml = p.generate_autounattend_xml(virtio)
         root = ET.fromstring(xml.split("?>", 1)[1])

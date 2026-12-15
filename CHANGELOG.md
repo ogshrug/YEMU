@@ -5,6 +5,7 @@
 - Interactive sessions show the VM's screen inside the YEMU window, beside the live panels: click into it to use the guest (Linux or Windows), with a Ctrl+Alt+Del button. It's YEMU's own small VNC client (raw and CopyRect only, every rectangle bounds-checked, no clipboard or file transfer), so nothing new to install. QEMU's VNC server is now on a unix socket (Linux) or behind mutual TLS with certificates made for each start (Windows), where it used to accept any local connection; new libvirt VMs get a VNC display with no listener, which libvirt connects YEMU to. **Console** on the VMs page opens the same screen for a VM running without a window. On Windows hosts outside VNC viewers can no longer connect. An outside viewer is still used when the backend has no VNC display.
 - Fixed: in an interactive session on a Linux guest, programs you opened yourself (a terminal, a browser) could add to the score through the memory check. They are still shown, not scored.
 - Fixed: Settings showed no size for the memory dumps on disk if one was being deleted while they were counted.
+- Fixed: about 1 in 270 new Windows VMs failed to install, when the random password happened to contain `--`.
 
 ## 0.9.57 (2026-12-15)
 
