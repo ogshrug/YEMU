@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime
@@ -238,6 +239,46 @@ async def test_windows_pipeline_end_to_end(db, tmp_path):
     assert findings["persistence_detected"] and findings["network_alerts"] == 1
     events = await db.get_analysis_events(aid)
     assert any(e["event_type"] == "registry" for e in events)
+
+
+@pytest.mark.asyncio
+async def test_a_capture_over_the_limit_is_deleted_once_the_vm_is_off(db, tmp_path, monkeypatch):
+    sample = tmp_path / "a.exe"
+    sample.write_bytes(b"MZ" + bytes(510))
+    cfg = yemu_config.load()
+    cfg["analysis"].update(execution_wait=0, max_pcap_mb=0)
+    captures, running, scanned, remove = [], [], [], os.remove
+
+    class VM(FakeWindows):
+        host_capture = True
+
+        async def start_vm(self, name, display=False, capture=None, cable=None):
+            captures.append(capture)
+            running.append(name)
+            with open(capture, "wb") as f:
+                f.write(bytes(100))
+            return await super().start_vm(name)
+
+        async def stop_vm(self, name):
+            running.clear()
+            return await super().stop_vm(name)
+
+    def locked(path, *args, **kwargs):  # QEMU has the file open while it runs
+        if captures and str(path) == captures[0] and running:
+            raise PermissionError(32, "being used by another process")
+        return remove(path, *args, **kwargs)
+
+    async def scan(*args):
+        scanned.append(args)
+
+    monkeypatch.setattr("yemu.core.orchestrator.os.remove", locked)
+    monkeypatch.setattr("yemu.core.orchestrator.suricata.scan", scan)
+    notes = []
+    orch = Orchestrator(db, vm_manager=VM(), config=cfg, ui_callback=lambda msg, severity="INFO": notes.append(msg))
+    aid = await orch.run_analysis(str(sample), guest_os="win11", run_pcap=True)
+    assert (await db.get_analysis_details(aid))["status"] == "completed"
+    assert captures and not os.path.exists(captures[0]) and not scanned
+    assert any("over the 0 MB limit" in n for n in notes) and not any("WinError" in n for n in notes)
 
 
 @pytest.mark.asyncio

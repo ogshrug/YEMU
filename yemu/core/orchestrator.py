@@ -262,6 +262,7 @@ class _Run:
         self.submitted = 0.0  # loop time the analysis was asked for
         self.vm_ready = 0.0  # ... and the guest agent answered
         self.host_pcap = None  # set when the backend captures traffic outside the guest
+        self.pcap_too_big = False  # ... and it's over the limit: deleted once the VM is off
         self.fakenet = False  # the fake internet is answering in the guest
         self.fakenet_log = f"{self.workdir}/fakenet.log"
         self.windows = None  # a WindowsGuest when the VM runs Windows
@@ -435,6 +436,8 @@ class Orchestrator:
                 except Exception as stop_err:
                     self._notify_ui(f"Failed to stop VM: {stop_err}", "CRITICAL")
                 await online.stop(run)
+                if run.pcap_too_big:
+                    await self._remove_pcap(run)
                 if run.memory_task and not self.config["memory"]["keep_dump"]:
                     # QEMU on Windows holds the dump open until its process is gone, a moment after it stops
                     folder = paths.captures_dir() / f"{run.analysis_id}-memory"
@@ -1532,8 +1535,8 @@ class Orchestrator:
                 if not os.path.exists(run.host_pcap):
                     raise RuntimeError("QEMU wrote no capture file")
                 if os.path.getsize(run.host_pcap) > max_mb << 20:
-                    os.remove(run.host_pcap)
-                    raise RuntimeError(f"the capture is over the {max_mb} MB limit; deleted")
+                    run.pcap_too_big = True  # QEMU on Windows holds it open until its process is gone
+                    raise RuntimeError(f"the capture is over the {max_mb} MB limit; not kept")
                 await self._pcap_iocs(run, run.host_pcap)
                 return
             await self._cmd(run, "pkill -INT tcpdump; sleep 1; sync")
@@ -1552,6 +1555,14 @@ class Orchestrator:
             await self._pcap_iocs(run, local_pcap)
         except Exception as e:
             self._notify_ui(f"PCAP collection failed: {e}", "WARN")
+
+    async def _remove_pcap(self, run):
+        for _ in range(20):
+            try:
+                return os.remove(run.host_pcap)
+            except PermissionError:
+                await asyncio.sleep(1)
+        self._notify_ui(f"Could not delete the oversized capture {run.host_pcap}", "WARN")
 
     async def _parse(self, task, args):
         """Parse untrusted data (the sample, guest logs, captures) in a locked-down process, off the event loop.
@@ -1690,8 +1701,11 @@ class Orchestrator:
             await self._add_configs(run, findings)
             await self._threat_intel(run, findings)
             pcap = paths.captures_dir() / f"{run.analysis_id}.pcap"
-            scan = suricata.scan(self.config["suricata"], pcap, run.fakenet_rows, self._parse, self._notify_ui)
-            if found := await scan:
+            if not run.pcap_too_big and (
+                found := await suricata.scan(
+                    self.config["suricata"], pcap, run.fakenet_rows, self._parse, self._notify_ui
+                )
+            ):
                 findings["suricata"] = found
             found = await sigma.scan(
                 self.config["sigma"], run.events, run.windows, run.fakenet_rows, self._parse, self._notify_ui

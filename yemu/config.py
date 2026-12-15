@@ -87,6 +87,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
             "*.dsx.mp.microsoft.com",
             "*.delivery.mp.microsoft.com",
             "*.update.microsoft.com",
+            "definitionupdates.microsoft.com",  # Defender's definitions: over 200 MB
+            "*.api.iris.microsoft.com",
             "edge.microsoft.com",
             "*.edge.microsoft.com",
             "storeedge.microsoft.com",
