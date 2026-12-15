@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from yemu import paths
-from yemu.core import screenshots
+from yemu.core import screenshots, vnc_tls
 from yemu.core.qemu_tools import NO_WINDOW, choose_accel, find_binary
 from yemu.core.qga import QMP, AgentError, GuestAgent, forget
 from yemu.core.vm_backend import (
@@ -313,6 +313,7 @@ class QemuBackend(VMBackend):
             forget(*_endpoint(state, "qga"))
         if state.get("socket_dir"):
             shutil.rmtree(state["socket_dir"], ignore_errors=True)
+        vnc_tls.remove(self._vm_dir(vm_name) / "vnc-tls")
         (self._vm_dir(vm_name) / "run.json").unlink(missing_ok=True)
 
     def _agent(self, vm_name, timeout=10):
@@ -432,6 +433,9 @@ class QemuBackend(VMBackend):
             qga, qmp = f"path={state['qga_path']}", f"unix:{state['qmp_path']}"
         else:
             qga, qmp = f"host={HOST},port={state['qga_port']}", f"tcp:{HOST}:{state['qmp_port']}"
+        if not state.get("vnc_path"):  # verify-peer: only a viewer with this start's client certificate gets in
+            folder = (state.get("vnc_tls") or str(self._vm_dir(vm["name"]) / "vnc-tls")).replace(",", ",,")
+            cmd += ["-object", f"tls-creds-x509,id=vnctls,dir={folder},endpoint=server,verify-peer=on"]
         cmd += [
             "-chardev",
             f"socket,id=qga0,{qga},server=on,wait=off",
@@ -442,7 +446,7 @@ class QemuBackend(VMBackend):
             "-qmp",
             f"{qmp},server=on,wait=off",
             "-vnc",
-            f"{HOST}:{state['vnc_display']}",
+            f"unix:{state['vnc_path']}" if state.get("vnc_path") else f"{HOST}:{state['vnc_display']},tls-creds=vnctls",
             "-serial",
             f"file:{self._vm_dir(vm['name']) / 'console.log'}",
             "-monitor",
@@ -517,8 +521,11 @@ class QemuBackend(VMBackend):
             # mkdtemp: mode 0700, and a short path (unix socket paths max out near 100 bytes)
             state["socket_dir"] = sock = tempfile.mkdtemp(prefix="yemu-")
             state["qmp_path"], state["qga_path"] = f"{sock}/qmp", f"{sock}/qga"
+            state["vnc_path"] = f"{sock}/vnc"  # only this user can reach it
         else:
             state["qmp_port"], state["qga_port"] = _free_port(), _free_port()
+            # TCP only: on 127.0.0.1 with certificates for this start, so only this account can connect
+            state["vnc_tls"] = str(vnc_tls.make(vm_dir / "vnc-tls"))
         # a restart after the guest rebooted keeps the relay's port: the run's relay is already listening for it
         state["relay_port"] = self._keep_relay.pop(vm_name, None) or _free_port()
         loadvm = self._loadvm.pop(vm_name, None)
@@ -842,15 +849,33 @@ class QemuBackend(VMBackend):
             return False
         if state.get("display"):
             return True  # started with its own window
-        address = f"{HOST}:{5900 + state['vnc_display']}"
+        if not state.get("vnc_path"):
+            self._notify_ui(
+                f"{vm_name} is running without a window, and its screen only opens in the YEMU app (VMs, Console). "
+                "Stop it and start it with --console for a window.",
+                "WARN",
+            )
+            return False
+        address = f"unix:{state['vnc_path']}"
         for viewer in ("remote-viewer", "vncviewer", "tvnviewer", "gvncviewer"):
             exe = shutil.which(viewer)
             if exe:
                 target = f"vnc://{address}" if viewer == "remote-viewer" else address
                 subprocess.Popen([exe, target])
+                self._notify_ui(f"The VM's screen is at {address}.")
                 return True
         self._notify_ui(f"No VNC viewer found. Connect one to {address} to see the VM.", "WARN")
         return True
+
+    async def vnc_endpoint(self, vm_name):
+        state = self._run_state(vm_name)
+        if not state or state.get("display"):
+            return None
+        if state.get("vnc_path"):
+            return {"path": state["vnc_path"]}
+        if not state.get("vnc_tls"):
+            return None  # started by an older YEMU
+        return {"host": HOST, "port": 5900 + state["vnc_display"], "tls": state["vnc_tls"]}
 
     # --- guest I/O ---
     async def set_user_password(self, vm_name, user, password):

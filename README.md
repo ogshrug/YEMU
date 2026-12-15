@@ -462,7 +462,7 @@ yemu vm create win11-clean --distro windows --ram 6144 --cpus 4   # --iso <your 
 yemu vm create win11-25h2 --distro windows --windows-version 25H2 # an older build
 ```
 
-YEMU downloads the newest Windows 11 Enterprise 90-day evaluation it knows, **26H2** (build 26300, about 8 GB, cached), checks its SHA-256 and installs it unattended. `--windows-version 25H2` or `24H2` installs an older build (7 GB and 5 GB); the desktop app's **Create VM** dialog has the same choice. Microsoft's Evaluation Center doesn't let scripts look for new builds, so each YEMU release pins the ones it knows, and a weekly check makes sure the links still work. This takes 30 to 90 minutes; `yemu vm start <name> --console` (or VNC) shows the progress. The install:
+YEMU downloads the newest Windows 11 Enterprise 90-day evaluation it knows, **26H2** (build 26300, about 8 GB, cached), checks its SHA-256 and installs it unattended. `--windows-version 25H2` or `24H2` installs an older build (7 GB and 5 GB); the desktop app's **Create VM** dialog has the same choice. Microsoft's Evaluation Center doesn't let scripts look for new builds, so each YEMU release pins the ones it knows, and a weekly check makes sure the links still work. This takes 30 to 90 minutes; `yemu vm start <name> --console` shows the progress. The install:
 
 - bypasses the TPM, Secure Boot and RAM checks, creates a local `analyst` administrator with a random password that logs in by itself, and installs the virtio-win guest tools (the QEMU guest agent). On qemu the VM uses SATA and e1000e, which Windows supports without extra drivers.
 - copies `Procmon64.exe`, `Sysmon64.exe` (installed with YEMU's configuration, `yemu/guest/sysmon.xml`) and `yara64.exe` (the same YARA version as the host, so it loads the host's compiled rules) into `C:\yemu-tools`, installs the Visual C++ runtime that YARA needs, and Python's embeddable build for the fake internet. Every one of these downloads (and virtio-win) is pinned to one version and its SHA-256: a file that doesn't match is refused. Microsoft replaces Process Monitor and Sysmon at the same URL, so when it ships a new one, Windows provisioning stops with a clear error until a YEMU update pins it (a weekly CI job watches for this).
@@ -506,7 +506,7 @@ With the real internet, the VM stays isolated. The fake internet in the guest pa
 
 The evaluation expires after 90 days. Rebuild the VM then, or install from your own licensed ISO with `--iso`.
 
-Other VM commands: `yemu vm list`, `yemu vm start <name> [--console]`, `yemu vm stop <name>` and `yemu vm delete <name> --yes`.
+Other VM commands: `yemu vm list`, `yemu vm start <name> [--console]`, `yemu vm stop <name>` and `yemu vm delete <name> --yes`. On the qemu backend `--console` starts the VM in a window of QEMU's own. For a VM that's already running without one, use **Console** on the app's VMs page, which draws the screen itself; on Linux hosts `--console` also opens a VNC viewer on the VM's unix socket if one is installed.
 
 ### Manual
 
@@ -582,7 +582,9 @@ Much malware needs a person: an email's attachment has to be opened, a link in a
 
 Tick **Interactive session** on the Analyze page to use the VM yourself while YEMU records the run as usual: fake internet, tracer, screenshots, memory dump, collection and score.
 
-- The VM's console opens with a fresh password for the `analyst` account, shown in the log, and the sample waits in its folder. **Start it yourself**: run it in a terminal, double-click it, or open it with something.
+- The VM's screen opens inside the YEMU window, beside the live panels, with a fresh password for the `analyst` account shown in the log; the sample waits in its folder. **Start it yourself**: run it in a terminal, double-click it, or open it with something.
+- Click into the screen to use the VM: the mouse and keyboard go to the guest until you click elsewhere (Tab too). **Ctrl+Alt+Del** sends that to the guest, for the Windows sign-in screen. While the screen is open, the sample and options column and the stage list make room for it.
+- The screen is YEMU's own small VNC client (`yemu/core/rfb.py`, `yemu/gui/vm_screen.py`): QEMU's VNC server is on a unix socket only you can reach on Linux. On Windows it's on `127.0.0.1` with mutual TLS: certificates made for each start of the VM, without which nothing can connect (so outside VNC viewers can't either). libvirt VMs created from this version on have a VNC display that doesn't listen anywhere; libvirt hands YEMU the connection. Older ones with only SPICE open in `virt-viewer` as before. There's no clipboard sharing or file transfer.
 - The session lasts as long as **Run for**. **Add time** gives two more minutes and **Stop and report** ends it early. `[analysis].timeout` stays the ceiling, less four minutes kept for collecting and scoring.
 - YEMU doesn't move the mouse while you have the VM.
 - What counts on **Linux**:

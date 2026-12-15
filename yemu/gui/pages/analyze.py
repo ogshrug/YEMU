@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QProgressBar,
     QSpinBox,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
 from yemu.core import archives, url_fetch
 from yemu.core.orchestrator import ASK_CHOICES, ASK_TIMEOUT, Orchestrator
 from yemu.gui.live_panel import LivePanel
+from yemu.gui.vm_screen import VmScreen
 from yemu.gui.widgets import (
     DropZone,
     LogView,
@@ -268,7 +270,8 @@ class AnalyzePage(QWidget):
         lw.setLayout(left)
         left.setContentsMargins(0, 0, 6, 0)  # room for the scroll bar
         # a short window scrolls the sample and options instead of squeezing them
-        grid.addWidget(VScrollArea(lw), 0, 0)
+        self.left_column = VScrollArea(lw)
+        grid.addWidget(self.left_column, 0, 0)
 
         # --- right: progress + result + log ---
         right = QVBoxLayout()
@@ -298,8 +301,12 @@ class AnalyzePage(QWidget):
         self.stop_btn = button("Stop and report", "stop")
         self.stop_btn.setToolTip("End the session now: collect what was recorded and score it")
         self.stop_btn.clicked.connect(self._stop_session)
+        self.cad_btn = button("Ctrl+Alt+Del", "keyboard")
+        self.cad_btn.setToolTip("Send Ctrl+Alt+Del to the VM (the Windows sign-in screen asks for it)")
+        self.cad_btn.clicked.connect(self._ctrl_alt_del)
         sr.addWidget(self.session_left)
         sr.addStretch(1)
+        sr.addWidget(self.cad_btn)
         sr.addWidget(self.add_time_btn)
         sr.addWidget(self.stop_btn)
         self.session_row.hide()
@@ -337,9 +344,19 @@ class AnalyzePage(QWidget):
         right.addWidget(self.result_card)
 
         live_card, livel = card()
+        self.live_card = live_card
         self.live = LivePanel(ctx)
         self.live.setMinimumHeight(220)
-        livel.addWidget(self.live, 1)
+        # an interactive session's VM screen, beside the live panels: click into it to use the VM
+        self.vm_screen = VmScreen()
+        self.vm_screen.hide()
+        self.live_split = QSplitter(Qt.Orientation.Horizontal)
+        self.live_split.setChildrenCollapsible(False)
+        self.live_split.addWidget(self.vm_screen)
+        self.live_split.addWidget(self.live)
+        self.live_split.setStretchFactor(0, 3)
+        self.live_split.setStretchFactor(1, 2)
+        livel.addWidget(self.live_split, 1)
         right.addWidget(live_card, 3)
 
         log_card, logl = card()
@@ -353,6 +370,7 @@ class AnalyzePage(QWidget):
         grid.addWidget(rw, 0, 1)
         grid.setColumnStretch(0, 5)
         grid.setColumnStretch(1, 6)
+        self.grid, self.right = grid, right
 
         ctx.log.message.connect(self._on_message)
         ctx.backend_changed.connect(self.refresh_vms)
@@ -593,6 +611,7 @@ class AnalyzePage(QWidget):
             ask=self._ask,
             subscribers=[self.live.subscriber()],
         )
+        orch.show_screen = self._show_screen
         options = {
             "guest_os": self.vm_combo.currentText(),
             "snapshot_name": self.snap_combo.currentText(),
@@ -657,8 +676,43 @@ class AnalyzePage(QWidget):
     def _session(self):
         return self.orch.session if self.orch else None
 
+    async def _show_screen(self, vm_name):
+        """On the analysis loop: the VM's screen in the app, if its backend offers one."""
+        endpoint = await self.ctx.backend.vnc_endpoint(vm_name)
+        if endpoint:
+            self.ctx.bridge.post(lambda: self._open_screen(endpoint))
+        return bool(endpoint)
+
+    def _open_screen(self, endpoint):
+        # the sample and options can't change during the run: the VM's screen takes their room
+        self._screen_layout(True)
+        self.vm_screen.show()
+        self.vm_screen.open(endpoint)
+        self.vm_screen.setFocus()
+        self.cad_btn.setVisible(not self.session_row.isHidden())
+
+    def _ctrl_alt_del(self):
+        self.vm_screen.ctrl_alt_del()
+
+    def _close_screen(self):
+        self.vm_screen.close_screen()
+        self.vm_screen.hide()
+        self._screen_layout(False)
+
+    def _screen_layout(self, shown):
+        self.left_column.setVisible(not shown)
+        self.tracker.setVisible(not shown)  # the bar still shows where the run is
+        self.grid.setColumnStretch(0, 0 if shown else 5)
+        # Progress, the live card with the screen, the log
+        live = self.right.indexOf(self.live_card)
+        self.right.setStretch(live, 6 if shown else 3)
+        self.right.setStretch(live + 1, 1 if shown else 2)
+
     def _show_session(self, shown):
         self.session_row.setVisible(shown)
+        self.cad_btn.setVisible(shown and not self.vm_screen.isHidden())
+        if not shown:
+            self._close_screen()
         if shown:
             self._tick_session()
             self.session_timer.start()

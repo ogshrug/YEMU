@@ -315,3 +315,35 @@ def test_a_bad_cleanup_setting_is_refused(line):
     path.write_text(text.replace(old, line), encoding="utf-8")
     with pytest.raises(yemu_config.ConfigError, match=rf"\[memory\]\.{key}"):
         yemu_config.load()
+
+
+def test_a_dump_deleted_while_counting_is_left_out(monkeypatch):
+    from yemu import paths
+    from yemu.core import memory_forensics
+
+    kept, gone = paths.captures_dir() / "1-memory", paths.captures_dir() / "2-memory"
+    kept.mkdir(parents=True)
+    (kept / "memory.elf").write_bytes(b"x" * 10)
+    monkeypatch.setattr(memory_forensics, "dump_folders", lambda: [kept, gone])
+    assert memory_forensics.dump_usage() == (1, 10)
+    assert memory_forensics.cleanup(busy_seconds=-60) == (1, 10)
+
+
+@pytest.mark.asyncio
+async def test_what_the_analyst_opened_in_a_session_is_not_scored_from_memory():
+    import asyncio
+    from types import SimpleNamespace
+
+    from yemu.core.orchestrator import Orchestrator
+
+    async def reasons(event):
+        raw = asyncio.get_running_loop().create_future()
+        raw.set_result({"rows": {"injected": LINUX["rows"]["injected"]}})
+        run = SimpleNamespace(memory_task=raw, events=[event], memory_matches=[{"pid": "900"}], windows=None)
+        findings = {"reasons": []}
+        await Orchestrator._add_memory(SimpleNamespace(_notify_ui=lambda *a: None), run, findings)
+        assert findings["memory"]["injected"]  # shown either way
+        return findings["reasons"]
+
+    assert await reasons({"pid": "900"})
+    assert not await reasons({"pid": "900", "manual": True})

@@ -425,6 +425,7 @@ class VMProvisioner:
             </console>
             <input type='tablet' bus='usb'/>
             <graphics type='spice' autoport='yes'/>
+            <graphics type='vnc'><listen type='none'/></graphics>
             <video>
               <model type='qxl'/>
             </video>

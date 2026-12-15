@@ -40,6 +40,14 @@ class _Agent:
     write_file = GuestAgent.write_file
 
 
+def vnc_index(text):
+    """Which of a domain's <graphics> is its VNC display, for openGraphicsFD; None without one."""
+    import xml.etree.ElementTree as ET
+
+    kinds = [g.get("type") for g in ET.fromstring(text).findall("./devices/graphics")]
+    return kinds.index("vnc") if "vnc" in kinds else None
+
+
 class VMManager(VMBackend):
     """libvirt / QEMU-KVM backend (Linux hosts)."""
 
@@ -528,6 +536,25 @@ class VMManager(VMBackend):
         if not os.access(path, os.R_OK):  # libvirtd wrote it as root or the qemu user
             raise MemoryDumpError(f"libvirt wrote the dump, but this user can't read it: {path}")
         return True
+
+    async def vnc_endpoint(self, vm_name):
+        """A connection to the domain's VNC display, opened by libvirt itself, so the display needs no port and no
+        password (a domain with SPICE only falls back to virt-viewer)."""
+
+        def open_fd():
+            dom = self._get_domain(vm_name, quiet=True)
+            if dom is None or not dom.isActive():
+                return None
+            index = vnc_index(dom.XMLDesc())
+            if index is None:
+                return None
+            return {"fd": dom.openGraphicsFD(index, libvirt.VIR_DOMAIN_OPEN_GRAPHICS_SKIPAUTH)}
+
+        try:
+            return await asyncio.to_thread(open_fd)
+        except libvirt.libvirtError as e:
+            self.logger.warning("Opening the VM's screen failed: %s", e)
+            return None
 
     async def open_gui(self, vm_name):
         self.logger.info(f"Opening GUI for {vm_name}")
