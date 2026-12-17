@@ -544,7 +544,8 @@ class QemuBackend(VMBackend):
         # a restart after the guest rebooted keeps the relay's port: the run's relay is already listening for it
         state["relay_port"] = self._keep_relay.pop(vm_name, None) or _free_port()
         loadvm = self._loadvm.pop(vm_name, None)
-        if loadvm and cable:  # its memory was saved on the other network; the disk is the same snapshot
+        if loadvm and cable:  # its memory was saved on the other network: revert the disk alone and cold boot
+            await self._run_tool(self.qemu_img, "snapshot", "-a", loadvm, vm["disk_path"])
             loadvm = None
         if loadvm:
             state["loadvm"] = loadvm

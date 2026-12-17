@@ -92,6 +92,12 @@ AS_ANALYST = (
     "HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus\"; fi; "
 )
 AS_ROOT = "as_user=; run_as=; session=; "
+# provisioning gave the analyst passwordless sudo, which would hand a sample root: take it away for this run
+# (the disk is reverted afterwards). Covers VMs built before provisioning stopped granting it.
+DROP_SUDO = (
+    "rm -f /etc/sudoers.d/90-cloud-init-users; "
+    "for g in sudo wheel admin; do gpasswd -d analyst $g >/dev/null 2>&1; done; "
+)
 
 
 def sample_kind(path):
@@ -272,6 +278,7 @@ class _Run:
         self.relay_task = None
         self.internet_exit = None  # "tor", "proxy" or "vpn": this run gets the real internet through it (online.py)
         self.gateway = self.internet = self.internet_task = None
+        self.internet_closed = False  # online.close has cut it and recorded what went out
         self.asked_hint = False
         self.clock_skew = 0.0  # seconds the guest's clock is ahead of the host's; its own log times are moved back
         self.guest_env = ""  # extra environment for the sample on a Linux guest: its locale (lived_in.apply_locale)
@@ -422,6 +429,11 @@ class Orchestrator:
                 self.logger.exception("Analysis failed")
                 self._notify_ui(f"Error: {e}", "CRITICAL")
 
+            # a run that failed or timed out mid-wait never reached online.close: cut it before scoring
+            try:
+                await online.close(self, run)
+            except Exception as e:  # noqa: BLE001  (the cleanup below still cuts it)
+                self._notify_ui(f"Could not record the real internet traffic: {e}", "WARN")
             if error:
                 await self.bus.publish(run.analysis_id, [("error", 0, "CRITICAL", {"error": error})])
             if status != "manual":
@@ -735,7 +747,8 @@ class Orchestrator:
             run.windows = WindowsGuest(self, run)
             await run.windows.inject()
             return
-        await self._cmd(run, f"mkdir -p -m 700 {q(run.workdir)}")
+        drop = "" if self.config["analysis"]["run_as_root"] else DROP_SUDO
+        await self._cmd(run, f"{drop}mkdir -p -m 700 {q(run.workdir)}")
         free = (await self._cmd(run, f"df -Pk {q(run.workdir)} | awk 'NR==2 {{print $4}}'")).strip()
         check_guest_space(run, int(free) * 1024 if free.isdigit() else None)
         injected = False

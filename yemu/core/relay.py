@@ -24,7 +24,10 @@ def proxy_problem(url):
     """Why a [fakenet].relay_proxy value can't be used, or None. Empty means real internet is off."""
     if not url or url == "direct":
         return None
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "the proxy is not a valid URL"
     if parts.scheme not in ("socks5", "socks5h", "http"):
         return "use socks5://host:port, http://host:port or direct"
     try:

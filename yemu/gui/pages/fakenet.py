@@ -168,7 +168,7 @@ class FakenetPage(QWidget):
                 wrap=True,
             )
         )
-        self.dns = _table(["Name", "Address (empty = NXDOMAIN)"])
+        self.dns = _table(["Name", "Address"])  # the note above says what an empty one does
         self.dns.setColumnWidth(0, 240)
         dl.addWidget(self.dns, 1)
         dl.addLayout(

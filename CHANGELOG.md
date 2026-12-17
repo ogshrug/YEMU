@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Security: a file a sample dropped is saved on the host under its hash, which the VM reports. A sample with root in the VM could report a path instead and make YEMU write outside its folder. Only 64 hex digits are accepted now.
+- Security: the `analyst` account that samples run as had passwordless `sudo`, so a sample could take root in the VM. New VMs no longer get it, and each run takes it away on older VMs before the sample arrives.
+- Fixed: on KVM (Linux hosts), or TCG with a memory snapshot, a run with the real internet started on the previous sample's disk, because the snapshot's memory can't be used on the gateway's network and the disk wasn't reverted on its own. Windows hosts with WHPX weren't affected.
+- Fixed: when a run with the real internet failed or timed out early, the sample stayed online while the run was scored, and what it sent wasn't recorded. It's now cut off and recorded first.
+- Fixed: analyzing a URL crashed on a link or redirect with a broken address, non-English letters or a space. These are now handled the way a browser does.
+- Fixed: JSON, STIX and MISP exports labelled local times as UTC, so they were off by your time zone.
+- Fixed: HTML, STIX and MISP exports failed on file names that weren't valid UTF-8.
+- Fixed: the DNS table's address column title on the Fake internet page was cut off.
+
 ## 0.9.62 (2026-12-15)
 
 - `yemu analyze --internet vpn`, or **Real internet through my VPN** on the Analyze page: the real internet for one run through your VPN. Every connection is tied to the VPN's network adapter (`[internet].vpn`, or the Fake internet page), so it fails when the VPN drops and never uses your normal connection. A VPN that shows your own address is refused before the sample starts.

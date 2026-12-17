@@ -11,7 +11,7 @@ from yemu import config as yemu_config
 from yemu import paths
 from yemu.core import gateway_vm, internet, online, report_model
 from yemu.core.internet import ExitProblem, Internet, way_out
-from yemu.core.orchestrator import Orchestrator
+from yemu.core.orchestrator import AnalysisAborted, Orchestrator
 from yemu.core.qemu_backend import QemuBackend
 from yemu.core.vm_manager import MockVMManager
 from yemu.storage.db import Database
@@ -410,3 +410,25 @@ async def test_the_guest_systems_own_traffic_is_refused_and_not_counted(monkeypa
         assert [(r["name"], r["result"].split(":")[0]) for r in w.net.records] == [
             ("slscr.update.Microsoft.com", "refused"), ("site.example", "resolved"), ("site.example", "not answered"),
         ] and len(w.net._lookups) == 1  # fmt: skip
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_fails_mid_wait_is_cut_off_and_recorded_before_scoring(tmp_path, monkeypatch):
+    seen = {}
+
+    def started_then_failed(self, run):  # the internet is open by now, before the wait that would close it
+        raise AnalysisAborted("the guest agent stopped answering")
+
+    real_score = Orchestrator._score_and_save
+
+    async def score(self, run, status):
+        seen["gateway_up"] = bool(run.gateway)
+        seen["closed"] = run.internet_closed
+        return await real_score(self, run, status)
+
+    monkeypatch.setattr(Orchestrator, "_launched", started_then_failed)
+    monkeypatch.setattr(Orchestrator, "_score_and_save", score)
+    report, messages, vm = await _run(tmp_path, monkeypatch)
+    assert report["status"] == "failed"
+    assert seen == {"gateway_up": False, "closed": True}
+    assert sum(m.startswith("Real internet: ") for m in messages) == 1  # recorded once, not again in the cleanup

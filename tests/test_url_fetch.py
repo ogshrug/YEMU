@@ -34,6 +34,17 @@ PAGES = {
     "/loop2": (302, {"Location": "/loop"}, b""),
     "/big": (200, {}, b"x" * (2 << 20)),
     "/to-local": (302, {"Location": "http://10.0.0.1/secret"}, b""),
+    # what browsers cope with: a broken link before the real one, and redirects with a space or non-ASCII
+    "/odd-links": (
+        200,
+        {"Content-Type": "text/html"},
+        b'<a download href="http://[x/a.exe">bad</a> <a download href="/files/invoice.sh">ok</a>',
+    ),
+    "/to-space": (302, {"Location": "/a b.sh"}, b""),
+    "/a%20b.sh": (200, {}, PAYLOAD),
+    "/to-cafe": (302, {"Location": "/caf\u00e9.sh"}, b""),
+    "/caf%C3%A9.sh": (200, {}, PAYLOAD),
+    "/to-broken": (302, {"Location": "http://[oops"}, b""),
 }
 
 
@@ -116,6 +127,21 @@ def test_a_dead_download_link_falls_back_to_the_page(site):
     assert got["chain"][-1]["status"] == 404
 
 
+@pytest.mark.parametrize("start", ["/odd-links", "/to-space", "/to-cafe"])
+def test_odd_links_and_redirects_are_followed_like_a_browser(site, start):
+    base, _ = site
+    got = url_fetch.fetch(f"{base}{start}", LOCAL)
+    url_fetch.discard(got["path"])
+    assert got["sha256"] == hashlib.sha256(PAYLOAD).hexdigest()
+
+
+def test_urls_that_cant_be_read_are_refused_not_crashed_on():
+    assert url_fetch.url_problem("http://[oops/a.exe") == "the URL isn't valid"
+    assert url_fetch.clean_url("https://b\u00fccher.example/\u00fc ber?q=a b") == (
+        "https://xn--bcher-kva.example/%C3%BC%20ber?q=a%20b"
+    )
+
+
 def test_the_servers_file_name_is_used(site):
     base, _ = site
     got = url_fetch.fetch(f"{base}/named", LOCAL)
@@ -130,6 +156,7 @@ def test_the_servers_file_name_is_used(site):
         ("/big", {"max_mb": 1}, "larger than [url].max_mb"),
         ("/start", {"max_redirects": 1}, "more than 1 redirects"),
         ("/nothing", {}, "HTTP 404"),
+        ("/to-broken", {}, "valid URL"),
     ],
 )
 def test_fetch_failures(site, path, cfg, message):

@@ -101,8 +101,9 @@ def events(net):
 
 async def close(orch, run):
     """The sample's time is up: cut it off before anything is collected, and record what went out."""
-    if not run.internet:
+    if not run.internet or run.internet_closed:
         return
+    run.internet_closed = True
     await stop(run)
     await orch.bus.publish(run.analysis_id, events(run.internet))
     s = run.internet.summary()

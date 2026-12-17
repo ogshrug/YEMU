@@ -297,8 +297,7 @@ class VMProvisioner:
                     "name": ANALYST,
                     "gecos": "YEMU analyst",
                     "shell": "/bin/bash",
-                    "lock_passwd": False,
-                    "sudo": "ALL=(ALL) NOPASSWD:ALL",
+                    "lock_passwd": False,  # no sudo: samples run as this account
                 },
             ],
             "chpasswd": {

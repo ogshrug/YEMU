@@ -31,7 +31,7 @@ FORMATS = {"json": ".json", "html": ".html", "stix": ".stix.json", "misp": ".mis
 
 
 def _ts(value=None):
-    """STIX/ISO timestamp in UTC; the DB stores UTC without a zone."""
+    """STIX/ISO timestamp in UTC; the DB stores this computer's local time without a zone."""
     dt = None
     if isinstance(value, datetime):
         dt = value
@@ -42,7 +42,7 @@ def _ts(value=None):
             dt = None
     dt = dt or datetime.now(timezone.utc)
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.astimezone()  # naive: local time
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
@@ -714,8 +714,20 @@ def _screenshots_html(frames):
     return f"<h2>Screenshots{total}</h2><div class='card shots'>{''.join(figures)}</div>"
 
 
+def _scrub(value):
+    """value with lone surrogates (bytes of a file name that weren't UTF-8) as U+FFFD: UTF-8 can't hold them."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "surrogatepass").decode("utf-8", "replace") if not value.isascii() else value
+    if isinstance(value, dict):
+        return {_scrub(k): _scrub(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_scrub(v) for v in value]
+    return value
+
+
 def export_text(report, fmt):
     """The export as text, for every format but PDF."""
+    report = _scrub(report)
     if fmt == "json":
         return to_json(report)
     if fmt == "html":
