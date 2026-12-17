@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.63 (2026-12-18)
 
 - Security: a file a sample dropped is saved on the host under its hash, which the VM reports. A sample with root in the VM could report a path instead and make YEMU write outside its folder. Only 64 hex digits are accepted now.
 - Security: the `analyst` account that samples run as had passwordless `sudo`, so a sample could take root in the VM. New VMs no longer get it, and each run takes it away on older VMs before the sample arrives.
