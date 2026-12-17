@@ -109,3 +109,29 @@ async def test_a_run_restored_from_memory_sets_the_guest_clock_and_reports_the_s
     started = [n for n in notes if n.startswith("The sample started ")]
     assert len(started) == 1 and "s after it was submitted (the VM was ready after " in started[0]
     assert 0 < timings["vm_ready"] <= timings["sample_started"]  # kept with the analysis, for comparing runs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cable", [None, "gateway.sock"])
+async def test_an_internet_run_after_a_memory_revert_still_gets_a_clean_disk(monkeypatch, cable):
+    from yemu.core import qemu_backend
+
+    b, tools = await backend(monkeypatch, "kvm", 3 << 30)
+    assert await b.revert_to_snapshot("v", "clean-baseline")
+    assert ("snapshot", "-a") not in tools  # left to -loadvm
+    started = []
+
+    async def stopped(name):
+        return False
+
+    def popen(cmd, **kwargs):
+        started.append(cmd)
+        raise OSError("no qemu here")
+
+    monkeypatch.setattr(b, "is_running", stopped)
+    monkeypatch.setattr(qemu_backend.vnc_tls, "make", lambda folder: folder)
+    monkeypatch.setattr(qemu_backend.subprocess, "Popen", popen)
+    assert not await b.start_vm("v", cable=cable)
+    # an internet run can't restore RAM saved on the other network, so its disk is reverted on its own
+    assert (("snapshot", "-a") in tools) is bool(cable)
+    assert ("-loadvm" in started[0]) is not cable

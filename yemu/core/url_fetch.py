@@ -20,7 +20,7 @@ import socket
 import ssl
 import time
 from html.parser import HTMLParser
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
 from yemu import paths
 from yemu.core.archives import safe_name
@@ -49,7 +49,10 @@ class FetchError(Exception):
 
 def url_problem(url):
     """Why url can't be fetched, or None."""
-    parts = urlsplit(url.strip())
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:  # e.g. an unclosed [ in the host
+        return "the URL isn't valid"
     if parts.scheme not in ("http", "https"):
         return "only http:// and https:// URLs can be analyzed"
     if not parts.hostname:
@@ -59,6 +62,28 @@ def url_problem(url):
     except ValueError:
         return "the URL's port isn't a number from 0 to 65535"
     return None
+
+
+def clean_url(url):
+    """url as a browser sends it: spaces and non-ASCII escaped, an international host name in its ASCII form.
+    Raises FetchError for a URL that can't be read at all."""
+    try:
+        parts = urlsplit(url.strip())
+        user, at, host = parts.netloc.rpartition("@")
+        netloc = user + at + host.encode("idna").decode("ascii")
+    except (ValueError, UnicodeError):
+        raise FetchError(f"{url[:200]} isn't a valid URL") from None
+    path = quote(parts.path, safe="/%:@!$&'()*+,;=~")
+    query = quote(parts.query, safe="/%:@!$&'()*+,;=~?")
+    return urlunsplit((parts.scheme, netloc, path, query, ""))
+
+
+def _join(base, link):
+    """link made absolute against base, or None when it isn't a URL at all."""
+    try:
+        return urljoin(base, link.strip())
+    except ValueError:
+        return None
 
 
 def looks_like_url(text):
@@ -251,8 +276,10 @@ class _Links(HTMLParser):
 
 
 def _is_download(link):
-    path = urlsplit(link).path.lower()
-    return path.endswith(DOWNLOAD_EXT)
+    try:
+        return urlsplit(link).path.lower().endswith(DOWNLOAD_EXT)
+    except ValueError:
+        return False
 
 
 def page_facts(html, base):
@@ -266,8 +293,8 @@ def page_facts(html, base):
         pass
 
     def absolute(link):
-        full = urljoin(base, link.strip())
-        return full if urlsplit(full).scheme in ("http", "https") else None
+        full = _join(base, link)
+        return full if full and not url_problem(full) else None
 
     candidates = []
     if parser.refresh:
@@ -312,6 +339,7 @@ def fetch(url, cfg):
     url = url.strip()
     if problem := url_problem(url):
         raise FetchError(problem)
+    url = clean_url(url)
     if problem := proxy_problem(cfg["proxy"]):
         raise FetchError(f"[url].proxy: {problem}")
     allow_private = bool(cfg.get("allow_private"))  # tests only: the local test server
@@ -321,8 +349,11 @@ def fetch(url, cfg):
     seen = set()
     for _ in range(int(cfg["max_redirects"]) + 1):
         try:
+            if current is None:
+                raise FetchError(f"the {via} doesn't lead to a valid URL")
             if problem := url_problem(current):
                 raise FetchError(f"{current}: {problem}")
+            current = clean_url(current)
             if current in seen:
                 raise FetchError(f"the URL loops back to {current}")
             seen.add(current)
@@ -340,11 +371,11 @@ def fetch(url, cfg):
         chain.append(hop)
         location = resp.headers.get("location")
         if resp.status in REDIRECTS and location:
-            current, via = urljoin(current, location), f"HTTP {resp.status}"
+            current, via = _join(current, location), f"HTTP {resp.status}"
             continue
         refresh = META_REFRESH.match(resp.headers.get("refresh", ""))
         if resp.status == 200 and refresh:
-            current, via = urljoin(current, refresh.group(1)), "Refresh header"
+            current, via = _join(current, refresh.group(1)), "Refresh header"
             continue
         if resp.status == 200 and _is_html(resp):
             page = page_facts(resp.body.decode("utf-8", "replace"), current)

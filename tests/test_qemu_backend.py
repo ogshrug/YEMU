@@ -316,7 +316,7 @@ def test_catalog_user_data_installs_the_agent_first_and_logs_in_the_analyst(key)
     from yemu.core.vm_provisioner import VMProvisioner
 
     data = yaml.safe_load(VMProvisioner().get_default_user_data(key, desktop=True))
-    assert data["users"][1]["name"] == "analyst"
+    assert data["users"][1]["name"] == "analyst" and "sudo" not in data["users"][1]  # samples run as it
     script = data["write_files"][0]["content"]
     assert script.index("setenforce 0") < script.index("qemu-guest-agent") < script.index("strace")
     assert script.index("strace") < script.index("lightdm")

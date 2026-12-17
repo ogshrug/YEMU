@@ -438,7 +438,7 @@ Every one gets an XFCE desktop that logs in by itself as `analyst`, so interacti
 The desktop app's **Prepare New VM** button runs the same flow:
 
 1. Downloads the distro's cloud image. It's cached, so the next VM reuses it.
-2. Builds a cloud-init seed. It creates the `analyst` account with a random password, turns off SSH password login, and installs `qemu-guest-agent`, `strace`, `bpftrace`, `tcpdump`, `yara` and the desktop. The guest logs the install to `/var/log/yemu-provision.log`, and YEMU stops with the failing step if one fails.
+2. Builds a cloud-init seed. It creates the `analyst` account with a random password and no `sudo` (samples run as it), turns off SSH password login, and installs `qemu-guest-agent`, `strace`, `bpftrace`, `tcpdump`, `yara` and the desktop. The guest logs the install to `/var/log/yemu-provision.log`, and YEMU stops with the failing step if one fails.
 3. Boots the VM on a **NAT** network so the guest can install its tools (`yemu-provision` on libvirt, user-mode NAT on qemu).
 4. Moves the VM onto the **isolated** analysis network: `malware-analysis` with no `<forward>` on libvirt, or `restrict=on` on qemu. Then it checks that the VM can no longer reach the internet.
 5. Installs the [software presets](#lived-in-guests) and makes the guest look used, still on the NAT network.

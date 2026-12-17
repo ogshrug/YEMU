@@ -1,5 +1,6 @@
 import json
 import re
+from datetime import datetime, timezone
 
 import pytest
 
@@ -83,7 +84,10 @@ def test_stix_bundle_is_consistent_and_only_has_the_samples_own_indicators():
     analysis = by_type["malware-analysis"][0]
     assert analysis["result"] == "malicious" and analysis["product"] == "yemu"
     assert set(analysis["analysis_sco_refs"]) <= set(ids) and analysis["sample_ref"] in ids
-    assert analysis["analysis_started"] == "2026-12-10T10:00:00.000Z"
+    # the DB keeps local time: 10:00 here is 10:00 minus this computer's UTC offset
+    utc = datetime(2026, 12, 10, 10).astimezone(timezone.utc)
+    assert analysis["analysis_started"] == utc.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    assert export._ts("2026-12-10T10:00:00+05:30") == "2026-12-10T04:30:00.000Z"  # a zone given is kept
     patterns = {i["pattern"] for i in by_type["indicator"]}
     assert "[ipv4-addr:value = '93.184.216.34']" in patterns
     assert "[domain-name:value = 'evil.example']" in patterns
@@ -174,3 +178,13 @@ def test_unattributed_fake_internet_names_count_only_when_the_sample_used_them()
     )
     values = [v for _k, v, _h in export.indicators(report)]
     assert values == ["cdn.loader.example", "http://cdn.loader.example/x.dll"]
+
+
+@pytest.mark.parametrize("fmt", ["json", "html", "stix", "misp"])
+def test_names_that_were_not_utf8_still_export(tmp_path, fmt):
+    # a guest file name's undecodable bytes arrive as lone surrogates, which UTF-8 can't hold
+    report = _report(filename="x\udcff.sh", processes=[{"pid": 1, "ppid": 0, "name": "b", "cmdline": "/tmp/\udce9"}])
+    report["iocs"].append({"type": "url", "value": "http://e.example/\udc80", "source": "fakenet", "process": "b"})
+    path = tmp_path / f"out{export.FORMATS[fmt]}"
+    export.write(report, fmt, path)
+    assert "\ufffd" in path.read_text(encoding="utf-8") or fmt == "json"

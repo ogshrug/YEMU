@@ -8,11 +8,13 @@ as the unprivileged analyst and can't rewrite them. The diff also shows whatever
 meantime, so it is listed but only the dropped programs' YARA and threat-intelligence matches are scored.
 """
 
+import re
 import shlex
 
 MAX_CHANGES = 5000  # rows kept from one diff
 MAX_DROPPED = 20  # dropped programs copied out per run
 MAX_DROPPED_MB = 16  # bigger ones are listed and hashed, not copied
+SHA256_RE = re.compile("[0-9a-fA-F]{64}")
 
 LINUX_PRUNE = ("/proc", "/sys", "/dev/pts", "/run", "/tmp/yemu-*", "/var/lib/apt/lists", "/var/log/journal")
 # tmpfs mounts malware likes, searched on top of / (find -xdev stays on one filesystem per starting point)
@@ -111,7 +113,8 @@ def parse_report(text):
     changes, dropped, total = [], [], 0
     for line in text.lstrip("\ufeff").splitlines():
         parts = line.split("\t")
-        if parts[0] == "dropped" and len(parts) == 4 and len(parts[1]) == 64:
+        # the hash becomes a host file name: only 64 hex digits, never a path the guest chose
+        if parts[0] == "dropped" and len(parts) == 4 and SHA256_RE.fullmatch(parts[1]):
             try:
                 dropped.append({"sha256": parts[1].lower(), "size": int(parts[2]), "path": parts[3]})
             except ValueError:

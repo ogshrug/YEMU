@@ -258,6 +258,9 @@ async def test_sample_runs_as_analyst_unless_configured(db, tmp_path, as_root):
     await Orchestrator(db, vm_manager=vm, config=cfg).run_analysis(_sample(tmp_path), guest_os="mock-ubuntu")
     (launch,) = [c for c in vm.commands if "strace -ff" in c]
     assert ("-u analyst" in launch) is not as_root
+    # the analyst's sudo is taken away before anything of the sample's reaches the guest
+    (setup,) = [c for c in vm.commands if "mkdir -p -m 700" in c]
+    assert ("rm -f /etc/sudoers.d/90-cloud-init-users" in setup) is not as_root
 
 
 @pytest.mark.asyncio
