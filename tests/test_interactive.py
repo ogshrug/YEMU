@@ -23,7 +23,7 @@ async def test_the_session_lasts_until_it_is_stopped_from_any_thread():
     clock = interactive.Session(loop)
     with pytest.raises(asyncio.TimeoutError):  # no time limit of its own
         await asyncio.wait_for(asyncio.shield(clock.wait()), 0.3)
-    assert clock.elapsed() >= 0.3
+    assert clock.elapsed() >= 0.25  # Windows clocks tick in ~16 ms steps
     threading.Thread(target=clock.stop).start()  # from the app's thread in real use
     await asyncio.wait_for(clock.wait(), 2)
     assert clock.stopped.is_set()
