@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from yemu.core import archives, online, url_fetch
 from yemu.core.orchestrator import ASK_CHOICES, ASK_TIMEOUT, Orchestrator
+from yemu.gui import theme
 from yemu.gui.live_panel import LivePanel
 from yemu.gui.vm_screen import VmScreen
 from yemu.gui.widgets import (
@@ -250,10 +251,12 @@ class AnalyzePage(QWidget):
         self.pcap = QCheckBox("Capture network traffic (PCAP)")
         self.pcap.setChecked(True)
         self.interactive = QCheckBox("Interactive session (you use the VM; it's traced and scored)")
+        # a session lasts until Close and report: Run for is for automatic runs
+        self.interactive.toggled.connect(lambda on: self.run_for.setEnabled(not on))
         self.interactive.setToolTip(
             "Opens the VM's console for you to work in and records the run as usual. Start the sample yourself; "
-            "what it does, and what you start that opens it or a file it dropped, is scored. Run for sets how long "
-            "the session lasts; Add time and Stop and report appear while it runs."
+            "what it does, and what you start that opens it or a file it dropped, is scored. It lasts until you "
+            "press Close and report (or Stop and kill to discard it)."
         )
         self.internet = QComboBox()
         self.internet.addItem("Fake internet (nothing leaves the VM)", "")
@@ -302,26 +305,28 @@ class AnalyzePage(QWidget):
         pl.addWidget(self.bar)
         self.tracker = StageTracker([(k, t) for k, t, _ in STAGES])
         pl.addWidget(self.tracker)
-        # an interactive session's controls, shown while the analyst has the VM
+        # a run's controls, shown while it runs; the session's clock and Ctrl+Alt+Del only in interactive sessions
         self.session_row = QWidget()
         sr = QHBoxLayout(self.session_row)
         sr.setContentsMargins(0, 4, 0, 0)
         self.session_left = label("", "Muted")
-        self.add_time_btn = button("Add time", "plus")
-        self.add_time_btn.setToolTip("Two more minutes (never past [analysis].timeout less the time to collect)")
-        self.add_time_btn.clicked.connect(self._add_time)
-        self.stop_btn = button("Stop and report", "stop")
-        self.stop_btn.setToolTip("End the session now: collect what was recorded and score it")
-        self.stop_btn.clicked.connect(self._stop_session)
+        on_fill = theme.active()["on_fill"]
+        self.finish_btn = button("Close and report", "check", "Finish", color=on_fill)
+        self.finish_btn.setToolTip("End the sample's time, or the session, now: collect what was recorded and score it")
+        self.finish_btn.clicked.connect(self._finish_run)
+        self.kill_btn = button("Stop and kill", "stop", "Kill", color=on_fill)
+        self.kill_btn.setToolTip("Power the VM off now and discard the run: no report")
+        self.kill_btn.clicked.connect(self._kill_run)
         self.cad_btn = button("Ctrl+Alt+Del", "keyboard")
         self.cad_btn.setToolTip("Send Ctrl+Alt+Del to the VM (the Windows sign-in screen asks for it)")
         self.cad_btn.clicked.connect(self._ctrl_alt_del)
         sr.addWidget(self.session_left)
         sr.addStretch(1)
         sr.addWidget(self.cad_btn)
-        sr.addWidget(self.add_time_btn)
-        sr.addWidget(self.stop_btn)
+        sr.addWidget(self.finish_btn)
+        sr.addWidget(self.kill_btn)
         self.session_row.hide()
+        self.in_session = False
         self.cut_btn = button("Stop internet", "stop", "Danger")
         self.cut_btn.setToolTip("Close the sample's real connections now and refuse new ones. The run goes on.")
         self.cut_btn.clicked.connect(self._cut_internet)
@@ -625,6 +630,7 @@ class AnalyzePage(QWidget):
         self.live.start()
         self.status.setText("Running")
         self._update_start()
+        self._show_controls(True)
         orch = self.orch = Orchestrator(
             self.ctx.db,
             vm_manager=self.ctx.backend,
@@ -740,7 +746,7 @@ class AnalyzePage(QWidget):
         self.vm_screen.show()
         self.vm_screen.open(endpoint)
         self.vm_screen.setFocus()
-        self.cad_btn.setVisible(not self.session_row.isHidden())
+        self.cad_btn.setVisible(self.in_session)
 
     def _ctrl_alt_del(self):
         self.vm_screen.ctrl_alt_del()
@@ -759,8 +765,17 @@ class AnalyzePage(QWidget):
         self.right.setStretch(live, 6 if shown else 3)
         self.right.setStretch(live + 1, 1 if shown else 2)
 
-    def _show_session(self, shown):
+    def _show_controls(self, shown):
+        """Close and report and Stop and kill, for the whole run."""
         self.session_row.setVisible(shown)
+        self.finish_btn.setEnabled(shown)
+        self.kill_btn.setEnabled(shown)
+        if not shown:
+            self._show_session(False)
+
+    def _show_session(self, shown):
+        self.in_session = shown
+        self.session_left.setVisible(shown)
         self.cad_btn.setVisible(shown and not self.vm_screen.isHidden())
         if not shown:
             self._close_screen()
@@ -774,16 +789,32 @@ class AnalyzePage(QWidget):
         session = self._session()
         if session is None:
             return
-        left = int(session.remaining())
-        self.session_left.setText(f"Interactive session: {left // 60}:{left % 60:02d} left")
+        n = int(session.elapsed())
+        h, m = divmod(n // 60, 60)
+        self.session_left.setText(f"Session {f'{h}:{m:02d}' if h else m}:{n % 60:02d}")
+        self.session_left.setMinimumWidth(self.session_left.sizeHint().width())  # in the styled font: never cut
 
-    def _add_time(self):
-        if session := self._session():
-            session.add_time()  # thread-safe: it hops to the analysis loop
+    def _finish_run(self):
+        if self.orch:
+            self.orch.finish()  # thread-safe: it hops to the analysis loop
+        self.finish_btn.setEnabled(False)
+        self._show_session(False)
 
-    def _stop_session(self):
-        if session := self._session():
-            session.stop()
+    def _kill_run(self):
+        if not self.orch:
+            return
+        if (
+            MessageBox.question(
+                self,
+                "Stop and kill?",
+                "The VM is powered off now and this run is discarded: nothing is collected or scored.",
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        self.orch.kill()
+        self.finish_btn.setEnabled(False)
+        self.kill_btn.setEnabled(False)
         self._show_session(False)
 
     def _advance(self, key):
@@ -805,10 +836,10 @@ class AnalyzePage(QWidget):
         if not self.ctx.analysis_running:
             return
         self.log.append_line(msg, severity)
-        if msg.startswith("Interactive session: ") and "the time is up" not in msg:
+        if msg.startswith("Interactive session: "):
             self._show_session(True)
-        elif msg.startswith(("Interactive session stopped", "Interactive session: the time is up")):
-            self._show_session(False)
+        elif msg.startswith(("Collecting behavioral logs", "Closed by you")):
+            self.finish_btn.setEnabled(False)  # the sample's time is over
         elif msg.startswith("Real internet: "):
             self.cut_btn.hide()  # the sample has ended and is cut off
         for key, _, prefixes in STAGES:
@@ -832,7 +863,7 @@ class AnalyzePage(QWidget):
     def _finished(self, analysis_id):
         self.ctx.analysis_running = False
         self.live.stop()
-        self._show_session(False)
+        self._show_controls(False)
         self._reset_internet()
         if self.current_stage and self.tracker.state(self.current_stage) == "active":
             self.tracker.set_state(self.current_stage, "warn" if self.stage_had_warning else "done")
@@ -848,7 +879,7 @@ class AnalyzePage(QWidget):
     def _crashed(self, error):
         self.ctx.analysis_running = False
         self.live.stop()
-        self._show_session(False)
+        self._show_controls(False)
         self._reset_internet()
         self.status.setText("Crashed")
         self.log.append_line(f"Analysis crashed: {error}", "CRITICAL")

@@ -178,6 +178,26 @@ def test_private_and_local_addresses_are_refused(site, monkeypatch):
         assert url_fetch.url_problem(bad)
 
 
+@pytest.mark.parametrize(
+    ("ip", "public"),
+    [
+        ("93.184.216.34", True),
+        ("2606:4700:8ca5:72db:f264:0:ef6b:ff98", True),  # most sites have IPv6 too: it was refused
+        ("10.0.0.1", False),
+        ("::1", False),
+        ("fe80::1", False),
+        ("fd00::1", False),
+        ("ff02::1", False),
+        ("::ffff:10.0.0.1", False),  # IPv4 private addresses dressed as IPv6
+        ("2002:0a00:0001::1", False),
+    ],
+)
+def test_public_addresses(ip, public):
+    import ipaddress
+
+    assert url_fetch._public(ipaddress.ip_address(ip)) is public
+
+
 def test_a_socks5_proxy_carries_the_requests(site):
     base, _ = site
     target_port = int(base.rsplit(":", 1)[1])

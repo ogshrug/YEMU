@@ -268,6 +268,7 @@ async def test_provisioning_flow_isolates_before_snapshot():
         backend, "vm1", provisioner=FakeProvisioner(), progress=lambda m, f: messages.append((m, f))
     )
     assert password == "pw123"
+    assert backend.passwords == {"analyst": "pw123"}  # through the agent: the seed ISO holds no password
     assert backend.calls == [
         ("define", PROVISION_NETWORK, "seed.iso"),
         ("switch", PROVISION_NETWORK, "malware-analysis"),
@@ -317,6 +318,7 @@ def test_catalog_user_data_installs_the_agent_first_and_logs_in_the_analyst(key)
 
     data = yaml.safe_load(VMProvisioner().get_default_user_data(key, desktop=True))
     assert data["users"][1]["name"] == "analyst" and "sudo" not in data["users"][1]  # samples run as it
+    assert "chpasswd" not in data and "password" not in str(data)
     script = data["write_files"][0]["content"]
     assert script.index("setenforce 0") < script.index("qemu-guest-agent") < script.index("strace")
     assert script.index("strace") < script.index("lightdm")
@@ -432,3 +434,20 @@ async def test_console_tools_open_no_window(monkeypatch):
     with pytest.raises(OSError):
         await b._run_tool("qemu-img", "info", "d.qcow2")
     assert len(calls) == 3 and all(c.items() >= NO_WINDOW.items() for c in calls)
+
+
+@pytest.mark.asyncio
+async def test_first_boot_discs_are_removed_once_detached_and_with_the_vm():
+    from yemu import paths
+
+    b = _backend_with("tcg")
+    store = paths.vm_storage_dir()
+    seed, answers, other = (store / n for n in ("a-cloud-init.iso", "b-windows-auto.iso", "a-windows.iso"))
+    for f in (seed, answers, other):
+        f.write_bytes(b"x")
+    await b.define_vm(VMSpec(name="a", disk_path="d.qcow2", network=PROVISION_NETWORK, cloud_init_path=str(seed)))
+    await b.switch_network("a", PROVISION_NETWORK, "malware-analysis")
+    assert not seed.exists() and other.exists()  # a Windows ISO someone downloaded stays
+    await b.define_vm(VMSpec(name="b", disk_path="d.qcow2", windows_auto_path=str(answers)))
+    await b.delete_vm("b")  # e.g. provisioning failed before the switch: the answer file holds the password
+    assert not answers.exists()

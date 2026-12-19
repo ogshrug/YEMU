@@ -18,19 +18,15 @@ def _ev(pid, ppid, action, path, kind="file", **kw):
 
 
 @pytest.mark.asyncio
-async def test_the_session_clock_adds_time_up_to_the_ceiling_and_stops_from_any_thread():
+async def test_the_session_lasts_until_it_is_stopped_from_any_thread():
     loop = asyncio.get_running_loop()
-    clock = interactive.Session(loop, 0.3, loop.time() + 1.0)
-    clock.add_time(100)  # from the app's thread in real use; capped by [analysis].timeout less collection
-    await asyncio.sleep(0)
-    assert 0.9 < clock.remaining() <= 1.0
-    threading.Thread(target=clock.stop).start()
+    clock = interactive.Session(loop)
+    with pytest.raises(asyncio.TimeoutError):  # no time limit of its own
+        await asyncio.wait_for(asyncio.shield(clock.wait()), 0.3)
+    assert clock.elapsed() >= 0.3
+    threading.Thread(target=clock.stop).start()  # from the app's thread in real use
     await asyncio.wait_for(clock.wait(), 2)
     assert clock.stopped.is_set()
-    # and without Stop, the time running out ends it
-    short = interactive.Session(loop, 0.2, loop.time() + 10)
-    await asyncio.wait_for(short.wait(), 2)
-    assert not short.stopped.is_set() and short.remaining() == 0
 
 
 def test_the_sample_and_what_opens_its_drops_are_scored_the_rest_is_manual():
@@ -117,7 +113,15 @@ async def test_a_mock_interactive_session_is_traced_and_scored(tmp_path, caplog)
     caplog.set_level(logging.INFO, logger="yemu")
     try:
         orch = Orchestrator(db, vm_manager=backend, ui_callback=lambda m, s="INFO": messages.append(m))
+
+        async def close_when_started():  # Close and report, as the app's button does
+            while orch.session is None:
+                await asyncio.sleep(0.05)
+            threading.Thread(target=orch.finish).start()
+
+        closer = asyncio.create_task(close_when_started())
         aid = await orch.run_analysis(str(sample), guest_os="mock-ubuntu", run_gui=True, execution_wait=1)
+        await closer
         details = await db.get_analysis_details(aid)
     finally:
         await db.close()
@@ -129,7 +133,46 @@ async def test_a_mock_interactive_session_is_traced_and_scored(tmp_path, caplog)
     assert any("Computing threat score" in m for m in messages)
     assert details["status"] == "completed" and details["verdict"] != "manual"
     assert json.loads(details["scoring"])  # scored like any run
-    assert orch.session is not None and orch.session.remaining() == 0
+    assert "Closed by you; collecting and scoring." in messages
+
+
+@pytest.mark.asyncio
+async def test_stop_and_kill_powers_off_and_keeps_no_report(tmp_path):
+    from yemu.core.orchestrator import Orchestrator
+    from yemu.core.vm_manager import MockVMManager
+    from yemu.storage.db import Database
+
+    sample = tmp_path / "s.sh"
+    sample.write_text("echo hi\n", encoding="utf-8")
+    db = Database(str(tmp_path / "t.db"))
+    await db.connect()
+    stopped = []
+    backend = MockVMManager()
+    real_stop = backend.stop_vm
+
+    async def stop_vm(name):
+        stopped.append(name)
+        return await real_stop(name)
+
+    backend.stop_vm = stop_vm
+    messages = []
+    try:
+        orch = Orchestrator(db, vm_manager=backend, ui_callback=lambda m, s="INFO": messages.append(m))
+
+        async def kill_when_started():
+            while orch.session is None:
+                await asyncio.sleep(0.05)
+            threading.Thread(target=orch.kill).start()
+
+        killer = asyncio.create_task(kill_when_started())
+        aid = await asyncio.wait_for(orch.run_analysis(str(sample), guest_os="mock-ubuntu", run_gui=True), 60)
+        await killer
+        details = await db.get_analysis_details(aid)
+    finally:
+        await db.close()
+    assert details["status"] == "interrupted" and "killed by you" in details["error"]
+    assert not details["scoring"] and not any("Computing threat score" in m for m in messages)
+    assert stopped and stopped[-1] == "mock-ubuntu"
 
 
 @pytest.mark.asyncio
@@ -150,6 +193,7 @@ async def test_the_apps_own_screen_replaces_the_outside_viewer(tmp_path):
 
     async def show_screen(name):
         shown.append(name)
+        orch.finish()  # the session ends as soon as it starts
         return True
 
     windows, start = [], backend.start_vm

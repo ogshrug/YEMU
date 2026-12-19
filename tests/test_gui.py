@@ -127,7 +127,7 @@ def test_mock_analysis_end_to_end_through_gui(gui, tmp_path, monkeypatch):
     assert not pump(app, lambda: report.report is not None, timeout=1)
 
 
-def test_an_interactive_session_has_add_time_and_stop_and_report(gui, tmp_path):
+def test_an_interactive_session_runs_until_close_and_report(gui, tmp_path):
     app, ctx, win = gui
     sample = tmp_path / "s.sh"
     sample.write_text("echo hi\n", encoding="utf-8")
@@ -135,19 +135,35 @@ def test_an_interactive_session_has_add_time_and_stop_and_report(gui, tmp_path):
     assert pump(app, lambda: page.snap_combo.currentText() == "clean-baseline")
     page.set_sample(str(sample))
     page.interactive.setChecked(True)
-    page.run_for.setValue(60)
+    page.run_for.setValue(5)  # no longer ends a session
     page.start()
-    assert pump(app, lambda: not page.session_row.isHidden(), 60)
-    session = page.orch.session
-    before = session.deadline
-    page.add_time_btn.click()
-    assert pump(app, lambda: session.deadline > before)
-    assert "left" in page.session_left.text()
-    page.stop_btn.click()
+    assert not page.session_row.isHidden() and page.finish_btn.isEnabled() and page.kill_btn.isEnabled()
+    assert pump(app, lambda: page.in_session, 60)
+    assert not pump(app, lambda: not ctx.analysis_running, timeout=8)  # still going past Run for
+    assert page.session_left.text().startswith("Session 0:")
+    page.finish_btn.click()
     assert pump(app, lambda: not ctx.analysis_running, 60)
     assert page.session_row.isHidden()
     assert pump(app, lambda: not page.result_card.isHidden())
     assert page.status.text().startswith("Done")  # scored like any run, not "manual"
+    page.interactive.setChecked(False)
+
+
+def test_stop_and_kill_discards_the_run(gui, tmp_path, monkeypatch):
+    app, ctx, win = gui
+    sample = tmp_path / "s.sh"
+    sample.write_text("echo hi\n", encoding="utf-8")
+    page = win.pages["analyze"]
+    assert pump(app, lambda: page.snap_combo.currentText() == "clean-baseline")
+    monkeypatch.setattr(widgets.MessageBox, "question", lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes)
+    page.set_sample(str(sample))
+    page.interactive.setChecked(True)
+    page.start()
+    assert pump(app, lambda: page.in_session, 60)
+    page.kill_btn.click()
+    assert pump(app, lambda: not ctx.analysis_running, 60)
+    assert pump(app, lambda: not page.result_card.isHidden())
+    assert page.status.text().startswith("Interrupted")
     page.interactive.setChecked(False)
 
 
@@ -739,11 +755,12 @@ def test_vm_screen_takes_the_options_room_during_a_session(gui):
     import asyncio
 
     assert asyncio.run(ctx.backend.vnc_endpoint("mock-ubuntu")) is None  # mock: QEMU's window or a viewer instead
+    page._show_controls(True)  # a run is going
     page._show_session(True)
     page._open_screen({"host": "127.0.0.1", "port": 1})  # nothing listens: the screen says so
     assert page.vm_screen.isVisibleTo(win) and not page.left_column.isVisibleTo(win) and page.cad_btn.isVisibleTo(win)
     assert pump(app, lambda: "closed" in page.vm_screen.message)
-    page._show_session(False)
+    page._show_controls(False)  # the run ended
     assert not page.vm_screen.isVisibleTo(win) and page.left_column.isVisibleTo(win)
     assert page.tracker.isVisibleTo(win)
 
@@ -825,3 +842,21 @@ def test_a_finished_run_squeezes_nothing_at_the_default_size(gui, tmp_path):
         pump(app, lambda: False, 0.3)
         cut = [w.text() for w in page.tracker.findChildren(QLabel) if w.height() < w.fontMetrics().height()]
         assert not cut and page.live.height() >= page.live.minimumHeight(), (height, cut)
+
+
+def test_settings_saves_file_openers(gui, monkeypatch):
+    app, ctx, win = gui
+    page = win.pages["settings"]
+    warnings = []
+    monkeypatch.setattr(widgets.MessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
+    page._add_opener({"ext": "PDF", "os": "windows", "program": "reader.exe", "args": "/open {file}"})
+    page.save()
+    assert yemu_config.load()["analysis"]["openers"] == [
+        {"ext": ".pdf", "os": "windows", "program": "reader.exe", "args": "/open {file}"}
+    ]
+    page._add_opener({"ext": ".pdf", "os": "windows", "program": "other.exe", "args": ""})
+    page.save()  # the same type twice for one guest is refused, and nothing is saved
+    assert warnings and "another opener" in warnings[0]
+    assert len(yemu_config.load()["analysis"]["openers"]) == 1
+    page.load()
+    assert page.openers.rowCount() == 1

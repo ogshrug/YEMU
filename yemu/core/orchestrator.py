@@ -30,6 +30,7 @@ from yemu.core import (
     lived_in,
     memory_forensics,
     online,
+    openers,
     process_dumps,
     reboot,
     screenshots,
@@ -279,6 +280,9 @@ class _Run:
         self.internet_exit = None  # "tor", "proxy" or "vpn": this run gets the real internet through it (online.py)
         self.gateway = self.internet = self.internet_task = None
         self.internet_closed = False  # online.close has cut it and recorded what went out
+        self.finish = asyncio.Event()  # Close and report: end the sample's time (or the session) now
+        self.killed = False  # Stop and kill: power off, no report
+        self.pipeline_task = None
         self.asked_hint = False
         self.clock_skew = 0.0  # seconds the guest's clock is ahead of the host's; its own log times are moved back
         self.guest_env = ""  # extra environment for the sample on a Linux guest: its locale (lived_in.apply_locale)
@@ -301,6 +305,8 @@ class Orchestrator:
         "text" and "choices" (keys of ASK_CHOICES); without it, questions get [fakenet].unknown_ips' answer."""
         self.ask = ask
         self.session = None  # the interactive session, once it has started
+        self.run: Any = None  # the run in progress, for finish() and kill()
+        self.loop: Any = None
         self.internet = None  # an internet run's Internet (internet.py): cut() ends its access
         self.show_screen = None  # the app's own VM screen: async (vm_name) -> True when it's drawing it
         self.db = db
@@ -321,6 +327,38 @@ class Orchestrator:
     async def _cmd(self, run, command):
         return await self.vm_manager.run_command(run.guest_os, command)
 
+    # the app's buttons; safe to call from any thread
+    def finish(self):
+        """Close and report: the sample's time (or the interactive session) ends now; collect and score as usual."""
+        if self.run:
+            self.loop.call_soon_threadsafe(self.run.finish.set)
+
+    def kill(self):
+        """Stop and kill: cancel the run, power the VM off, keep no report."""
+        if self.run:
+            self.loop.call_soon_threadsafe(self._kill)
+
+    def _kill(self):
+        run = self.run
+        run.killed = True
+        run.finish.set()
+        if run.pipeline_task and not run.pipeline_task.done():
+            run.pipeline_task.cancel()
+
+    async def _until_finished(self, run, wait):
+        """Awaits wait (the sample's time), cut short by Close and report."""
+        task = asyncio.ensure_future(wait)
+        done = asyncio.ensure_future(run.finish.wait())
+        try:
+            await asyncio.wait({task, done}, return_when=asyncio.FIRST_COMPLETED)
+            if task.done():
+                return task.result()
+            self._notify_ui("Closed by you; collecting and scoring.")
+        finally:
+            for t in (task, done):
+                t.cancel()
+            await asyncio.gather(task, done, return_exceptions=True)
+
     # ------------------------------------------------------------------ entry point
     async def run_analysis(
         self,
@@ -339,7 +377,8 @@ class Orchestrator:
         internet: "tor", "proxy" or "vpn" lets this sample reach the real internet through it (online.py)."""
         acfg = self.config["analysis"]
         run = _Run(sample_path, guest_os, snapshot_name, run_gui, run_pcap)
-        run.submitted = asyncio.get_running_loop().time()
+        self.run, self.loop = run, asyncio.get_running_loop()
+        run.submitted = self.loop.time()
         run.execution_wait = int(execution_wait or acfg["execution_wait"])
         run.origin = origin
         run.internet_exit = internet
@@ -412,7 +451,10 @@ class Orchestrator:
         try:
             try:
                 run.pipeline_started = asyncio.get_running_loop().time()
-                await asyncio.wait_for(self._pipeline(run), timeout=self._time_limit(run))
+                if run.killed:  # Stop and kill before the VM was even started
+                    raise asyncio.CancelledError
+                run.pipeline_task = asyncio.ensure_future(self._pipeline(run))
+                await asyncio.wait_for(run.pipeline_task, timeout=self._time_limit(run))
                 if run.keep_vm:
                     status = "manual"
             except asyncio.TimeoutError:
@@ -423,7 +465,10 @@ class Orchestrator:
                 self._notify_ui(f"Analysis aborted: {e}", "CRITICAL")
             except asyncio.CancelledError:
                 status, error = "interrupted", "The analysis was cancelled"
-                raise
+                if not run.killed:
+                    raise
+                error = "Stopped and killed by you; no report"  # only the pipeline was cancelled: carry on
+                self._notify_ui(error, "WARN")
             except Exception as e:
                 status, error = "failed", f"{type(e).__name__}: {e}"
                 self.logger.exception("Analysis failed")
@@ -436,7 +481,7 @@ class Orchestrator:
                 self._notify_ui(f"Could not record the real internet traffic: {e}", "WARN")
             if error:
                 await self.bus.publish(run.analysis_id, [("error", 0, "CRITICAL", {"error": error})])
-            if status != "manual":
+            if status != "manual" and not run.killed:
                 await self._score_and_save(run, status)
         finally:
             await live.stop(run)
@@ -562,6 +607,8 @@ class Orchestrator:
             return False
 
     def _time_limit(self, run):
+        if run.run_gui:  # an interactive session lasts until the analyst closes or kills it
+            return None
         return self.config["analysis"]["timeout"] + reboot.extra_time(self, run) + online.extra_time(run)
 
     async def _pipeline(self, run):
@@ -591,7 +638,9 @@ class Orchestrator:
             user = None if run.run_gui else asyncio.create_task(self._simulate_user(run))
             screens = asyncio.create_task(self._screenshots(run))
             try:
-                await (interactive.session(self, run, login) if run.run_gui else run.windows.wait_for_exit())
+                await self._until_finished(
+                    run, interactive.session(self, run, login) if run.run_gui else run.windows.wait_for_exit()
+                )
                 if reboot.wanted(self, run) and not run.rebooted:
                     await reboot.restart(self, run)
             finally:
@@ -648,7 +697,9 @@ class Orchestrator:
         screens = asyncio.create_task(self._screenshots(run))
         await asyncio.sleep(0)  # let it start, even if the sample exits at once
         try:
-            await (interactive.session(self, run, login) if run.run_gui else self._wait_for_exit(run))
+            await self._until_finished(
+                run, interactive.session(self, run, login) if run.run_gui else self._wait_for_exit(run)
+            )
         finally:
             for task in (user, screens):
                 if task:
@@ -794,7 +845,11 @@ class Orchestrator:
             # only the traced sample goes to the background: a backgrounded `a && b` list keeps the agent's
             # output pipe open, so the agent would wait for the sample to finish. The folder stays root's, so
             # an unprivileged sample can read itself but not touch the logs.
-            target = await interactivity.linux_command(self, run, run.workdir) or s  # an email: its stages
+            if opener := openers.find(self.config, "linux", run.guest_sample):  # [[analysis.openers]]
+                self._notify_ui(f"Opening the sample with {openers.describe(opener)} ([[analysis.openers]])")
+                target = openers.linux_command(opener, run.guest_sample)
+            else:
+                target = await interactivity.linux_command(self, run, run.workdir) or s  # an email: its stages
             await self._cmd(
                 run,
                 f"{user}chmod 755 {w} {s} && cd {w} && ({self._traced(run, target)} </dev/null >/dev/null 2>&1 &)",
