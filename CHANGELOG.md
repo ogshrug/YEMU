@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.64 (2026-12-20)
 
 - **Close and report** (orange) and **Stop and kill** (red) on the Analyze page, for every run: end the sample's time now and score what was recorded, or power the VM off and discard the run.
 - Interactive sessions no longer end on a timer: they last until you press Close and report or Stop and kill. **Add time** is gone.
