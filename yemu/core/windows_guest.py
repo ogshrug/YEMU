@@ -15,7 +15,7 @@ import time
 from datetime import datetime
 
 from yemu import paths
-from yemu.core import sysmon
+from yemu.core import openers, sysmon
 from yemu.core.vm_backend import POWERSHELL, GuestCommandError
 
 CMD = r"C:\Windows\System32\cmd.exe"
@@ -298,7 +298,11 @@ class WindowsGuest:
             if run.sysmon_from is not None:
                 self._live_from(await self.ps(head))
             return
-        program, arguments = launch(run.guest_sample)
+        if opener := openers.find(self.orch.config, "windows", run.guest_sample):  # [[analysis.openers]]
+            self.orch._notify_ui(f"Opening the sample with {openers.describe(opener)} ([[analysis.openers]])")
+            program, arguments = openers.windows_launch(opener, run.guest_sample)
+        else:
+            program, arguments = launch(run.guest_sample)
         task = q(f"yemu-{secrets.token_hex(4)}")
         out = await self.ps(
             (head if run.sysmon_from is not None else "")

@@ -6,6 +6,7 @@ from argparse import Namespace
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QBoxLayout,
     QCheckBox,
     QComboBox,
@@ -19,12 +20,15 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QScrollArea,
     QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from yemu import __version__, paths
 from yemu import config as yemu_config
+from yemu.core import openers
 from yemu.core.updates import REPO_URL
 from yemu.core.vm_backend import BACKENDS
 from yemu.core.yara_sync import RuleSyncError, describe_source, syncs_from_config
@@ -119,6 +123,36 @@ class SettingsPage(QWidget):
         vl.addStretch(1)
         self._cards.append((vm_card, False))
 
+        # what opens a file type in the guest ([[analysis.openers]])
+        o_card, ol = card()
+        ol.addWidget(label("Open files with", "SectionTitle"))
+        ol.addWidget(
+            label(
+                "A program that opens a file type in the guest, in place of running the sample (Linux) or its usual "
+                "program (Windows). {file} in the arguments is the sample; it goes at the end if left out.",
+                "Muted",
+                wrap=True,
+            )
+        )
+        self.openers = QTableWidget(0, 4)
+        self.openers.setHorizontalHeaderLabels(["Type", "Guest", "Program", "Arguments"])
+        self.openers.horizontalHeader().setStretchLastSection(True)
+        self.openers.verticalHeader().setVisible(False)
+        self.openers.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.openers.setMinimumHeight(140)
+        for col, width in ((0, 90), (1, 110), (2, 320)):
+            self.openers.setColumnWidth(col, width)
+        ol.addWidget(self.openers, 1)
+        row = QHBoxLayout()
+        add = button("Add type", "plus")
+        add.clicked.connect(lambda: self._add_opener({"ext": ".pdf", "os": "linux", "program": "", "args": "{file}"}))
+        remove = button("Remove", "trash")
+        remove.clicked.connect(lambda: self.openers.removeRow(self.openers.currentRow()))
+        row.addWidget(add)
+        row.addWidget(remove)
+        row.addStretch(1)
+        ol.addLayout(row)
+
         # QEMU
         q_card, ql = card()
         ql.addWidget(label("QEMU backend", "SectionTitle"))
@@ -178,6 +212,7 @@ class SettingsPage(QWidget):
         ul.addLayout(f)
         ul.addStretch(1)
         self._cards.append((u_card, False))
+        self._cards.append((o_card, True))  # after the two-column rows, so it leaves no gap
 
         # Updates
         up_card, upl = card()
@@ -436,6 +471,9 @@ class SettingsPage(QWidget):
         self.defender.setChecked(bool(c["analysis"]["windows_defender"]))
         self.defender_scan.setChecked(bool(c["analysis"]["windows_defender_scan"]))
         self.reboot.setChecked(bool(c["analysis"]["reboot"]))
+        self.openers.setRowCount(0)
+        for entry in c["analysis"]["openers"]:
+            self._add_opener(entry)
         self.bin_dir.setText(c["qemu"]["bin_dir"])
         self.accel.setCurrentText(c["qemu"]["accel"])
         self.extra_args.setText(" ".join(c["qemu"]["extra_args"]))
@@ -469,6 +507,30 @@ class SettingsPage(QWidget):
         self._show_dump_mode(m["cleanup"] == "auto")
         self._show_dump_usage()
         self._source_changed()
+
+    # --- openers ---
+    def _add_opener(self, entry):
+        row = self.openers.rowCount()
+        self.openers.insertRow(row)
+        guest = QComboBox()
+        guest.addItems(openers.OSES)
+        guest.setCurrentText(entry.get("os", "linux"))
+        self.openers.setCellWidget(row, 1, guest)
+        for col, key in ((0, "ext"), (2, "program"), (3, "args")):
+            self.openers.setItem(row, col, QTableWidgetItem(entry.get(key, "")))
+        self.openers.setCurrentCell(row, 0)
+
+    def _opener_rows(self):
+        out = []
+        for row in range(self.openers.rowCount()):
+            text = [item.text().strip() if (item := self.openers.item(row, c)) else "" for c in (0, 2, 3)]
+            if not any(text):
+                continue
+            ext = text[0] if text[0].startswith(".") else f".{text[0]}"
+            guest = self.openers.cellWidget(row, 1)
+            os_name = guest.currentText() if isinstance(guest, QComboBox) else "linux"
+            out.append({"ext": ext.lower(), "os": os_name, "program": text[1], "args": text[2]})
+        return out
 
     # --- memory dumps ---
     def _show_dump_mode(self, automatic):
@@ -643,7 +705,11 @@ class SettingsPage(QWidget):
             windows_defender=self.defender.isChecked(),
             windows_defender_scan=self.defender_scan.isChecked(),
             reboot=self.reboot.isChecked(),
+            openers=self._opener_rows(),
         )
+        if problem := openers.problem(c["analysis"]["openers"]):
+            MessageBox.warning(self, "YEMU", f"Open files with: {problem[0].upper()}{problem[1:]}.")
+            return
         c["qemu"].update(
             bin_dir=self.bin_dir.text().strip(),
             accel=self.accel.currentText(),

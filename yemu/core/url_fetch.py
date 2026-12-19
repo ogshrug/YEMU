@@ -93,6 +93,16 @@ def looks_like_url(text):
 # --- connections: direct or through the proxy, only to public addresses ------------------------------------------
 
 
+def _public(ip):
+    """A public address: IPv4 as the relay takes them, or global IPv6 that isn't an IPv4 address in disguise."""
+    if ip.version == 6:
+        inner = ip.ipv4_mapped or ip.sixtofour
+        if inner is not None:
+            return relayable(str(inner))
+        return ip.is_global and not ip.is_multicast
+    return relayable(str(ip))
+
+
 def _addresses(host, port, allow_private):
     """The addresses host resolves to; refuses a name with any private one (it could switch between them)."""
     try:
@@ -103,13 +113,13 @@ def _addresses(host, port, allow_private):
         except (socket.gaierror, UnicodeError) as e:
             raise FetchError(f"{host} could not be resolved ({e})") from None
         ips = list(dict.fromkeys(ipaddress.ip_address(info[4][0]) for info in infos))
-    if not allow_private and not all(relayable(str(ip)) for ip in ips):
+    if not allow_private and not all(_public(ip) for ip in ips):
         raise FetchError(
             f"{host} resolves to a private or local address ({ips[0]}); YEMU only fetches from the internet"
         )
     if not ips:
         raise FetchError(f"{host} has no address")
-    return [str(ip) for ip in ips]
+    return [str(ip) for ip in sorted(ips, key=lambda ip: ip.version)]  # IPv4 first: not every host has IPv6
 
 
 def _recv_exact(sock, n):

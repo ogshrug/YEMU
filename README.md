@@ -438,7 +438,7 @@ Every one gets an XFCE desktop that logs in by itself as `analyst`, so interacti
 The desktop app's **Prepare New VM** button runs the same flow:
 
 1. Downloads the distro's cloud image. It's cached, so the next VM reuses it.
-2. Builds a cloud-init seed. It creates the `analyst` account with a random password and no `sudo` (samples run as it), turns off SSH password login, and installs `qemu-guest-agent`, `strace`, `bpftrace`, `tcpdump`, `yara` and the desktop. The guest logs the install to `/var/log/yemu-provision.log`, and YEMU stops with the failing step if one fails.
+2. Builds a cloud-init seed. It creates the `analyst` account with no `sudo` (samples run as it; its random password is set later through the guest agent, so the seed holds none), turns off SSH password login, and installs `qemu-guest-agent`, `strace`, `bpftrace`, `tcpdump`, `yara` and the desktop. The guest logs the install to `/var/log/yemu-provision.log`, and YEMU stops with the failing step if one fails.
 3. Boots the VM on a **NAT** network so the guest can install its tools (`yemu-provision` on libvirt, user-mode NAT on qemu).
 4. Moves the VM onto the **isolated** analysis network: `malware-analysis` with no `<forward>` on libvirt, or `restrict=on` on qemu. Then it checks that the VM can no longer reach the internet.
 5. Installs the [software presets](#lived-in-guests) and makes the guest look used, still on the NAT network.
@@ -539,13 +539,13 @@ yemu gui              # or: python main.py, or the yemu-gui launcher
 
 | Page | What it does |
 |---|---|
-| **Analyze** | Drag a file onto the drop zone (or click to browse; a zip or 7z is opened and you pick the file inside it to run, see [Archives](#archives)), or paste a URL and **Fetch** it (see [Analyzing a URL](#analyzing-a-url)), pick the VM and snapshot, set how long it may run, and optionally turn on PCAP or an [interactive session](#interactive-sessions). While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress. Below it, **Live analysis** shows the process tree, network connections, file and registry changes (reads are hidden until you tick **Show reads**), detections (YARA hits and the behaviour findings) and the score so far, as the run reports them, above the live log. The score so far leaves out capa, memory forensics and lookups, which come at the end. When it finishes, a result card shows the score and verdict. |
+| **Analyze** | Drag a file onto the drop zone (or click to browse; a zip or 7z is opened and you pick the file inside it to run, see [Archives](#archives)), or paste a URL and **Fetch** it (see [Analyzing a URL](#analyzing-a-url)), pick the VM and snapshot, set how long it may run, and optionally turn on PCAP or an [interactive session](#interactive-sessions). While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress, with two buttons: **Close and report** (orange) ends the sample's time now and goes on to collect and score, and **Stop and kill** (red) powers the VM off and discards the run, with no report. Below it, **Live analysis** shows the process tree, network connections, file and registry changes (reads are hidden until you tick **Show reads**), detections (YARA hits and the behaviour findings) and the score so far, as the run reports them, above the live log. The score so far leaves out capa, memory forensics and lookups, which come at the end. When it finishes, a result card shows the score and verdict. |
 | **History** | Every analysis, with verdict counts, search by file name or ID, and a verdict filter. Press Enter in the search box to search inside every analysis (see [Search](#search)); a **Found** column shows what matched. Double-click a row to open its report. |
 | **Report** | Score gauge and verdict. Hashes and times. Counts of YARA hits, processes, file operations and network IOCs. **Why this verdict** lists every finding that added to the score. Tabs for the **process tree**, a process **graph** (processes, the files they dropped and the hosts they reached, with arrows for spawn, injection, file drop, running a dropped file and connections; click a node to see its events), **YARA** matches (with matched strings), **ATT&CK** (the MITRE ATT&CK techniques by tactic, keeping what the sample did in the run apart from what capa says its code could do), the **static** analysis of the file, its **capabilities** (capa, mapped to MITRE ATT&CK), a filterable **behaviour** timeline (files, processes, network and, for Windows samples, registry), the **files** the sample and the disk diff changed, **network** IOCs, **similar** earlier analyses, **screenshots** of the guest's screen while the sample ran, and raw JSON. Export to PDF, JSON, a one-file HTML report, a STIX 2.1 bundle or a MISP event. |
 | **VMs** | Shows the backend and its acceleration, and each VM's state and snapshots. Create a VM (with live progress), start, stop, open its console, or delete it. |
 | **YARA rules** | Built-in rules (read-only), your own rules and synced rule sets, in an editor with syntax highlighting. **Validate** compiles the rule, and saving also checks it. Synced sets are read-only, because each update replaces them. **Update now** re-syncs every configured source, and the panel shows each source's synced version and date. |
 | **Fake internet** | Everything the in-guest fake internet answers: the answer address or NXDOMAIN, per-domain DNS answers, which ports to answer, the default HTTP response and host/path rules, TLS behaviour (decrypt HTTPS, or log the server name and close or hold), per-port banners (with SMTP, FTP, POP3, IMAP, SSH and IRC presets), timeouts and log limits. **Save** checks the settings first. |
-| **Settings** | Backend, default VM and snapshot, timeouts, Windows Defender in the guest, QEMU folder and acceleration, the network-isolation override, theme and accent colour, YARA rule sources (**Add source**, **Remove**) and app updates, the abuse.ch threat-intelligence lists and Auth-Key, and the online hash lookups. Also shows where data is stored, **Run checks** runs `yemu doctor`, and **About** shows the version and licences. In a narrow window the cards stack in one column. |
+| **Settings** | Backend, default VM and snapshot, timeouts, Windows Defender in the guest, [what opens each file type](#opening-files-with-your-own-program), QEMU folder and acceleration, the network-isolation override, theme and accent colour, YARA rule sources (**Add source**, **Remove**) and app updates, the abuse.ch threat-intelligence lists and Auth-Key, and the online hash lookups. Also shows where data is stored, **Run checks** runs `yemu doctor`, and **About** shows the version and licences. In a narrow window the cards stack in one column. |
 
 Shortcuts: `Ctrl+O` opens a sample, and `Ctrl+1` to `Ctrl+6` switch pages. The theme follows the system light/dark setting unless you set one in Settings, where you can also pick one of four accent colours. The app uses the bundled Inter and JetBrains Mono fonts (SIL Open Font License).
 
@@ -580,6 +580,20 @@ Much malware needs a person: an email's attachment has to be opened, a link in a
 - Links go to the fake internet (`[fakenet]`) like the rest of the run's traffic, so a link only gets an answer the fake internet gives it (`[[fakenet.http_rules]]` can serve a file). CAPTCHAs aren't solved.
 - On Linux guests, programs and scripts are run, and documents open with `xdg-open` when the guest has a desktop. There's no dialog clicker.
 
+#### Opening files with your own program
+
+**Open files with** in Settings (or `[[analysis.openers]]` in the config) picks the program that opens a file type in the guest. In an automatic run it takes the place of running the sample (Linux) or of its usual program (Windows: `cmd` for `.bat`, `wscript` for `.js`, and so on). Each row has the type (`.pdf`), the guest (`linux` or `windows`), the program and its arguments, where `{file}` is the sample's path, quoted by YEMU (left out, it goes at the end). The longest matching type wins (`.tar.gz` before `.gz`).
+
+```toml
+[[analysis.openers]]
+ext = ".pdf"
+os = "linux"
+program = "evince"
+args = "{file}"
+```
+
+The program runs as the sample would: as the unprivileged `analyst`, under the tracer, and on Windows inside the sample's process tree (its command line names the sample), so what it does is scored.
+
 #### Interactive sessions
 
 Tick **Interactive session** on the Analyze page to use the VM yourself while YEMU records the run as usual: fake internet, tracer, screenshots, memory dump, collection and score.
@@ -587,7 +601,7 @@ Tick **Interactive session** on the Analyze page to use the VM yourself while YE
 - The VM's screen opens inside the YEMU window, beside the live panels, with a fresh password for the `analyst` account shown in the log; the sample waits in its folder. **Start it yourself**: run it in a terminal, double-click it, or open it with something.
 - Click into the screen to use the VM: the mouse and keyboard go to the guest until you click elsewhere (Tab too). **Ctrl+Alt+Del** sends that to the guest, for the Windows sign-in screen. While the screen is open, the sample and options column and the stage list make room for it.
 - The screen is YEMU's own small VNC client (`yemu/core/rfb.py`, `yemu/gui/vm_screen.py`): QEMU's VNC server is on a unix socket only you can reach on Linux. On Windows it's on `127.0.0.1` with mutual TLS: certificates made for each start of the VM, without which nothing can connect (so outside VNC viewers can't either). libvirt VMs created from this version on have a VNC display that doesn't listen anywhere; libvirt hands YEMU the connection. Older ones with only SPICE open in `virt-viewer` as before. There's no clipboard sharing or file transfer.
-- The session lasts as long as **Run for**. **Add time** gives two more minutes and **Stop and report** ends it early. `[analysis].timeout` stays the ceiling, less four minutes kept for collecting and scoring.
+- The session lasts until you end it, with no time limit: **Close and report** (orange) collects what was recorded and scores it, and **Stop and kill** (red) powers the VM off and keeps no report. The clock beside them shows how long it has run. **Run for** and `[analysis].timeout` don't apply.
 - YEMU doesn't move the mouse while you have the VM.
 - What counts on **Linux**:
   - The tracer follows every process started during the session, your shell included; the guest agent's own commands aren't followed.
@@ -758,7 +772,7 @@ What a determined sample can still see: Linux guests use virtio disks and networ
 
 Measured with [pafish](https://github.com/a0rtega/pafish) 0.6 on WHPX: 9 checks detected a Windows 11 guest before these changes and lived-in guests, 5 do now. The 5 are instruction timing, the hypervisor's vendor, uptime under 12 minutes, and two for a message box only a person would answer.
 
-Each analysis ends with a **status**: `completed`, `failed` (the VM couldn't be prepared safely), or `timeout` (older versions' unmonitored interactive sessions show `manual`). If YEMU was killed mid-run, the status is `interrupted`.
+Each analysis ends with a **status**: `completed`, `failed` (the VM couldn't be prepared safely), or `timeout` (older versions' unmonitored interactive sessions show `manual`). If YEMU was killed mid-run, or you pressed **Stop and kill**, the status is `interrupted`.
 
 ## Privacy
 

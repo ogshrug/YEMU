@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Close and report** (orange) and **Stop and kill** (red) on the Analyze page, for every run: end the sample's time now and score what was recorded, or power the VM off and discard the run.
+- Interactive sessions no longer end on a timer: they last until you press Close and report or Stop and kill. **Add time** is gone.
+- **Open files with**, in Settings or `[[analysis.openers]]`: choose the program that opens a file type in Linux or Windows guests, with `{file}` for the sample.
+- Fixed: analyzing a URL refused most websites, because any IPv6 address in their DNS answer was taken for a private one.
+- Fixed: `yemu analyze` failed with "No such file" on a zip or 7z given by a relative path.
+- Fixed: searching for a file name like `invoice.pdf` or `run.sh` found nothing, because it was read as a domain.
+- Fixed: QEMU VMs left their first-boot disc (cloud-init seed or Windows answer file, which holds the password) in the VM folder for good, even after the VM was deleted. It's now removed once the VM is set up, and with the VM.
+- Security: the `analyst` password of new Linux VMs is no longer written in the cloud-init seed ISO, which the hypervisor's user can read; it's set through the guest agent instead.
+- CI: workflows run with a read-only token, and the signing action is pinned to a commit.
+
 ## 0.9.63 (2026-12-18)
 
 - Security: a file a sample dropped is saved on the host under its hash, which the VM reports. A sample with root in the VM could report a path instead and make YEMU write outside its folder. Only 64 hex digits are accepted now.

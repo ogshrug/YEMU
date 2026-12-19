@@ -297,13 +297,11 @@ class VMProvisioner:
                     "name": ANALYST,
                     "gecos": "YEMU analyst",
                     "shell": "/bin/bash",
-                    "lock_passwd": False,  # no sudo: samples run as this account
+                    # no sudo: samples run as this account. Its password is set through the guest agent once
+                    # the guest is up (provisioning), so the seed ISO, readable by libvirt's qemu, holds none.
+                    "lock_passwd": False,
                 },
             ],
-            "chpasswd": {
-                "expire": False,
-                "users": [{"name": ANALYST, "password": self.guest_password, "type": "text"}],
-            },
             "ssh_pwauth": False,
             "write_files": [
                 {

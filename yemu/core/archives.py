@@ -118,7 +118,7 @@ def list_members(path, config=None, password=None):
     try:
         return _parse(
             "archive_list",
-            {"archive": str(path), "kind": archive_kind, "passwords": _passwords(config, password)},
+            {"archive": os.path.abspath(path), "kind": archive_kind, "passwords": _passwords(config, password)},
             config,
         )
     except Exception as e:  # the worker's ParserError, or the parser's own error when run inline
@@ -136,7 +136,7 @@ def extract(path, member, password=None, config=None):
     target.touch(mode=0o600)
 
     args = {
-        "archive": str(path),
+        "archive": os.path.abspath(path),  # the worker runs in a folder of its own
         "kind": archive_kind,
         "member": member,
         "password": password,

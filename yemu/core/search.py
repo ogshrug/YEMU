@@ -177,6 +177,9 @@ def parse(query):
                     (exact, ("domain", d)),
                     (sql + "kind = ? AND value LIKE ? ESCAPE '\\'", ("domain", "%." + _like(d)[1:])),
                     (contains, ("url", _like(d))),
+                    # many file names look like domains (invoice.pdf, run.sh, setup.zip)
+                    (contains, ("filename", _like(d))),
+                    (contains, ("path", _like(d))),
                 ],
             )
         return None, text, [(sql + "kind != ? AND value LIKE ? ESCAPE '\\'", (INDEXED, _like(text)))]

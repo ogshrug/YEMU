@@ -3,11 +3,17 @@ import json
 import os
 import zipfile
 from unittest.mock import MagicMock
+from urllib.parse import urlsplit
 
 import pytest
 
 from yemu.core import yara_sync
 from yemu.core.yara_sync import RuleSyncError, YaraRuleSync
+
+
+def _host(url):
+    return urlsplit(url).hostname
+
 
 SHA = "a" * 40
 
@@ -26,7 +32,7 @@ def _fake_get(archive, requested):
         resp = MagicMock()
         resp.__enter__ = lambda s: s
         resp.__exit__ = lambda s, *a: None
-        if "api.github.com" in url:
+        if _host(url) == "api.github.com":
             resp.ok, resp.status_code, resp.text = True, 200, SHA
         else:
             resp.headers = {"content-length": str(len(archive))}
@@ -77,7 +83,7 @@ def test_pinned_ref_skips_resolution(rules_dir, monkeypatch):
     )
     manifest = YaraRuleSync(rules_dir=rules_dir, ref="v1.2").sync()
     assert manifest["pinned"] and manifest["commit"] == "v1.2"
-    assert not any("api.github.com" in u for u in requested)
+    assert not any(_host(u) == "api.github.com" for u in requested)
 
 
 def test_zip_slip_entries_are_rejected(rules_dir, monkeypatch):
@@ -137,7 +143,7 @@ def _sources_get(requested, fail=()):
         resp.raise_for_status.return_value = None
         if url.endswith("/releases/latest"):
             resp.json.return_value = {"tag_name": "20261001"}
-        elif "api.github.com" in url:
+        elif _host(url) == "api.github.com":
             resp.ok, resp.status_code, resp.text = True, 200, SHA
         else:
             archive = forge if "yara-forge" in url else repo

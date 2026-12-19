@@ -83,6 +83,14 @@ async def test_every_kind_of_value_is_found(db):
 
 
 @pytest.mark.asyncio
+async def test_file_names_that_look_like_domains_are_found(db):
+    aid = await _analysis(db, "a" * 64, "invoice.sh", _events("c2.example", "/home/analyst/report.pdf"))
+    for query in ("invoice.sh", "report.pdf"):  # .sh and .pdf could be top-level domains
+        kind, found = await search.search(db, query)
+        assert kind == "domain" and [r["id"] for r in found] == [aid], query
+
+
+@pytest.mark.asyncio
 async def test_like_wildcards_in_a_query_are_literal(db):
     await _analysis(db, "a" * 64, "loader.exe", _events("c2.example", r"C:\Users\a\x.exe"))
     assert (await search.search(db, "%"))[1] == [] and (await search.search(db, "a_b"))[1] == []

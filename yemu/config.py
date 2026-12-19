@@ -139,6 +139,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "windows_defender_scan": False,
         # passwords tried, in order, on a password-protected zip or 7z sample (the usual ones for shared malware)
         "archive_passwords": ["infected", "malware", "virus"],
+        # [[analysis.openers]]: ext, os (linux/windows), program, args ({file} = the sample): what opens a file type
+        "openers": [],
         # the guest's time zone (an IANA name such as Europe/Berlin) and locale (de-DE) for each run; empty: as built
         "guest_timezone": "",
         "guest_locale": "",
@@ -329,6 +331,13 @@ guest_timezone = ""         # per run, e.g. "Europe/Berlin"; empty: the VM's own
 guest_locale = ""           # per run, e.g. "de-DE" (Windows: culture and keyboard; Linux: LANG)
 reboot = false              # Windows guests: restart once after the sample's wait, to see what starts at logon
 reboot_wait = 120           # seconds watched after that restart's logon
+# What opens a file type in the guest, in place of running it (Linux) or its usual program (Windows). {file} is
+# the sample's path, quoted for you. One block per type and guest; also on the Settings page.
+# [[analysis.openers]]
+# ext = ".pdf"
+# os = "linux"
+# program = "evince"
+# args = "{file}"
 
 [scoring]
 weights_version = 2         # YEMU upgrades weights still at an older version's defaults, then sets this
@@ -504,6 +513,10 @@ def _validate(cfg, path):
         raise ConfigError(f"{path}: [analysis].reboot_wait must be 30 to 1800 seconds")
     if not all(isinstance(p, str) and p for p in cfg["analysis"]["archive_passwords"]):
         raise ConfigError(f"{path}: [analysis].archive_passwords must be a list of non-empty strings")
+    from yemu.core import openers
+
+    if problem := openers.problem(cfg["analysis"]["openers"]):
+        raise ConfigError(f"{path}: [[analysis.openers]] {problem}")
     from yemu.core import lived_in
 
     try:

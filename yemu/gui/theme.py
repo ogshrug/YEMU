@@ -26,6 +26,8 @@ LIGHT = {
     "ok": "#2b7a2f",
     "warn": "#8f5200",
     "danger": "#b3261e",
+    "orange": "#c2570c",  # Close and report's fill
+    "on_fill": "#ffffff",  # text on the orange and danger fills
 }
 DARK = {
     "bg": "#121212",
@@ -42,6 +44,8 @@ DARK = {
     "ok": "#5cbf62",
     "warn": "#e0a03a",
     "danger": "#f06a5c",
+    "orange": "#f08a24",
+    "on_fill": "#121212",
 }
 
 # Accent themes: (name, fill, text on the fill). Four more in the kit sat too close to the verdict colours.
@@ -366,6 +370,12 @@ def stylesheet(c):
     QPushButton#Primary:focus {{ border-color: {c['text']}; }}
     QPushButton#Primary:disabled {{ background: {c['border']}; border-color: {c['border']}; color: {c['muted']}; }}
     QPushButton#Danger {{ color: {c['danger']}; }}
+    QPushButton#Finish, QPushButton#Kill {{ color: {c['on_fill']}; font-weight: 600; }}
+    QPushButton#Finish {{ background: {c['orange']}; border: 1px solid {c['orange']}; }}
+    QPushButton#Kill {{ background: {c['danger']}; border: 1px solid {c['danger']}; }}
+    QPushButton#Finish:focus, QPushButton#Kill:focus {{ border-color: {c['text']}; }}
+    QPushButton#Finish:disabled, QPushButton#Kill:disabled {{ background: {c['border']}; border-color: {c['border']};
+        color: {c['muted']}; }}
     QPushButton#Danger:hover, QPushButton#Danger:focus {{ border-color: {c['danger']}; }}
     QPushButton#Flat {{ background: transparent; border: 1px solid transparent; padding: 4px 8px; }}
     QPushButton#Flat:hover {{ color: {c['accent_fg']}; }}

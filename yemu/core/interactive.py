@@ -9,8 +9,8 @@ dropped, and everything they start, are scored as the sample's; the rest stays i
 unscored. On Windows Procmon records every process and the parser keeps those whose command line names the sample
 (a double-click, "Open with", `cmd /c`), as in an automatic run.
 
-The session ends when the analyst presses Stop and report, or when its time is up; Add time extends it, never past
-[analysis].timeout less the time collection needs.
+The session lasts until the analyst presses Close and report (collect and score) or Stop and kill (power off, no
+report); it has no time limit of its own.
 """
 
 import asyncio
@@ -18,47 +18,29 @@ import posixpath
 import secrets
 import shlex
 
-ADD_TIME = 120  # seconds per "Add time"
-COLLECT_MARGIN = 240  # seconds of [analysis].timeout kept for the memory dump, collection and scoring
 q = shlex.quote
 
 
 class Session:
-    """The session's clock. add_time() and stop() may be called from any thread (the desktop app's)."""
+    """The session's clock: how long it has run. stop() may be called from any thread (the desktop app's)."""
 
-    def __init__(self, loop, seconds, ceiling):
+    def __init__(self, loop):
         self.loop = loop
-        self.ceiling = ceiling  # loop time the session must end by
-        self.deadline = min(loop.time() + seconds, ceiling)
+        self.started = loop.time()
         self.stopped = asyncio.Event()
-
-    def add_time(self, seconds=ADD_TIME):
-        self.loop.call_soon_threadsafe(self._add, seconds)
-
-    def _add(self, seconds):
-        self.deadline = min(max(self.deadline, self.loop.time()) + seconds, self.ceiling)
 
     def stop(self):
         self.loop.call_soon_threadsafe(self.stopped.set)
 
-    def remaining(self):
-        return max(0.0, self.deadline - self.loop.time())
+    def elapsed(self):
+        return self.loop.time() - self.started
 
     async def wait(self):
-        """Until Stop and report, or the time is up."""
-        while not self.stopped.is_set() and self.remaining() > 0:
-            try:
-                await asyncio.wait_for(self.stopped.wait(), timeout=min(1.0, self.remaining()))
-            except asyncio.TimeoutError:
-                pass
+        await self.stopped.wait()
 
 
 def start(orch, run):
-    """The session's clock: [run for] seconds from now, at most [analysis].timeout less COLLECT_MARGIN from when
-    the run began."""
-    loop = asyncio.get_running_loop()
-    ceiling = run.pipeline_started + max(60, orch.config["analysis"]["timeout"] - COLLECT_MARGIN)
-    orch.session = Session(loop, run.execution_wait, ceiling)
+    orch.session = Session(asyncio.get_running_loop())
     return orch.session
 
 
@@ -79,14 +61,13 @@ async def open_console(orch, run):
 
 
 async def session(orch, run, login):
-    """The analyst's turn: until Stop and report or the end of the time (the pipeline takes the screenshots)."""
+    """The analyst's turn: until Close and report or Stop and kill (the pipeline takes the screenshots)."""
     clock = start(orch, run)
     run.launched = asyncio.get_running_loop().time()
-    minutes = max(1, round(clock.remaining() / 60))
     user, password = login
     text = (
         "Interactive session: Log in as {user} / {password}; the sample is at {sample}. Start the sample yourself; "
-        f"it's traced and scored. About {minutes} min (Add time for more, Stop and report when done)."
+        "it's traced and scored. Close and report when you're done (Stop and kill discards the run)."
     )
     # the password is shown, never written to the log file
     orch._notify_ui(
@@ -94,11 +75,6 @@ async def session(orch, run, login):
         shown=text.format(user=user, password=password, sample=run.guest_sample),
     )
     await clock.wait()
-    orch._notify_ui(
-        "Interactive session stopped; collecting and scoring."
-        if clock.stopped.is_set()
-        else "Interactive session: the time is up; collecting and scoring."
-    )
 
 
 def _names_sample(path, sample):

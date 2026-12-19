@@ -15,7 +15,7 @@ import zipfile
 from yemu import paths
 from yemu.core import lived_in, sysmon
 from yemu.core.vm_backend import POWERSHELL, PROVISION_NETWORK, VM_NAME_RULE, GuestCommandError, VMSpec, valid_vm_name
-from yemu.core.vm_catalog import CATALOG, DONE_MARKER
+from yemu.core.vm_catalog import ANALYST, CATALOG, DONE_MARKER
 from yemu.core.vm_provisioner import VMProvisioner
 from yemu.core.windows_guest import run_script_file
 
@@ -252,6 +252,10 @@ async def provision_vm(
             raise ProvisioningError(f"Guest setup failed: {failed.splitlines()[0][:200]}\n{tail}")
         if "YEMU_TOOLS_OK" not in await _guest(backend, vm_name, TOOLS_CHECK):
             raise ProvisioningError("strace/tcpdump/yara could not be installed in the guest.")
+        try:
+            await backend.set_user_password(vm_name, ANALYST, provisioner.guest_password)
+        except GuestCommandError as e:
+            raise ProvisioningError(f"Could not set the analyst's password: {e}") from e
     report("Guest tools installed.", 0.75)
     try:
         await lived_in.furnish(backend, vm_name, distro, presets, provisioner, report, desktop, furnish)

@@ -14,6 +14,7 @@ Snapshots are qcow2 internal disk snapshots taken with the VM powered off.
 
 import asyncio
 import base64
+import contextlib
 import glob
 import hashlib
 import json
@@ -205,6 +206,13 @@ def _free_vnc_display():
 
 def _network_mode(network_name):
     return "user" if network_name == PROVISION_NETWORK else "restricted"
+
+
+def _remove_seeds(vm_name):
+    """The first-boot discs YEMU made for a VM (cloud-init seed, Windows answer file), never the Windows ISOs."""
+    for suffix in ("cloud-init.iso", "windows-auto.iso"):
+        with contextlib.suppress(OSError):
+            os.remove(os.path.join(str(paths.vm_storage_dir()), f"{vm_name}-{suffix}"))
 
 
 class QemuBackend(VMBackend):
@@ -982,6 +990,7 @@ class QemuBackend(VMBackend):
         for key in ("cloud_init_path", "iso_path", "windows_auto_path", "virtio_win_path"):
             vm[key] = None
         self._save(vm_name, vm)
+        _remove_seeds(vm_name)  # the Windows answer file holds the password: don't leave it lying about
         return True
 
     async def delete_vm(self, vm_name):
@@ -993,4 +1002,5 @@ class QemuBackend(VMBackend):
                 await self.discard_clone(name)
         await self.stop_vm(vm_name)
         shutil.rmtree(self._vm_dir(vm_name), ignore_errors=True)
+        _remove_seeds(vm_name)
         return True

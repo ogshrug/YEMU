@@ -185,3 +185,14 @@ def test_config_rejects_empty_passwords():
     yemu_config.save(cfg)
     with pytest.raises(yemu_config.ConfigError, match="archive_passwords"):
         yemu_config.load()
+
+
+def test_a_relative_path_works_although_the_worker_runs_elsewhere(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _aes_zip(tmp_path / "rel.zip")
+    listing = archives.list_members("rel.zip", ISOLATED)  # the worker has a working folder of its own
+    out = archives.extract("rel.zip", "payload/run.sh", listing["password"], ISOLATED)
+    try:
+        assert out.read_bytes() == BODY
+    finally:
+        archives.discard(out)
