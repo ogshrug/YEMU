@@ -15,7 +15,7 @@ rule yemu_config_asyncrat
         family = "AsyncRAT"
     strings:
         $master = "masterKey can not be null or empty." wide
-        $input = "Input can not be null." wide
+        $input = "nput can not be null." wide  // "Input ..." in DcRat, "input ..." in AsyncRAT 0.5.8
     condition:
         all of them
 }

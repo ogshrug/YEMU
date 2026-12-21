@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Malware configurations for five more families, the ones the detection benchmark caught but YEMU couldn't describe: njRAT, XWorm, Quasar (1.4 and later), Remcos (including LZNT1-compressed settings) and Snake Keylogger (SMTP, FTP and Telegram exfiltration settings). Their C2 addresses join the IOCs, as before.
+- Fixed: the AsyncRAT extractor never ran on AsyncRAT 0.5.8 builds, because its YARA rule looked for "Input can not be null." and those builds say "input".
+
 ## 0.9.66 (2026-12-22)
 
 - Sigma and Suricata now count toward the score, once per run: a Sigma rule rated high or critical +30 (`[scoring].sigma_match`), a Suricata alert of severity 1 outside ET Open's INFO, POLICY and HUNTING rules +15 (`[scoring].suricata_alert`). Both show under "Why this verdict". Weights you changed are kept (`weights_version` 3). In the detection benchmark this turned one missed Formbook into suspicious and changed nothing else.
