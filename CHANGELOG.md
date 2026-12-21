@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.66 (2026-12-22)
 
 - Sigma and Suricata now count toward the score, once per run: a Sigma rule rated high or critical +30 (`[scoring].sigma_match`), a Suricata alert of severity 1 outside ET Open's INFO, POLICY and HUNTING rules +15 (`[scoring].suricata_alert`). Both show under "Why this verdict". Weights you changed are kept (`weights_version` 3). In the detection benchmark this turned one missed Formbook into suspicious and changed nothing else.
 - `yemu benchmark --rescore`: score a finished benchmark again with the current weights, without running anything.
