@@ -869,6 +869,7 @@ Tests live in `tests/`. CI (`.github/workflows/tests.yml`) runs lint and type ch
 | App shows "Mock Mode" | No backend is available. Run `yemu doctor`: it checks QEMU, acceleration, libvirt and your groups. |
 | Windows: `doctor` reports `tcg` instead of `whpx` | Enable **Windows Hypervisor Platform** (see Installation) and reboot. TCG works, but it's slow. |
 | Windows: QEMU exits with `WHPX: Unexpected VP exit code 4` | Don't force a CPU model. Remove `-cpu` from `[qemu].extra_args`. YEMU already uses the default CPU model under WHPX. |
+| Windows: a zipped sample fails with `[Errno 22] Invalid argument`, or `yemu benchmark` shows many failed Windows samples | Defender on your computer deleted the sample as soon as YEMU unpacked it. In an administrator PowerShell: `Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\YEMU\unpacked","$env:LOCALAPPDATA\YEMU\captures"`. Those two folders are then not scanned; samples stay in their archives everywhere else. |
 | An analysis shows `failed` | The report's banner and `yemu report <id>` show the reason, for example a missing snapshot or an agent that didn't answer. `yemu.log` has the full trace. |
 | Database upgrade | YEMU migrates its SQLite schema automatically when it starts (`PRAGMA user_version`). Older databases are upgraded in place. |
 | qemu backend: guest agent timeout during `vm create` | Look at `<VM storage>/qemu/<name>/console.log` to follow cloud-init, and at `qemu.log` for QEMU errors. |
