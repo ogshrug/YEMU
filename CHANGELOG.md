@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.67 (2026-12-22)
 
 - Malware configurations for five more families, the ones the detection benchmark caught but YEMU couldn't describe: njRAT, XWorm, Quasar (1.4 and later), Remcos (including LZNT1-compressed settings) and Snake Keylogger (SMTP, FTP and Telegram exfiltration settings). Their C2 addresses join the IOCs, as before.
 - Fixed: the AsyncRAT extractor never ran on AsyncRAT 0.5.8 builds, because its YARA rule looked for "Input can not be null." and those builds say "input". On Linux it never decoded any AsyncRAT or DcRat configuration either: it loaded its cipher after the parser worker had locked itself down, which Linux refuses.
