@@ -962,7 +962,7 @@ class ReportPage(QWidget):
             group.setFirstColumnSpanned(True)
             group.setExpanded(True)
         note = f"Rules: {rules.get('rules', 0):,} ({rules.get('source', '?')}, {str(rules.get('updated', ''))[:10]}). "
-        note += "Alerts are shown, not scored."
+        note += "Severity-1 alerts outside ET's INFO, POLICY and HUNTING rules count toward the score, once."
         for error in found.get("errors") or []:
             note += f" Failed: {error}"
         item = QTreeWidgetItem([note, "", "", "", ""])

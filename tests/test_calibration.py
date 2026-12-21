@@ -153,7 +153,51 @@ def test_weights_left_at_old_defaults_are_upgraded_once(tmp_path):
     # written by an older YEMU: network_c2 still at its old default, behaviour_chain changed by the user
     path.write_text("[scoring]\nnetwork_c2 = 30\nbehaviour_chain = 35\n", encoding="utf-8")
     cfg = yemu_config.load(path)["scoring"]
-    assert cfg["network_c2"] == 15 and cfg["behaviour_chain"] == 35 and cfg["weights_version"] == 2
-    # once stamped with the current version, a value set on purpose stays, even an old default
-    path.write_text("[scoring]\nweights_version = 2\nnetwork_c2 = 30\n", encoding="utf-8")
-    assert yemu_config.load(path)["scoring"]["network_c2"] == 30
+    assert cfg["network_c2"] == 15 and cfg["behaviour_chain"] == 35 and cfg["weights_version"] == 3
+    # once stamped with a later version, a value set on purpose stays, even an old default
+    path.write_text("[scoring]\nweights_version = 2\nnetwork_c2 = 30\nbehaviour_chain = 35\n", encoding="utf-8")
+    cfg = yemu_config.load(path)["scoring"]
+    assert cfg["network_c2"] == 30 and cfg["behaviour_chain"] == 35 and cfg["weights_version"] == 3
+    assert cfg["sigma_match"] == 30 and cfg["suricata_alert"] == 15  # added in 3, at their defaults
+    path.write_text("[scoring]\nweights_version = 2\nsigma_match = 0\n", encoding="utf-8")
+    assert yemu_config.load(path)["scoring"]["sigma_match"] == 0
+
+
+def test_sigma_and_suricata_count_once_and_only_when_sure():
+    from yemu.core.threat_scorer import signature_reasons
+
+    scorer = ThreatScorer()
+    sigma = {"matches": [{"title": "Whoami", "level": "high"}, {"title": "Reverse shell", "level": "critical"},
+                         {"title": "Startup script", "level": "medium"}]}  # fmt: skip
+    assert scorer.compute({"sigma": sigma}) == 30
+    assert scorer.compute({"sigma": {"matches": [{"title": "Startup script", "level": "medium"}]}}) == 0
+    alerts = [
+        {"signature": "ET MALWARE Win32/Formbook CnC Checkin", "severity": 1},
+        {"signature": "ET INFO Windows Update request", "severity": 1},
+        {"signature": "ET POLICY TLS 1.0", "severity": 1},
+        {"signature": "ET MALWARE something weaker", "severity": 2},
+    ]
+    assert scorer.compute({"suricata": {"alerts": alerts}}) == 15
+    assert scorer.compute({"suricata": {"alerts": alerts[1:]}}) == 0
+    assert scorer.compute({"suricata": {"decrypted_alerts": alerts[:1]}}) == 15
+    assert scorer.compute({"sigma": sigma, "suricata": {"alerts": alerts}}) == 45
+    assert ThreatScorer({"sigma_match": 0}).compute({"sigma": sigma}) == 0
+    reasons = signature_reasons({"sigma": sigma, "suricata": {"alerts": alerts}})
+    assert [r["text"] for r in reasons] == [
+        "Sigma rules rated high or critical matched: Whoami, Reverse shell.",
+        "Suricata alerts of severity 1: ET MALWARE Win32/Formbook CnC Checkin.",
+    ]
+    assert signature_reasons({"sigma": None, "suricata": None}) == []
+
+
+def test_a_case_keeps_its_sigma_matches_and_is_scored_with_them():
+    details = {
+        "filename": "x.exe",
+        "guest_os": "win11-clean",
+        "scoring": {"findings": {"sigma": {"matches": [{"title": "UAC bypass", "level": "high", "author": "a"}]}}},
+    }
+    case = calibration.case_from_analysis(details, [], ["suspicious", "malicious"], "x")
+    assert case["sigma"] == [{"title": "UAC bypass", "level": "high"}] and "suricata" not in case
+    (result,) = calibration.evaluate([case])
+    assert result["score"] == 30 and result["ok"]
+    assert "sigma" not in calibration.case_from_analysis({"filename": "y"}, [], "clean", "y")

@@ -10,6 +10,12 @@
  "name": "mal-b64-stager",
  "note": "samples/mal-b64-stager.sh: base64-decoded curl | sh",
  "sample": "mal-b64-stager.sh",
+ "sigma": [
+  {
+   "level": "high",
+   "title": "Shell Execution Of Process Located In Tmp Directory"
+  }
+ ],
  "yara": [
   [
    "Generic_Dropper",

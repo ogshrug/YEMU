@@ -11,6 +11,12 @@
  "name": "mal-anti-forensics",
  "note": "samples/mal-anti-forensics.sh: wipes shell history and recent files",
  "sample": "mal-anti-forensics.sh",
+ "sigma": [
+  {
+   "level": "high",
+   "title": "History File Deletion"
+  }
+ ],
  "yara": [],
  "events": [
   {"action": "changed", "path": "/home/analyst/.bash_history", "source": "fsdiff", "type": "file"},

@@ -749,9 +749,16 @@ def cmd_benchmark(args, cfg):
     print(f"Benchmark {manifest['name']}: {len(manifest['samples'])} file(s) on the {backend.name} backend")
 
     async def go(db):
+        if args.rescore:
+            return await benchmark.rescore(manifest, db, cfg, out_dir, notify=print)
         return await benchmark.run(manifest, db, backend, cfg, out_dir, notify=print, fresh=args.fresh)
 
+    if args.rescore and not benchmark.load_results(out_dir):
+        print(f"Nothing to score again: no results in {out_dir}.", file=sys.stderr)
+        return 2
     summary = asyncio.run(_with_db(go, cfg))
+    if args.rescore:
+        out_dir = Path(out_dir) / "rescored"
     print(
         f"\nAccuracy {benchmark.pct(summary['accuracy'])} ({summary['correct']}/{summary['scored']}), "
         f"{len(summary['false_positives'])} false positive(s), {len(summary['false_negatives'])} false negative(s), "
@@ -1108,7 +1115,11 @@ def build_parser():
     p.add_argument("manifest", type=Path, help="JSON list of SHA-256, expected verdict and family (see docs)")
     p.add_argument("--out", type=Path, help="results folder (default: <data>/benchmark/<manifest name>)")
     p.add_argument("--backend", choices=BACKENDS, help="override [vm].backend")
-    p.add_argument("--fresh", action="store_true", help="run every file again, not only those not done yet")
+    when = p.add_mutually_exclusive_group()
+    when.add_argument("--fresh", action="store_true", help="run every file again, not only those not done yet")
+    when.add_argument(
+        "--rescore", action="store_true", help="score the finished runs again with the current weights; runs nothing"
+    )
     p.set_defaults(func=cmd_benchmark)
 
     p = sub.add_parser("update", help="check for / install YEMU and YARA rule updates")

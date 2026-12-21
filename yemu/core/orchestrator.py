@@ -1732,7 +1732,7 @@ class Orchestrator:
             findings["capa"] = {**result, "techniques": capa_scan.techniques(result)}
 
     async def _score_and_save(self, run, status):
-        from yemu.core.threat_scorer import ThreatScorer, rule_scores
+        from yemu.core.threat_scorer import ThreatScorer, rule_scores, signature_reasons
 
         yara_matches = run.static_matches + run.memory_matches + run.dropped_matches
         verdict, score = None, 0
@@ -1775,11 +1775,11 @@ class Orchestrator:
                 )
             ):
                 findings["suricata"] = found
-            found = await sigma.scan(
+            if found := await sigma.scan(
                 self.config["sigma"], run.events, run.windows, run.fakenet_rows, self._parse, self._notify_ui
-            )
-            if found:
+            ):
                 findings["sigma"] = found
+            findings["reasons"] += signature_reasons(findings)
             if run.interaction and (
                 run.interaction.steps or run.interaction.plan["files"] or run.interaction.plan["links"]
             ):

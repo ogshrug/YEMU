@@ -177,5 +177,9 @@ async def test_a_mock_run_shows_the_matches(tmp_path):
         await db.close()
     assert report["sigma"]["matches"][0]["title"] == "<b>Every process</b>"
     assert report["sigma"]["matches"][0]["author"] == "Linux Author"
+    # rated critical, so it counts toward the score, once, with a reason
+    assert {"kind": "sigma", "text": "Sigma rules rated high or critical matched: <b>Every process</b>."} in report[
+        "findings"
+    ]
     html = to_html(report)
     assert "Sigma rules" in html and "&lt;b&gt;Every process" in html and "<b>Every" not in html

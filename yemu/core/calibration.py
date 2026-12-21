@@ -66,6 +66,13 @@ def case_from_analysis(details, events, expect, name, note=""):
             behaviour.append(_compact({"type": row["event_type"], **ev}))
     windows = any(e.get("source") == "procmon" for e in behaviour) or str(details.get("guest_os", "")).startswith("win")
     filename = details.get("filename") or ""
+    sigma = (findings.get("sigma") or {}).get("matches") or []
+    suricata = findings.get("suricata") or {}
+    alerts = (suricata.get("alerts") or []) + (suricata.get("decrypted_alerts") or [])
+    signatures = {
+        "sigma": [{"title": m.get("title", ""), "level": m.get("level", "")} for m in sigma],
+        "suricata": [{"signature": a.get("signature", ""), "severity": a.get("severity")} for a in alerts],
+    }
     return {
         "name": name,
         "expect": expect,
@@ -78,6 +85,7 @@ def case_from_analysis(details, events, expect, name, note=""):
             "sample": bool(findings.get("intel_sample")),
             "signed": bool(findings.get("intel_signed")),
         },
+        **{k: v for k, v in signatures.items() if v},  # only what matched, so other cases stay as they were
         "events": behaviour,
     }
 
@@ -115,6 +123,9 @@ def _findings(case):
     found["intel_network"] = case["intel"]["network"]
     found["intel_sample"] = case["intel"]["sample"]
     found["intel_signed"] = case["intel"].get("signed", False)
+    # the Sigma rules and Suricata alerts recorded with the case (sigma.py and suricata.py need the run, not a trace)
+    found["sigma"] = {"matches": case.get("sigma", [])}
+    found["suricata"] = {"alerts": case.get("suricata", [])}
     return found
 
 

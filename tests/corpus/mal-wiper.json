@@ -10,6 +10,12 @@
  "name": "mal-wiper",
  "note": "samples/mal-wiper.sh",
  "sample": "mal-wiper.sh",
+ "sigma": [
+  {
+   "level": "high",
+   "title": "History File Deletion"
+  }
+ ],
  "yara": [
   [
    "Self_Deletion",
