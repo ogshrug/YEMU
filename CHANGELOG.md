@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.65 (2026-12-22)
 
 - `yemu benchmark <manifest.json>`: runs a labelled set of files (SHA-256, expected verdict, family) through the full pipeline in turn and writes a table: verdict accuracy, detection and false-positive rates, the false positives and negatives, failed runs, average time to verdict and misses by family. Results are saved after each file, so a long run can be stopped and resumed. Files are checked against their SHA-256 before they run.
 
