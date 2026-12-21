@@ -736,6 +736,31 @@ def cmd_calibrate_run(args, cfg):
     return 0 if not misses else 1
 
 
+def cmd_benchmark(args, cfg):
+    from yemu.core import benchmark
+
+    try:
+        manifest = benchmark.load_manifest(args.manifest)
+    except benchmark.ManifestError as e:
+        print(f"[X] {e}", file=sys.stderr)
+        return 2
+    out_dir = args.out or paths.data_dir() / "benchmark" / manifest["name"]
+    backend = create_backend(args.backend or cfg["vm"]["backend"], ui_callback=_printer(quiet=True), config=cfg)
+    print(f"Benchmark {manifest['name']}: {len(manifest['samples'])} file(s) on the {backend.name} backend")
+
+    async def go(db):
+        return await benchmark.run(manifest, db, backend, cfg, out_dir, notify=print, fresh=args.fresh)
+
+    summary = asyncio.run(_with_db(go, cfg))
+    print(
+        f"\nAccuracy {benchmark.pct(summary['accuracy'])} ({summary['correct']}/{summary['scored']}), "
+        f"{len(summary['false_positives'])} false positive(s), {len(summary['false_negatives'])} false negative(s), "
+        f"{len(summary['failed'])} failed"
+    )
+    print(f"Table: {Path(out_dir) / 'results.md'}")
+    return 0 if not summary["failed"] else 4
+
+
 def cmd_paths(args, cfg):
     for name, value in paths.summary().items():
         print(f"{name:<14} {value}")
@@ -1078,6 +1103,13 @@ def build_parser():
     p.add_argument("--search", action="store_true", help="also try other weights and show the best sets")
     p.add_argument("-v", "--verbose", action="store_true", help="show why each missed case scored as it did")
     p.set_defaults(func=cmd_calibrate_run)
+
+    p = sub.add_parser("benchmark", help="run a labelled set of files and measure the verdicts")
+    p.add_argument("manifest", type=Path, help="JSON list of SHA-256, expected verdict and family (see docs)")
+    p.add_argument("--out", type=Path, help="results folder (default: <data>/benchmark/<manifest name>)")
+    p.add_argument("--backend", choices=BACKENDS, help="override [vm].backend")
+    p.add_argument("--fresh", action="store_true", help="run every file again, not only those not done yet")
+    p.set_defaults(func=cmd_benchmark)
 
     p = sub.add_parser("update", help="check for / install YEMU and YARA rule updates")
     p.add_argument(

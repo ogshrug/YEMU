@@ -1,0 +1,36 @@
+{
+  "samples_dir": "../samples",
+  "wait": 5,
+  "samples": [
+    {
+      "sha256": "790587e6ac36068517c2a036ce88817b268475181add072cf612234f47e9569d",
+      "file": "mal-ransom.sh",
+      "expect": [
+        "suspicious",
+        "malicious"
+      ],
+      "family": "ransomware-imitation"
+    },
+    {
+      "sha256": "2225daca7155bca2c0ae9f20a203a92e77aa9566d31415ec528d16cc8f8f8d7c",
+      "file": "mal-mirai-loader.sh",
+      "expect": [
+        "suspicious",
+        "malicious"
+      ],
+      "family": "mirai-imitation"
+    },
+    {
+      "sha256": "fd6313d0b51dd3819cba12d7cfb3813e75d5f691729a08eb44cec6a017106e0a",
+      "file": "benign-backup.sh",
+      "expect": "clean",
+      "family": "benign"
+    },
+    {
+      "sha256": "7197c5e6acf2b4220634d31d762c0a564f7ae7978fa2f7059cd032625df8a760",
+      "file": "benign-sysinfo.sh",
+      "expect": "clean",
+      "family": "benign"
+    }
+  ]
+}

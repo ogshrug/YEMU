@@ -118,6 +118,25 @@ yemu calibrate run tests/corpus --search   # try weight sets and show the ones w
 
 When a YEMU update changes the default weights, weights you left at the old defaults move to the new ones. Weights you changed are kept (`[scoring].weights_version` records this).
 
+#### Detection benchmark
+
+The calibration corpus says whether the weights still give the same verdicts. `yemu benchmark` says how often YEMU is right on real files: it runs a labelled set through the whole pipeline, one at a time, and writes a table of the verdicts.
+
+```bash
+yemu benchmark set.json                 # results in <data>/benchmark/set/results.md and results.json
+yemu benchmark set.json --fresh         # run every file again (default: only those not done yet)
+```
+
+The manifest lists each file's SHA-256, the verdict it should get (`clean`, `suspicious`, `malicious`, or a list of them) and its family or tag. Files are found in `samples_dir` as `<sha256>.zip`, `<sha256>.7z` or `<sha256>`, the way MalwareBazaar names its downloads, or by `file`. Archives are unpacked like `yemu analyze` does, and the file that runs must have the listed SHA-256. `vm`, `snapshot`, `wait`, `password` and `member` can be set per file or for the whole set.
+
+```json
+{"samples_dir": "samples", "wait": 120,
+ "samples": [{"sha256": "<64 hex digits>", "expect": "malicious", "family": "Mirai", "vm": "ubuntu-clean"},
+             {"sha256": "<64 hex digits>", "file": "7z2408-x64.exe", "expect": "clean", "family": "benign", "vm": "win11"}]}
+```
+
+The table gives verdict accuracy, the malware detection rate, the false-positive rate on benign files, the false positives and false negatives, malware that was only called suspicious, runs that failed or timed out (left out of the rates and run again next time), the average time to verdict, and the misses by family. Results are saved after each file, so a long benchmark can be stopped and resumed. Keep manifests and results that name real samples out of the repository; `tests/corpus/benchmark/mock-manifest.json` runs the project's harmless imitations on the mock backend.
+
 #### Disk changes
 
 Before the sample runs, YEMU lists the guest's files (path, size, times and inode). It lists them again after the run and compares the two inside the guest. This finds files that were created, modified or deleted, including ones written by processes the trace doesn't follow (services, scheduled tasks, BITS). On Linux it covers `/` plus `/tmp`, `/dev/shm`, `/var/tmp` and `/run/user`. On Windows it covers the user profiles, `ProgramData`, `Program Files`, `Windows\Temp` and the scheduled-task folders.
@@ -635,6 +654,7 @@ yemu update [check | rules [--force] | app]  # app + rule updates
 yemu sync-rules [--package core|extended|full | --repo URL --branch BRANCH] [--ref TAG_OR_SHA]
 yemu intel update | status | lookup <indicator>...   # abuse.ch lists, matched locally
 yemu calibrate export <id> --expect clean | run [dir] [--search]   # scoring corpus (see Calibration)
+yemu benchmark <manifest.json> [--out DIR] [--fresh]   # detection rate on a labelled set (see Detection benchmark)
 yemu paths | yemu config [--init] | yemu doctor
 ```
 
