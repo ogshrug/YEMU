@@ -122,7 +122,7 @@ async def test_a_scan_checks_the_capture_and_the_decrypted_https_apart(tmp_path,
     assert ran == ["run.pcap", "decrypted-https.pcap"]
     assert [a["sid"] for a in found["alerts"]] == [1] and [a["sid"] for a in found["decrypted_alerts"]] == [2]
     assert found["rules"]["rules"] == 1 and found["rules"]["source"] == "local"
-    assert notes[-1] == "Suricata: 2 alert(s) (shown, not scored)"
+    assert notes[-1] == "Suricata: 2 alert(s)"
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,12 @@
  "name": "mal-cron-curl-sh",
  "note": "samples/mal-cron-curl-sh.sh: cron job piping a download into sh every minute",
  "sample": "mal-cron-curl-sh.sh",
+ "sigma": [
+  {
+   "level": "high",
+   "title": "Shell Execution Of Process Located In Tmp Directory"
+  }
+ ],
  "yara": [
   [
    "Generic_Dropper",

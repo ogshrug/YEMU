@@ -4,6 +4,36 @@ from pathlib import Path
 
 UNRATED_RULE_SCORE = 75  # rules without a `score` meta (YARA Forge rates its rules 0-100)
 STRONG_RULE_SCORE = 50  # only rules at least this sure count toward the many-matches bonus
+SIGMA_LEVELS = ("high", "critical")  # Sigma rules rated lower match ordinary admin and installer work
+# ET Open's informational, policy and hunting rules fire on ordinary traffic (an update check, a TLS version)
+SURICATA_IGNORED = ("ET INFO ", "ET POLICY ", "ET HUNTING ", "GPL INFO ", "SURICATA ")
+
+
+def sigma_scored(findings):
+    """The Sigma matches that count toward the score: rules rated high or critical."""
+    sigma = findings.get("sigma") or {}
+    return [m for m in sigma.get("matches") or [] if m.get("level") in SIGMA_LEVELS]
+
+
+def suricata_scored(findings):
+    """The Suricata alerts that count: severity 1 (ET's highest), outside its informational and policy rules."""
+    found = findings.get("suricata") or {}
+    alerts = (found.get("alerts") or []) + (found.get("decrypted_alerts") or [])
+    return [
+        a for a in alerts if a.get("severity") == 1 and not str(a.get("signature", "")).startswith(SURICATA_IGNORED)
+    ]
+
+
+def signature_reasons(findings):
+    """'Why this verdict' lines for the Sigma rules and Suricata alerts that were scored."""
+    reasons = []
+    if rules := sigma_scored(findings):
+        names = ", ".join(dict.fromkeys(m["title"] for m in rules[:3])) + (" and more" if len(rules) > 3 else "")
+        reasons.append({"kind": "sigma", "text": f"Sigma rules rated high or critical matched: {names}."})
+    if alerts := suricata_scored(findings):
+        names = ", ".join(dict.fromkeys(a["signature"] for a in alerts[:3])) + (" and more" if len(alerts) > 3 else "")
+        reasons.append({"kind": "suricata", "text": f"Suricata alerts of severity 1: {names}."})
+    return reasons
 
 
 @functools.cache
@@ -51,6 +81,9 @@ class ThreatScorer:
         "static_signal": 15,
         "memory_injection": 35,
         "memory_rootkit": 60,
+        "malware_config": 70,
+        "sigma_match": 30,
+        "suricata_alert": 15,
         "suspicious_threshold": 30,
         "malicious_threshold": 70,
     }
@@ -102,6 +135,11 @@ class ThreatScorer:
         # a known family's configuration decoded and checked (its C2s, keys)
         if findings.get("malware_configs", 0) > 0:
             score += w["malware_config"]
+        # signatures written by others: once per run, however many rules fire (one behaviour often trips several)
+        if sigma_scored(findings):
+            score += w["sigma_match"]
+        if suricata_scored(findings):
+            score += w["suricata_alert"]
 
         return min(100, score)
 

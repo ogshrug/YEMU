@@ -151,7 +151,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "scoring": {
         # weights calibrated against tests/corpus (yemu calibrate run); bump SCORING_VERSION when defaults change
-        "weights_version": 2,
+        "weights_version": 3,
         "yara_match": 80,  # times the surest rule's confidence squared (rated 90: 65)
         "yara_many_bonus": 10,
         "yara_many_threshold": 3,
@@ -168,6 +168,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "malware_config": 70,  # a known family's configuration decoded from the sample, a dropped file or a dump
         "memory_injection": 35,  # the sample's processes hold code in memory no file backs (memory forensics)
         "memory_rootkit": 60,  # a process hidden from the kernel's list, or a hooked system call
+        "sigma_match": 30,  # once: a Sigma rule rated high or critical matched the sample's events
+        "suricata_alert": 15,  # once: a Suricata alert of severity 1, outside ET's INFO, POLICY and HUNTING rules
         "suspicious_threshold": 30,
         "malicious_threshold": 70,
     },
@@ -340,7 +342,7 @@ reboot_wait = 120           # seconds watched after that restart's logon
 # args = "{file}"
 
 [scoring]
-weights_version = 2         # YEMU upgrades weights still at an older version's defaults, then sets this
+weights_version = 3         # YEMU upgrades weights still at an older version's defaults, then sets this
 yara_match = 80             # times the surest rule's confidence squared: rated 90 gives 65, rated 30 gives 7
 yara_many_bonus = 10
 yara_many_threshold = 3
@@ -357,6 +359,8 @@ static_signal = 15          # each (at most 2): injection imports, ELF without s
 malware_config = 70         # a known malware family's configuration (C2s, keys) decoded and checked
 memory_injection = 35       # memory forensics: the sample's processes hold code no file backs (injected, unpacked)
 memory_rootkit = 60         # memory forensics: a process hidden from the kernel's list, or a hooked system call
+sigma_match = 30            # once: a Sigma rule rated high or critical matched the sample's events
+suricata_alert = 15         # once: a Suricata alert of severity 1, outside ET's INFO, POLICY and HUNTING rules
 suspicious_threshold = 30
 malicious_threshold = 70
 
@@ -669,10 +673,11 @@ def load(path=None):
     return cfg
 
 
-SCORING_VERSION = 2
+SCORING_VERSION = 3
 # each version's defaults that a later one changed: a weight still at its old default follows the new one
 OLD_SCORING = {
-    1: {"yara_match": 40, "network_c2": 30, "file_persistence": 10, "behaviour_chain": 30, "threat_intel_network": 40}
+    1: {"yara_match": 40, "network_c2": 30, "file_persistence": 10, "behaviour_chain": 30, "threat_intel_network": 40},
+    2: {},  # 3 added sigma_match and suricata_alert; no default changed
 }
 
 

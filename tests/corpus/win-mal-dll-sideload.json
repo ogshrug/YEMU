@@ -11,6 +11,24 @@
  "name": "win-mal-dll-sideload",
  "note": "samples/win-mal-dll-sideload.bat: BITS download, hidden DLL run with rundll32, Squiblydoo",
  "sample": "win-mal-dll-sideload.bat",
+ "sigma": [
+  {
+   "level": "high",
+   "title": "File Download Via Bitsadmin To A Suspicious Target Folder"
+  },
+  {
+   "level": "high",
+   "title": "File With Suspicious Extension Downloaded Via Bitsadmin"
+  },
+  {
+   "level": "high",
+   "title": "Security Privileges Enumeration Via Whoami.EXE"
+  },
+  {
+   "level": "high",
+   "title": "Set Suspicious Files as System Files Using Attrib.EXE"
+  }
+ ],
  "yara": [
   [
    "Anti_Debug",

@@ -99,6 +99,8 @@ Only activity from the sample's own process tree (eBPF or strace on Linux, Proce
 | [Memory forensics](#memory-forensics-volatility): the sample's processes hold code in memory that no file backs (injected or unpacked; on Windows only a whole PE file counts, since .NET's JIT does the rest) | +35 |
 | Memory forensics: a process hidden from the kernel's process list, or a system call that points outside the kernel (a rootkit) | +60 |
 | [Malware configuration](#malware-configurations): a known family's configuration (C2 addresses, keys) decoded and checked in the sample, a dropped file or a memory dump | +70 |
+| [Sigma](#sigma-rules): a rule rated high or critical matched the sample's events (once, however many match) | +30 |
+| [Suricata](#network-signatures-suricata): an alert of severity 1, outside ET Open's `INFO`, `POLICY` and `HUNTING` rules (once) | +15 |
 
 URLs and IP addresses written in the sample's file are looked up in the threat-intelligence lists too, so a listed C2 address counts even when the sample never got to contact it. The report's **Static** tab shows the file's type, architecture, entropy, sections, imports, packer, appended data, signature block and embedded indicators.
 
@@ -125,6 +127,7 @@ The calibration corpus says whether the weights still give the same verdicts. `y
 ```bash
 yemu benchmark set.json                 # results in <data>/benchmark/set/results.md and results.json
 yemu benchmark set.json --fresh         # run every file again (default: only those not done yet)
+yemu benchmark set.json --rescore       # score the finished runs again with the current weights (runs nothing)
 ```
 
 The manifest lists each file's SHA-256, the verdict it should get (`clean`, `suspicious`, `malicious`, or a list of them) and its family or tag. Files are found in `samples_dir` as `<sha256>.zip`, `<sha256>.7z` or `<sha256>`, the way MalwareBazaar names its downloads, or by `file`. Archives are unpacked like `yemu analyze` does, and the file that runs must have the listed SHA-256. `vm`, `snapshot`, `wait`, `password` and `member` can be set per file or for the whole set.
@@ -135,7 +138,7 @@ The manifest lists each file's SHA-256, the verdict it should get (`clean`, `sus
              {"sha256": "<64 hex digits>", "file": "7z2408-x64.exe", "expect": "clean", "family": "benign", "vm": "win11"}]}
 ```
 
-The table gives verdict accuracy, the malware detection rate, the false-positive rate on benign files, the false positives and false negatives, malware that was only called suspicious, runs that failed or timed out (left out of the rates and run again next time), the average time to verdict, and the misses by family. Results are saved after each file, so a long benchmark can be stopped and resumed. Keep manifests and results that name real samples out of the repository; `tests/corpus/benchmark/mock-manifest.json` runs the project's harmless imitations on the mock backend.
+The table gives verdict accuracy, the malware detection rate, the false-positive rate on benign files, the false positives and false negatives, malware that was only called suspicious, runs that failed or timed out (left out of the rates and run again next time), the average time to verdict, and the misses by family. Results are saved after each file, so a long benchmark can be stopped and resumed. After changing `[scoring]`, `--rescore` scores the stored runs again in seconds and writes `rescored/results.md`, which marks each verdict that changed. Keep manifests and results that name real samples out of the repository; `tests/corpus/benchmark/mock-manifest.json` runs the project's harmless imitations on the mock backend.
 
 #### Disk changes
 
@@ -181,7 +184,7 @@ On Linux guests, at the end of the run, YEMU also copies the suspicious parts of
 
 #### Network signatures (Suricata)
 
-When [Suricata](https://suricata.io) is installed, YEMU runs it over each run's capture, with the [ET Open](https://rules.emergingthreats.net) rules, and the report's **Alerts** tab (and the HTML and PDF reports) list what fired: signature, category, severity, and where from and to. Alerts are shown but not scored yet.
+When [Suricata](https://suricata.io) is installed, YEMU runs it over each run's capture, with the [ET Open](https://rules.emergingthreats.net) rules, and the report's **Alerts** tab (and the HTML and PDF reports) list what fired: signature, category, severity, and where from and to. An alert of severity 1 adds +15 to the score, once (`[scoring].suricata_alert`). ET Open's `INFO`, `POLICY` and `HUNTING` rules don't count, because they fire on ordinary traffic such as the guest's own update checks.
 
 - Suricata isn't bundled: it's GPLv2 native code with its own packages. Install it (`sudo apt install suricata` on Ubuntu, or the Windows installer from suricata.io, which needs [Npcap](https://npcap.com)), then fetch the rules with `yemu update suricata`, which runs `suricata-update` (`pip install suricata-update` if it's missing) into `<data>/suricata/rules`. `yemu doctor` shows what was found. `[suricata].path` and `[suricata].rules` point at others; `[suricata].enabled = false` turns it off.
 - ET Open has no versioned releases. `suricata-update` checks each download against the checksum the source publishes, and YEMU records the SHA-256 and rule count of what it installed.
@@ -193,7 +196,7 @@ When [Suricata](https://suricata.io) is installed, YEMU runs it over each run's 
 
 [Sigma](https://github.com/SigmaHQ/sigma) is the community's format for detection rules over logs. `yemu update sigma` downloads SigmaHQ's core rules (release `r2026-07-01`, pinned and SHA-256 checked) and converts each one, once, into an SQLite query with [pySigma](https://github.com/SigmaHQ/pySigma); about 900 of the 1,400 apply to what YEMU records. After a run, the sample's events are laid out the way Sysmon names them (process creation, file and registry changes, network connections, DNS, image loads) and every query runs over them, in the locked-down parser worker. The fake internet's HTTP requests stand in for a proxy log.
 
-The report's **Sigma** tab, and the HTML and PDF reports, list each rule that matched with its level, its author, how many events matched and an example. Matches are shown but not scored yet: on the calibration corpus the core rules match only malicious samples (e.g. *Linux Reverse Shell Indicator*, *Suspicious Startup Folder Persistence*), but scoring waits for more runs. The rules are licensed under the [Detection Rule License 1.1](https://github.com/SigmaHQ/Detection-Rule-License), which asks for the attribution the report shows. `[sigma].enabled = false` turns it off; `yemu doctor` shows the rules in use.
+The report's **Sigma** tab, and the HTML and PDF reports, list each rule that matched with its level, its author, how many events matched and an example. A rule rated high or critical adds +30 to the score, once however many match (`[scoring].sigma_match`); lower levels are shown only. On the calibration corpus and in the [detection benchmark](#detection-benchmark)'s 55 benign programs, no benign file matched a high or critical rule, while malicious ones did (e.g. *Linux Reverse Shell Indicator*, *Bypass UAC via CMSTP*). The rules are licensed under the [Detection Rule License 1.1](https://github.com/SigmaHQ/Detection-Rule-License), which asks for the attribution the report shows. `[sigma].enabled = false` turns it off; `yemu doctor` shows the rules in use.
 
 #### Malware configurations
 
@@ -654,7 +657,7 @@ yemu update [check | rules [--force] | app]  # app + rule updates
 yemu sync-rules [--package core|extended|full | --repo URL --branch BRANCH] [--ref TAG_OR_SHA]
 yemu intel update | status | lookup <indicator>...   # abuse.ch lists, matched locally
 yemu calibrate export <id> --expect clean | run [dir] [--search]   # scoring corpus (see Calibration)
-yemu benchmark <manifest.json> [--out DIR] [--fresh]   # detection rate on a labelled set (see Detection benchmark)
+yemu benchmark <manifest.json> [--out DIR] [--fresh | --rescore]   # detection rate on a labelled set (see Detection benchmark)
 yemu paths | yemu config [--init] | yemu doctor
 ```
 

@@ -12,6 +12,12 @@
  "name": "win-mal-startup-vbs",
  "note": "samples/win-mal-startup-vbs.ps1: hidden VBScript in the Startup folder. Procmon missed the beacon in this run, so only the hidden autostart is seen",
  "sample": "win-mal-startup-vbs.ps1",
+ "sigma": [
+  {
+   "level": "high",
+   "title": "Suspicious Startup Folder Persistence"
+  }
+ ],
  "yara": [
   [
    "Generic_Dropper",

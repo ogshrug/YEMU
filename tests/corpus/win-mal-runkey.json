@@ -10,6 +10,12 @@
  "name": "win-mal-runkey",
  "note": "samples/win-mal-runkey.bat: certutil download, hidden file, Run key, logon task",
  "sample": "win-mal-runkey.bat",
+ "sigma": [
+  {
+   "level": "high",
+   "title": "Suspicious Schtasks Schedule Types"
+  }
+ ],
  "yara": [
   [
    "Persistence_RunKey",

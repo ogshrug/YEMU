@@ -41,6 +41,32 @@ def test_the_fixture_runs_on_the_mock_backend_and_resumes(capsys):
     assert "[4/4]" in capsys.readouterr().out
 
 
+def test_rescore_uses_the_current_weights_and_runs_nothing(monkeypatch, capsys):
+    from yemu import config as yemu_config
+
+    assert cli.main(["benchmark", str(FIXTURE), "--backend", "mock"]) == 0
+    folder = paths.data_dir() / "benchmark" / "mock-manifest"
+    before = benchmark.load_results(folder)
+    cfg = yemu_config.load()
+    cfg["scoring"].update(suspicious_threshold=0, malicious_threshold=101)  # every run is suspicious now
+    yemu_config.save(cfg)
+    monkeypatch.setattr(benchmark, "run", None)  # nothing may be detonated
+    capsys.readouterr()
+    assert cli.main(["benchmark", str(FIXTURE), "--rescore"]) == 0
+    was = before[0]["verdict"]
+    assert was != "suspicious" and f"{was} -> suspicious" in capsys.readouterr().out
+    after = benchmark.load_results(folder / "rescored")
+    assert [r["analysis_id"] for r in after] == [r["analysis_id"] for r in before]
+    assert all(r["verdict"] == "suspicious" and r["was"] == b["verdict"] for r, b in zip(after, before, strict=True))
+    assert f"suspicious (was {was})" in (folder / "rescored" / "results.md").read_text(encoding="utf-8")
+    assert benchmark.load_results(folder) == before  # the original results are kept
+
+
+def test_rescore_needs_results(tmp_path, capsys):
+    assert cli.main(["benchmark", str(FIXTURE), "--rescore", "--out", str(tmp_path / "none")]) == 2
+    assert "Nothing to score again" in capsys.readouterr().err
+
+
 def test_a_wrong_or_missing_file_is_reported_not_scored(tmp_path, capsys):
     sample = tmp_path / "a.sh"
     shutil.copy(CORPUS / "samples" / "benign-backup.sh", sample)

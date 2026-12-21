@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Sigma and Suricata now count toward the score, once per run: a Sigma rule rated high or critical +30 (`[scoring].sigma_match`), a Suricata alert of severity 1 outside ET Open's INFO, POLICY and HUNTING rules +15 (`[scoring].suricata_alert`). Both show under "Why this verdict". Weights you changed are kept (`weights_version` 3). In the detection benchmark this turned one missed Formbook into suspicious and changed nothing else.
+- `yemu benchmark --rescore`: score a finished benchmark again with the current weights, without running anything.
+- Calibration cases now record the Sigma rules and Suricata alerts that matched, and are scored with them.
+
 ## 0.9.65 (2026-12-22)
 
 - `yemu benchmark <manifest.json>`: runs a labelled set of files (SHA-256, expected verdict, family) through the full pipeline in turn and writes a table: verdict accuracy, detection and false-positive rates, the false positives and negatives, failed runs, average time to verdict and misses by family. Results are saved after each file, so a long run can be stopped and resumed. Files are checked against their SHA-256 before they run.

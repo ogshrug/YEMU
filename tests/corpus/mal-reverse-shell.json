@@ -10,6 +10,12 @@
  "name": "mal-reverse-shell",
  "note": "samples/mal-reverse-shell.sh",
  "sample": "mal-reverse-shell.sh",
+ "sigma": [
+  {
+   "level": "critical",
+   "title": "Linux Reverse Shell Indicator"
+  }
+ ],
  "yara": [],
  "events": [
   {"action": "changed", "path": "/home/analyst/.xsession-errors", "source": "fsdiff", "type": "file"},

@@ -4,7 +4,7 @@ Suricata over a run's PCAP: network signatures (ET Open, fetched with suricata-u
 Suricata isn't bundled (it's GPLv2 native code with its own packages): YEMU uses the one installed, from [suricata].path
 or the PATH. It parses hostile packets, so it runs like Volatility, under the parser worker's limits
 (isolate.run_program: no network, capped memory and CPU, Low integrity on Windows), and its eve.json is read in the
-locked-down worker. Alerts are shown, not scored.
+locked-down worker. A severity-1 alert outside ET's INFO, POLICY and HUNTING rules adds [scoring].suricata_alert, once.
 
 HTTPS stays encrypted in the PCAP. The fake internet logs what it decrypted, so those requests are written to a
 plaintext PCAP of their own and checked in a second pass, labelled "decrypted HTTPS" in the report.
@@ -337,7 +337,7 @@ async def scan(cfg, pcap, decrypted, parse, notify, confine=True):
                 result["errors"].append(f"{key}: {e}")
                 notify(f"Suricata failed: {e}", "WARN")
         found = len(result["alerts"]) + len(result["decrypted_alerts"])
-        notify(f"Suricata: {found} alert(s)" + (" (shown, not scored)" if found else ""), "WARN" if found else "INFO")
+        notify(f"Suricata: {found} alert(s)", "WARN" if found else "INFO")
         return result
     finally:
         shutil.rmtree(work, ignore_errors=True)

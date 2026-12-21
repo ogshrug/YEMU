@@ -209,6 +209,37 @@ async def run(manifest, db, backend, cfg, out_dir, notify=print, fresh=False, or
     return summarise(results)
 
 
+def _json(value, default):
+    try:
+        out = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        return default
+    return out if isinstance(out, type(default)) else default
+
+
+async def rescore(manifest, db, cfg, out_dir, notify=print):
+    """The finished runs in out_dir scored again from their stored findings with the current [scoring] weights,
+    written to out_dir/rescored; nothing is run. Returns the summary."""
+    from yemu.core.threat_scorer import ThreatScorer, rule_scores
+
+    scorer = ThreatScorer(cfg["scoring"])
+    results = []
+    for old in load_results(out_dir):
+        record = dict(old)
+        details = await db.get_analysis_details(old["analysis_id"]) if old.get("analysis_id") else None
+        if details and old["status"] in DONE:
+            findings = _json(details.get("scoring"), {}).get("findings") or {}
+            yara = _json(details.get("yara_matches"), [])
+            record["score"] = scorer.compute({**findings, "yara_scores": list(rule_scores(yara).values())})
+            record["verdict"] = scorer.get_verdict(record["score"])
+            if record["verdict"] != old["verdict"]:
+                record["was"] = old["verdict"]
+                notify(f"{old['sha256'][:12]} ({old['family']}): {old['verdict']} -> {record['verdict']}")
+        results.append(record)
+    save_results(Path(out_dir) / "rescored", manifest, results)
+    return summarise(results)
+
+
 def summarise(results):
     by = {k: [r for r in results if outcome(r) == k] for k in ("ok", "false_positive", "false_negative", "wrong")}
     failed = [r for r in results if outcome(r) == "failed"]
@@ -255,7 +286,8 @@ def table(results, summary):
     ]
     for r in results:
         lines.append(
-            f"| `{r['sha256'][:16]}` | {r['family']} | {'/'.join(r['expect'])} | {r['verdict'] or ''} | "
+            f"| `{r['sha256'][:16]}` | {r['family']} | {'/'.join(r['expect'])} | {r['verdict'] or ''}"
+            f"{' (was ' + r['was'] + ')' if r.get('was') else ''} | "
             f"{'' if r['score'] is None else r['score']} | {r['status']} | {outcome(r).replace('_', ' ')} | "
             f"{'' if r['seconds'] is None else r['seconds']} | "
             f"{'#' + str(r['analysis_id']) if r['analysis_id'] else ''} |"

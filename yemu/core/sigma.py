@@ -5,7 +5,7 @@ Sigma: the community's detection rules (SigmaHQ) over a run's events.
 SQLite backend, into a query. A run then needs only SQLite: its events are mapped to the field names Sigma's rules
 use (Sysmon's, on Windows and Linux), one table per log source, and every query that fits runs over them. That
 happens in the locked-down worker, because the events are the guest's. Matches are shown with the rule's name and
-author (the rules' licence, DRL 1.1, asks for that), not scored yet.
+author (the rules' licence, DRL 1.1, asks for that). A rule rated high or critical adds [scoring].sigma_match, once.
 """
 
 import hashlib
@@ -269,5 +269,6 @@ async def scan(cfg, events, windows, fakenet, parse, notify):
     except Exception as e:  # noqa: BLE001  (Sigma is extra: the run goes on)
         notify(f"Sigma failed: {e}", "WARN")
         return {"matches": [], "rules": rules, "error": str(e)[:300]}
-    notify(f"Sigma: {len(matches)} rule(s) matched (shown, not scored)")
+    high = sum(m.get("level") in ("high", "critical") for m in matches)
+    notify(f"Sigma: {len(matches)} rule(s) matched" + (f", {high} rated high or critical (scored)" if high else ""))
     return {"matches": matches, "rules": rules}
