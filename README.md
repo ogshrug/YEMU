@@ -61,7 +61,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 | Capabilities of the code ([capa](https://github.com/mandiant/capa)), mapped to MITRE ATT&CK and MBC | `yemu/core/capa_scan.py` |
 | Memory forensics: the guest's RAM dumped and read by [Volatility 3](https://github.com/volatilityfoundation/volatility3), and old dumps cleaned up | `yemu/core/memory_forensics.py` |
 | Process dumps: the sample's suspicious memory regions copied out of Linux guests | `yemu/core/process_dumps.py` |
-| Malware configurations (Cobalt Strike, Metasploit, Mirai, XorDDoS, AsyncRAT/DcRat) | `yemu/core/configs/` |
+| Malware configurations (Cobalt Strike, Metasploit, Mirai, XorDDoS, AsyncRAT/DcRat, njRAT, XWorm, Quasar, Remcos, Snake Keylogger) | `yemu/core/configs/` |
 | Network signatures ([Suricata](https://suricata.io), ET Open) | `yemu/core/suricata.py` |
 | Sigma rules over the run's events | `yemu/core/sigma.py` |
 | MITRE ATT&CK mapping of findings | `yemu/core/attack.py` |
@@ -200,7 +200,7 @@ The report's **Sigma** tab, and the HTML and PDF reports, list each rule that ma
 
 #### Malware configurations
 
-Some families keep their settings (C2 addresses, keys, campaign ID) encoded inside the program. YEMU decodes them for five families, from their published formats:
+Some families keep their settings (C2 addresses, keys, campaign ID) encoded inside the program. YEMU decodes them for ten families, from their published formats:
 
 | Family | What's read |
 |---|---|
@@ -209,8 +209,13 @@ Some families keep their settings (C2 addresses, keys, campaign ID) encoded insi
 | Mirai and its forks | The string table, XORed with one byte (found from its encoded `/dev/watchdog`): the C2 and report domains |
 | XorDDoS | The C2 list, XORed with its 16-character key |
 | AsyncRAT and DcRat | The AES-encrypted settings: hosts, ports, version, mutex, and the key (only settings whose HMAC checks out count) |
+| njRAT | The plain settings beside its field separator (`\|'\|'\|`): host, port, registry key (also its mutex), campaign name and version |
+| XWorm | The AES-encrypted settings, with the key made from the MD5 of its mutex: hosts, port, key, splitter, version, install name, and a Telegram bot token when there is one |
+| Quasar (1.4 and later) | The AES-encrypted settings, keyed by its plain encryption key (as AsyncRAT, which took the code from Quasar): `host:port` list, version, mutex, install name, startup key and tag |
+| Remcos | The `SETTINGS` resource, RC4-encrypted with the key in front and LZNT1-compressed in newer builds: C2 list (with TLS), botnet name, mutex, install name, version |
+| Snake Keylogger | The DES-encrypted exfiltration settings: SMTP server, port, account, password and recipient, FTP address, Telegram bot token and chat ID |
 
-The sample, every file it dropped and its [process dumps](#process-dumps) are checked. A YARA rule picks the extractor, but a match alone names nothing: only a configuration that decodes counts. The report's **Config** tab, and the HTML and PDF reports, show it; its C2 addresses join the network IOCs (and the threat-intelligence lookups), and it adds `malware_config` (+70). Extractors run in the locked-down parser worker. On 720 benign Windows and Git binaries none matched. Each extractor is a module in `yemu/core/configs/` with a `RULE` and `extract(data)`; output uses [MaCo](https://github.com/CybercentreCanada/Maco)'s field names.
+The sample, every file it dropped and its [process dumps](#process-dumps) are checked. A YARA rule picks the extractor, but a match alone names nothing: only a configuration that decodes counts. The report's **Config** tab, and the HTML and PDF reports, show it; its C2 addresses join the network IOCs (and the threat-intelligence lookups), and it adds `malware_config` (+70). Extractors run in the locked-down parser worker. On 1,089 benign files (Windows and .NET Framework binaries, Git, and the [detection benchmark](#detection-benchmark)'s 55 installers and tools) none decoded. Of the benchmark's 24 real samples of the six .NET and Remcos families, 14 decoded; the other ten were droppers, crypters or obfuscated builds, whose settings only appear in memory once they run. Each extractor is a module in `yemu/core/configs/` with a `RULE` and `extract(data)`; output uses [MaCo](https://github.com/CybercentreCanada/Maco)'s field names.
 
 #### Syscall tracing (eBPF)
 

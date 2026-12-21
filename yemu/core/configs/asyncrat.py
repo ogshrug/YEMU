@@ -7,6 +7,10 @@ import hashlib
 import hmac
 import re
 
+# imported here, not in extract(): the worker loads extractors before its lockdown, after which Linux opens no files
+from cryptography.hazmat.primitives import padding
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
 FAMILY = "AsyncRAT"
 RULE = """
 rule yemu_config_asyncrat
@@ -15,7 +19,7 @@ rule yemu_config_asyncrat
         family = "AsyncRAT"
     strings:
         $master = "masterKey can not be null or empty." wide
-        $input = "Input can not be null." wide
+        $input = "nput can not be null." wide  // "Input ..." in DcRat, "input ..." in AsyncRAT 0.5.8
     condition:
         all of them
 }
@@ -41,9 +45,6 @@ def _strings(data):
 
 
 def _decrypt(keys, text):
-    from cryptography.hazmat.primitives import padding
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-
     aes_key, auth_key = keys
     try:
         raw = base64.b64decode(text, validate=True)

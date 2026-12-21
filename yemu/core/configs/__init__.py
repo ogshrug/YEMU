@@ -11,7 +11,7 @@ worker and every value they return is cut to plain, short strings.
 import importlib
 import re
 
-NAMES = ("cobaltstrike", "metasploit", "mirai", "xorddos", "asyncrat")
+NAMES = ("cobaltstrike", "metasploit", "mirai", "xorddos", "asyncrat", "njrat", "xworm", "quasar", "remcos", "snake")
 MAX_TARGET = 64 << 20
 MAX_C2 = 50
 MAX_VALUE = 300
