@@ -7,6 +7,10 @@ import hashlib
 import hmac
 import re
 
+# imported here, not in extract(): the worker loads extractors before its lockdown, after which Linux opens no files
+from cryptography.hazmat.primitives import padding
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
 FAMILY = "AsyncRAT"
 RULE = """
 rule yemu_config_asyncrat
@@ -41,9 +45,6 @@ def _strings(data):
 
 
 def _decrypt(keys, text):
-    from cryptography.hazmat.primitives import padding
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-
     aes_key, auth_key = keys
     try:
         raw = base64.b64decode(text, validate=True)

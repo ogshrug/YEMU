@@ -5,9 +5,26 @@ counts when at least three strings decrypt to text."""
 import base64
 import binascii
 import hashlib
+import importlib
 import re
 
+# imported here, not in extract(): the worker loads extractors before its lockdown, after which Linux opens no files
+from cryptography.hazmat.primitives.ciphers import Cipher, modes
+
 from yemu.core.configs.dotnet import user_strings
+
+
+def _triple_des():
+    # TripleDES moved to "decrepit" in cryptography 43; older releases have it with the other ciphers
+    for where in ("decrepit.ciphers.algorithms", "primitives.ciphers.algorithms"):
+        try:
+            return importlib.import_module(f"cryptography.hazmat.{where}").TripleDES
+        except (ImportError, AttributeError):
+            continue
+    raise ImportError("cryptography has no TripleDES")
+
+
+TRIPLE_DES = _triple_des()
 
 FAMILY = "Snake Keylogger"
 KEY = "BsrOkyiChvpfhAkipZAxnnChkMGkLnAiZhGMyrnJfULiDGkfTkrTELinhfkLkJrkDExMvkEUCxUkUGr"
@@ -33,18 +50,7 @@ def des_key(text=KEY):
 
 
 def _cipher(key):
-    import importlib
-
-    from cryptography.hazmat.primitives.ciphers import Cipher, modes
-
-    # TripleDES moved to "decrepit" in cryptography 43; older releases have it with the other ciphers
-    for where in ("decrepit.ciphers.algorithms", "primitives.ciphers.algorithms"):
-        try:
-            triple_des = importlib.import_module(f"cryptography.hazmat.{where}").TripleDES
-            break
-        except (ImportError, AttributeError):
-            continue
-    return Cipher(triple_des(key * 3), modes.ECB())  # the same key three times is single DES
+    return Cipher(TRIPLE_DES(key * 3), modes.ECB())  # the same key three times is single DES; the family's format
 
 
 def _decrypt(key, text):

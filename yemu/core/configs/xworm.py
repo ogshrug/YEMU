@@ -6,6 +6,9 @@ import base64
 import hashlib
 import re
 
+# imported here, not in extract(): the worker loads extractors before its lockdown, after which Linux opens no files
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
 from yemu.core.configs.dotnet import user_strings
 
 FAMILY = "XWorm"
@@ -40,9 +43,7 @@ def key(mutex):
 
 
 def _decrypt(aes_key, raw):
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-
-    clear = Cipher(algorithms.AES(aes_key), modes.ECB()).decryptor()
+    clear = Cipher(algorithms.AES(aes_key), modes.ECB()).decryptor()  # the family's format, not a choice
     out = clear.update(raw) + clear.finalize()
     pad = out[-1]
     if not 1 <= pad <= 16 or not out.endswith(bytes([pad]) * pad):

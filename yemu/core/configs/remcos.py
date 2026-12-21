@@ -2,6 +2,7 @@
 Newer builds compress them first with LZNT1 (Windows' RtlCompressBuffer). Fields are separated by "|\\x1e\\x1e\\x1f|":
 the C2 list comes first (host:port:TLS, separated by \\x1e), then the botnet name; the mutex is field 14."""
 
+import encodings.utf_16_le  # noqa: F401  (loaded now: after the worker's lockdown, Linux opens no files)
 import re
 
 from yemu.core.configs.pe import resource

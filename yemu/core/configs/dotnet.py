@@ -3,6 +3,7 @@
 Settings classes are compiled into one static constructor, so a family's settings sit next to each other here, and
 in the order of the source. Read from the metadata root ("BSJB"), which a memory dump holds too."""
 
+import encodings.utf_16_le  # noqa: F401  (loaded now: after the worker's lockdown, Linux opens no files)
 import struct
 
 MAX_STRINGS = 20000
