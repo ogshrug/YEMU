@@ -16,13 +16,12 @@ import json
 import logging
 import os
 import platform
-import shutil
 import sys
 from pathlib import Path
 
 from yemu import __version__, paths
 from yemu import config as yemu_config
-from yemu.core import archives, lived_in, online
+from yemu.core import archives, lived_in, online, programs, terminal
 from yemu.core.internet import EXITS
 from yemu.core.report_model import hop_text
 from yemu.core.vm_backend import BACKENDS, create_backend
@@ -301,6 +300,37 @@ def cmd_report(args, cfg):
     details["events"] = events
     print(json.dumps(details, indent=2, default=_json_default))
     return 0
+
+
+def cmd_delete(args, cfg):
+    from yemu.core import removal
+
+    ids = sorted(set(args.id))
+    if not args.yes:
+        print(
+            f"This deletes {len(ids)} analys{'is' if len(ids) == 1 else 'es'} ({', '.join(f'#{i}' for i in ids)}) with "
+            "the reports, captures and screenshots. Re-run with --yes to confirm.",
+            file=sys.stderr,
+        )
+        return 2
+
+    async def delete(db):
+        code = 0
+        for i in ids:
+            try:
+                found = await removal.delete_analysis(db, i)
+            except removal.RemovalError as e:
+                print(f"#{i}: not deleted, {e}", file=sys.stderr)
+                code = 1
+                continue
+            if found:
+                print(f"#{i}: deleted")
+            else:
+                print(f"Analysis #{i} not found.", file=sys.stderr)
+                code = 1
+        return code
+
+    return asyncio.run(_with_db(delete, cfg))
 
 
 def cmd_similar(args, cfg):
@@ -916,7 +946,7 @@ def cmd_doctor(args, cfg):
             )
         _check("/dev/kvm", os.path.exists("/dev/kvm"))
         for tool in ("virsh", "qemu-img", "virt-copy-in", "virt-viewer"):
-            _check(tool, shutil.which(tool) is not None)
+            _check(tool, programs.which(tool) is not None)
         try:
             import libvirt  # noqa: F401
         except ImportError:
@@ -1011,6 +1041,11 @@ def build_parser():
     p = sub.add_parser("report", help="print one analysis with its events as JSON")
     p.add_argument("id", type=int)
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("delete", help="delete analyses with their reports, captures and screenshots")
+    p.add_argument("id", type=int, nargs="+")
+    p.add_argument("--yes", action="store_true", help="really delete them")
+    p.set_defaults(func=cmd_delete)
 
     p = sub.add_parser("similar", help="list earlier analyses like this one (TLSH, shared indicators and YARA rules)")
     p.add_argument("id", type=int)
@@ -1177,6 +1212,8 @@ def _needs_config(args):
 
 
 def main(argv=None):
+    programs.harden()
+    terminal.protect()
     parser = build_parser()
     args = parser.parse_args(argv)
     from yemu.logging_setup import FILE_ONLY, setup_logging

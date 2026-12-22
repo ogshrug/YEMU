@@ -1,10 +1,11 @@
 """Locating QEMU binaries and picking an accelerator on Linux and Windows."""
 
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from yemu.core import programs
 
 WINDOWS_DEFAULT_DIRS = [
     Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "qemu",
@@ -23,7 +24,7 @@ def find_binary(name, bin_dir=""):
         candidate = Path(bin_dir).expanduser() / exe
         if candidate.is_file():
             return str(candidate)
-    found = shutil.which(name)
+    found = programs.which(name)
     if found:
         return found
     if os.name == "nt":

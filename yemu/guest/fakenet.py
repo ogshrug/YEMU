@@ -65,7 +65,7 @@ SERVERS: list = []
 
 def log(record):
     if os.path.exists(LOG) and os.path.getsize(LOG) > CFG["max_log_mb"] << 20:
-        return  # the host stops copying past this size anyway
+        return  # the host refuses a log more than 1 MB over this
     with open(LOG, "a", encoding="utf-8") as f:
         f.write(json.dumps({"time": round(time.time(), 3), **record}) + "\n")
 

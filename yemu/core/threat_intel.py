@@ -100,6 +100,9 @@ def _csv_rows(text):
         yield dict(zip(columns, (v.strip() for v in values), strict=False))  # short rows: missing columns
 
 
+MAX_CSV_MB = 1024
+
+
 def _unzip_text(data):
     if data[:2] != b"PK":
         return data.decode("utf-8", "replace")
@@ -107,6 +110,8 @@ def _unzip_text(data):
         name = next((n for n in z.namelist() if n.endswith(".csv")), None)
         if not name:
             raise IntelError("the archive holds no CSV file")
+        if z.getinfo(name).file_size > MAX_CSV_MB << 20:
+            raise IntelError(f"the list is larger than {MAX_CSV_MB} MB unpacked")
         return z.read(name).decode("utf-8", "replace")
 
 

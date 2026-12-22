@@ -347,6 +347,7 @@ def stylesheet(c):
         border-left: 3px solid {c['warn']}; border-radius: {r}px; }}
     QFrame#DropZone {{ border: 2px dashed {rgba(c['muted'], 0.45)}; border-radius: {r}px; background: transparent; }}
     QFrame#DropZone[active="true"] {{ border-color: {c['accent_line']}; background: {rgba(c['accent'], 0.08)}; }}
+    QFrame#DropZone:focus {{ border-color: {c['accent_line']}; }}
     QLabel#Badge {{ border-radius: {rs}px; padding: 3px 10px; font-weight: 700; font-size: 11px; letter-spacing: 1px; }}
 {badges}
 
@@ -358,6 +359,7 @@ def stylesheet(c):
     QListWidget#Nav::item:hover {{ background: {c['sidebar_active']}; }}
     QListWidget#Nav::item:selected {{ background: {c['sidebar_active']}; color: {c['text']}; font-weight: 600;
         border-left: 3px solid {c['accent_line']}; }}
+    QListWidget#Nav::item:selected:focus {{ border: 1px solid {c['accent_line']}; border-left-width: 3px; }}
     QLabel#SidebarFooter {{ color: {c['sidebar_text']}; font-size: 11px; }}
 
     QPushButton {{ background: {c['field']}; border: 1px solid {c['border']}; border-radius: {r}px; padding: 7px 14px; }}
@@ -376,6 +378,7 @@ def stylesheet(c):
     QPushButton#Finish:focus, QPushButton#Kill:focus {{ border-color: {c['text']}; }}
     QPushButton#Finish:disabled, QPushButton#Kill:disabled {{ background: {c['border']}; border-color: {c['border']};
         color: {c['muted']}; }}
+    QPushButton#Danger:disabled {{ color: {c['muted']}; }}
     QPushButton#Danger:hover, QPushButton#Danger:focus {{ border-color: {c['danger']}; }}
     QPushButton#Flat {{ background: transparent; border: 1px solid transparent; padding: 4px 8px; }}
     QPushButton#Flat:hover {{ color: {c['accent_fg']}; }}

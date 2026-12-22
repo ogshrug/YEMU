@@ -2,7 +2,6 @@ import hashlib
 import logging
 import os
 import secrets
-import shutil
 import subprocess
 import tempfile
 from typing import NamedTuple
@@ -11,6 +10,7 @@ import requests
 import yaml
 
 from yemu import paths
+from yemu.core import programs
 from yemu.core.qemu_tools import NO_WINDOW
 from yemu.core.vm_catalog import ANALYST, CATALOG, provision_script
 
@@ -231,7 +231,7 @@ class VMProvisioner:
     @staticmethod
     def _find_mkisofs():
         for exe in ["genisoimage", "mkisofs", "xorrisofs"]:
-            path = shutil.which(exe)
+            path = programs.which(exe)
             if path:
                 return path
         return None

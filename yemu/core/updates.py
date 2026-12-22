@@ -66,9 +66,10 @@ def _state_file():
 
 def load_state():
     try:
-        return json.loads(_state_file().read_text(encoding="utf-8"))
+        state = json.loads(_state_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    return state if isinstance(state, dict) else {}
 
 
 def save_state(**changes):
@@ -173,6 +174,10 @@ def download_update(release, asset_name, dest_dir=None, progress=None):
     """Download `asset_name` from the release and verify it against SHA256SUMS.txt. Returns the path."""
     if asset_name not in release["assets"]:
         raise UpdateError(f"{asset_name} is not part of release {release['tag']}")
+    # the signature covers file names, not the release they are offered under: without this, a compromised release
+    # page could pass off an older signed build, with its known bugs, as the update
+    if f"-{release['version']}-" not in asset_name:
+        raise UpdateError(f"{asset_name} is not version {release['version']}; the download was refused")
     if not {"SHA256SUMS.txt", "SHA256SUMS.txt.sig"} <= release["assets"].keys():
         raise UpdateError("The release has no signed SHA256SUMS.txt, so the download can't be verified")
     dest_dir = Path(dest_dir or paths.cache_dir() / "updates")

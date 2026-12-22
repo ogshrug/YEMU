@@ -16,6 +16,21 @@ from yemu.core.stages.common import ASK_TIMEOUT, FAKENET, FAKENET_SCRIPT, Stage,
 from yemu.core.vm_backend import GuestCommandError
 
 
+def fakenet_rows(lines):
+    """The fake internet's log. It comes from the guest: a line that isn't a record costs that line only."""
+    rows = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(row, dict):
+            stamp = row.get("time")
+            row["time"] = stamp if isinstance(stamp, (int, float)) and 0 <= stamp < 1e11 else 0
+            rows.append(row)
+    return rows
+
+
 class Network(Stage):
     async def _start_fakenet(self, run):
         if run.internet:  # the real one answers
@@ -175,7 +190,7 @@ class Network(Stage):
                 if choice == "real":
                     run.relay.allow(ip, port)
                 await run.windows.open_address(ip, [port], relay=choice == "real")
-                how = f"the real internet through {run.relay.proxy}" if choice == "real" else "the fake internet"
+                how = f"the real internet through {run.relay.shown}" if choice == "real" else "the fake internet"
                 self._notify_ui(
                     f"{ip}:{port} is answered by {how} from now on.", "WARN" if choice == "real" else "INFO"
                 )
@@ -184,15 +199,15 @@ class Network(Stage):
     async def _collect_fakenet(self, run):
         local = str(paths.captures_dir() / f"{run.analysis_id}-fakenet.jsonl")
         if not await self.vm_manager.pull_file(
-            run.guest_os, run.fakenet_log, local, max_bytes=self.config["fakenet"]["max_log_mb"] << 20
+            run.guest_os, run.fakenet_log, local, max_bytes=(self.config["fakenet"]["max_log_mb"] + 1) << 20
         ):
             return
         with open(local, encoding="utf-8", errors="replace") as f:
-            rows = [json.loads(line) for line in f if line.startswith("{")]
+            rows = fakenet_rows(f)
         for r in rows:
-            if isinstance(r, dict) and isinstance(r.get("time"), (int, float)) and r["time"]:
+            if r["time"]:
                 r["time"] -= run.clock_skew
-        run.fakenet_rows = [dict(r) for r in rows if isinstance(r, dict)]
+        run.fakenet_rows = [dict(r) for r in rows]
         events = [("network", r.pop("time", 0), "INFO", {"action": r.pop("kind", "tcp"), **r, "source": "fakenet"})
                   for r in rows]  # fmt: skip
         await self.bus.publish(run.analysis_id, events)

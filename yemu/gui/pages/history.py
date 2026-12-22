@@ -1,7 +1,7 @@
 import logging
 
 from PySide6.QtCore import QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
+from PySide6.QtGui import QColor, QKeySequence, QShortcut, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
+    QMessageBox,
     QStackedWidget,
     QTableView,
     QVBoxLayout,
@@ -16,7 +18,17 @@ from PySide6.QtWidgets import (
 )
 
 from yemu.gui import theme
-from yemu.gui.widgets import EmptyState, StatCard, button, change_filter, human_time, page_header
+from yemu.gui.widgets import (
+    EmptyState,
+    MessageBox,
+    StatCard,
+    button,
+    change_filter,
+    human_time,
+    page_header,
+    plain_tip,
+    show_status,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +73,9 @@ class HistoryPage(QWidget):
         root.setContentsMargins(28, 24, 28, 24)
         root.setSpacing(16)
         root.addLayout(
-            page_header("History", "Every analysis run on this machine. Double-click a row to open its report.")
+            page_header(
+                "History", "Every analysis run on this machine. Double-click a row (or press Enter) to open its report."
+            )
         )
 
         stats = QHBoxLayout()
@@ -86,7 +100,12 @@ class HistoryPage(QWidget):
         refresh.clicked.connect(self.refresh)
         bar.addWidget(self.search, 1)
         bar.addWidget(self.verdict)
+        self.delete_btn = button("Delete", "trash", "Danger", color=theme.active()["danger"])
+        self.delete_btn.setToolTip("Delete the selected analyses with their reports, captures and screenshots")
+        self.delete_btn.clicked.connect(self.delete_selected)
+        self.delete_btn.setEnabled(False)
         bar.addWidget(refresh)
+        bar.addWidget(self.delete_btn)
         root.addLayout(bar)
         self.hint = QLabel(SEARCH_HINT)
         self.hint.setObjectName("Muted")
@@ -106,7 +125,7 @@ class HistoryPage(QWidget):
         self.table.setWordWrap(False)
         self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)  # keeps "(+N more)" in view
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(34)
@@ -118,12 +137,24 @@ class HistoryPage(QWidget):
         h.setSectionResizeMode(FOUND, QHeaderView.ResizeMode.Stretch)
         self.table.setColumnHidden(FOUND, True)
         self.table.doubleClicked.connect(self._open)
+        self.table.selectionModel().selectionChanged.connect(
+            lambda *_: self.delete_btn.setEnabled(bool(self._selected()))
+        )
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._menu)
+        for key, act in (
+            ("Return", lambda: self._open(self.table.currentIndex())),
+            ("Enter", lambda: self._open(self.table.currentIndex())),
+            ("Delete", self.delete_selected),
+        ):
+            QShortcut(QKeySequence(key), self.table, context=Qt.ShortcutContext.WidgetShortcut).activated.connect(act)
 
         self.stack = QStackedWidget()
         self.stack.addWidget(self.table)
         self.stack.addWidget(
             EmptyState("history", "No analyses yet", "Run one from the Analyze page and it will show up here.")
         )
+        self.stack.addWidget(EmptyState("search", "Nothing matches", "Change the search or the verdict filter."))
         root.addWidget(self.stack, 1)
 
         self.search.textChanged.connect(self._filter)
@@ -143,6 +174,11 @@ class HistoryPage(QWidget):
                 self.hint.setText(SEARCH_HINT)
 
         change_filter(self.proxy, apply)
+        self._show_state()
+
+    def _show_state(self):
+        """The table, or why it's empty."""
+        self.stack.setCurrentIndex(1 if not self.model.rowCount() else 0 if self.proxy.rowCount() else 2)
 
     def _search_inside(self):
         from yemu.core import search
@@ -172,7 +208,7 @@ class HistoryPage(QWidget):
                 text = lines[0][:200] + (f"  (+{r['total'] - 1} more)" if r["total"] > 1 else "")
                 tip = "\n".join(line[:300] for line in lines) + (f"\nand {more} more" if more > 0 else "")
             item = QStandardItem(text)
-            item.setToolTip(tip)
+            item.setToolTip(plain_tip(tip))
             self.model.setItem(row, FOUND, item)
         as_kind = f" (as a {search.KINDS[kind]})" if kind else ""
         n = len(rows)
@@ -187,6 +223,7 @@ class HistoryPage(QWidget):
 
         change_filter(self.proxy, apply)
         self._show_found_column(True)
+        self._show_state()
 
     def _show_found_column(self, show):
         h = self.table.horizontalHeader()
@@ -249,11 +286,62 @@ class HistoryPage(QWidget):
         self.stat_mal.set_value(counts["malicious"])
         self.stat_sus.set_value(counts["suspicious"])
         self.stat_clean.set_value(counts["clean"])
-        self.stack.setCurrentIndex(0 if rows else 1)
+        self._show_state()
         if self.proxy.ids is not None:  # a search inside the analyses was showing: run it again over the new list
             self._search_inside()
 
+    def _selected(self):
+        return sorted(self.proxy.index(i.row(), 0).data() for i in self.table.selectionModel().selectedRows())
+
+    def _menu(self, pos):
+        index = self.table.indexAt(pos)
+        if not index.isValid():
+            return
+        menu = QMenu(self)
+        menu.addAction("Open report", lambda: self._open(index))
+        menu.addAction("Delete...", self.delete_selected)
+        menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def delete_selected(self):
+        ids = self._selected()
+        if not ids:
+            return
+        what = f"analysis #{ids[0]}" if len(ids) == 1 else f"{len(ids)} analyses"
+        if (
+            MessageBox.question(
+                self,
+                f"Delete {what}?",
+                f"Delete {what} with the reports, network captures, screenshots and dropped files? "
+                "This can't be undone.",
+                default=QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        from yemu.core import removal
+
+        async def delete():
+            problems = []
+            for i in ids:
+                try:
+                    await removal.delete_analysis(self.ctx.db, i)
+                except Exception as e:  # noqa: BLE001  (the others can still be deleted)
+                    problems.append(f"#{i}: {e}")
+            return problems
+
+        def done(problems):
+            self.ctx.analyses_changed.emit()
+            if problems:
+                MessageBox.warning(self, "YEMU", "Not deleted:\n" + "\n".join(problems[:10]))
+            else:
+                show_status(self, f"Deleted {what}")
+
+        self.delete_btn.setEnabled(False)
+        self.ctx.bridge.call(delete(), done, lambda e: MessageBox.warning(self, "YEMU", f"Could not delete: {e}"))
+
     def _open(self, index):
+        if not index.isValid():
+            return
         analysis_id = self.proxy.index(index.row(), 0).data()
         if analysis_id is not None:
             self.open_report.emit(int(analysis_id))

@@ -9,6 +9,7 @@ LINE = re.compile(r"^(?:(\d{5,}\.\d+)\s+|(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)\s+)?(
 RESULT = re.compile(r"\)\s+=\s+(-?\d+|\?)(?:\s+(\w+))?")
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 WRITE_FLAGS = re.compile(r"O_(WRONLY|RDWR|CREAT|TRUNC|APPEND)")
+HEX_BYTE = re.compile("[0-9a-fA-F]{2}")
 OPEN = {"open", "openat", "openat2", "creat"}
 RENAME = {"rename", "renameat", "renameat2"}
 LINK = {"link", "linkat", "symlink", "symlinkat"}
@@ -29,17 +30,17 @@ def _unescape(s):
             i += 1
             continue
         n = s[i + 1]
-        if n == "x":
+        if n == "x" and HEX_BYTE.match(s, i + 2):
             out.append(int(s[i + 2 : i + 4], 16))
             i += 4
-        elif n.isdigit():
+        elif n in "01234567":
             j = i + 1
             while j < len(s) and j < i + 4 and s[j] in "01234567":
                 j += 1
             out.append(int(s[i + 1 : j], 8) & 0xFF)
             i = j
         else:
-            out.append({"n": 10, "t": 9, "r": 13, "v": 11, "f": 12, "a": 7, "b": 8}.get(n, ord(n)))
+            out.append({"n": 10, "t": 9, "r": 13, "v": 11, "f": 12, "a": 7, "b": 8}.get(n, ord(n) & 0xFF))
             i += 2
     return bytes(out)
 

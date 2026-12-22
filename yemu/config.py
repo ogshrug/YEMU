@@ -8,6 +8,8 @@ import copy
 import ipaddress
 import json
 import logging
+import os
+import tempfile
 from typing import Any
 
 try:
@@ -706,8 +708,22 @@ def write_template(path=None, overwrite=False):
     for (section, key), line in TEMPLATE_CHOICE_LINES.items():
         if not chosen[section][key]:
             text = text.replace(line, line.replace("= true", "= false"), 1)
-    path.write_text(text, encoding="utf-8")
+    _write(path, text)
     return path, True
+
+
+def _write(path, text):
+    """Replaces the file whole, so a crash can't leave half of it, and readable by this user only: it can hold API
+    keys and proxy passwords."""
+    path = path.resolve()  # a link (dotfiles kept elsewhere) stays one
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-")  # mkstemp's files are mode 0600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 # the template's line for each INSTALL_CHOICES key (each unique in TEMPLATE)
@@ -753,7 +769,7 @@ def dumps(cfg):
 
 def save(cfg, path=None):
     path = path or paths.config_file()
-    path.write_text(dumps(cfg), encoding="utf-8")
+    _write(path, dumps(cfg))
     return path
 
 

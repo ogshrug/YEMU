@@ -23,6 +23,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from yemu.core import programs
+
 WORKER_FLAG = "--yemu-isolated-worker"
 STREAM_FLAG = "-stream"  # after WORKER_FLAG: a Stream's worker
 MAX_RESULT_MB = 256
@@ -302,7 +304,7 @@ def _kill_tree(worker):
     holding its files open). On POSIX the worker leads its own session."""
     if sys.platform == "win32":
         subprocess.run(
-            ["taskkill", "/T", "/F", "/PID", str(worker.pid)],
+            [programs.system("taskkill"), "/T", "/F", "/PID", str(worker.pid)],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, **NO_WINDOW,
         )  # fmt: skip
     else:
@@ -342,6 +344,12 @@ class Stream:
         self.worker: Any = None
         self.inline = None if confine else STREAMS[kind]()
         self.started = 0
+        self.folder = ""
+
+    def _clean(self):
+        if self.folder:
+            _remove(self.folder)
+            self.folder = ""
 
     async def _start(self):
         import asyncio
@@ -349,10 +357,13 @@ class Stream:
         if self.started > self.restarts:
             raise ParserError(f"{self.kind}: the worker failed {self.started} times; giving up")
         self.started += 1
+        self._clean()
+        # `python -m` puts the working folder on sys.path: an empty one of its own, never the shared temp folder
+        self.folder = tempfile.mkdtemp(prefix="yemu-stream-")
         self.worker = await asyncio.create_subprocess_exec(
             *_worker_command(), STREAM_FLAG, self.kind, str(self.memory_mb), str(self.cpu_seconds),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, limit=MAX_RESULT_MB << 20,
-            cwd=tempfile.gettempdir(), start_new_session=sys.platform != "win32", **NO_WINDOW,
+            cwd=self.folder, start_new_session=sys.platform != "win32", **NO_WINDOW,
         )  # fmt: skip
 
     async def feed(self, request):
@@ -377,14 +388,17 @@ class Stream:
     async def close(self):
         worker, self.worker = self.worker, None
         if worker is None or worker.returncode is not None:
+            self._clean()
             return
         try:
             worker.stdin.close()
         except OSError:
             pass
         if sys.platform == "win32":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(worker.pid)], stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, check=False, **NO_WINDOW)  # fmt: skip
+            subprocess.run(
+                [programs.system("taskkill"), "/T", "/F", "/PID", str(worker.pid)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, **NO_WINDOW,
+            )  # fmt: skip
         else:
             import signal
 
@@ -393,13 +407,14 @@ class Stream:
             except OSError:
                 pass
         await worker.wait()
+        self._clean()
 
 
 def label_low(path):
     """Windows: let a Low integrity process (a confined program) write in this folder and what's created in it."""
     if sys.platform == "win32":
         subprocess.run(
-            ["icacls", str(path), "/setintegritylevel", "(OI)(CI)L", "/T", "/Q"],
+            [programs.system("icacls"), str(path), "/setintegritylevel", "(OI)(CI)L", "/T", "/Q"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, **NO_WINDOW,
         )  # fmt: skip
 
@@ -431,15 +446,19 @@ def run_program(argv, *, workdir, timeout, memory_mb=4096, env=None, network=Tru
     }).encode()  # fmt: skip
     result = workdir / "result.json"
     result.touch()
-    worker = subprocess.Popen(
-        [*_worker_command(), "-", str(result)], cwd=workdir, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, start_new_session=sys.platform != "win32", **NO_WINDOW,
-    )  # fmt: skip
+    empty = tempfile.mkdtemp(prefix="yemu-parse-")  # not workdir: `python -m` would import what a program left there
     try:
-        worker.communicate(request, timeout=timeout + 30)
-    except subprocess.TimeoutExpired:
-        _kill_tree(worker)  # the program too
-        raise ParserError(f"{Path(argv[0]).name} took longer than {timeout} s and was stopped") from None
+        worker = subprocess.Popen(
+            [*_worker_command(), "-", str(result)], cwd=empty, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=sys.platform != "win32", **NO_WINDOW,
+        )  # fmt: skip
+        try:
+            worker.communicate(request, timeout=timeout + 30)
+        except subprocess.TimeoutExpired:
+            _kill_tree(worker)  # the program too
+            raise ParserError(f"{Path(argv[0]).name} took longer than {timeout} s and was stopped") from None
+    finally:
+        _remove(empty)
     try:
         reply = json.loads(result.read_text(encoding="utf-8"))
     except ValueError:

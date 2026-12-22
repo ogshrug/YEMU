@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from yemu import paths
-from yemu.core import isolate
+from yemu.core import isolate, programs
 from yemu.core.qemu_tools import NO_WINDOW
 
 MAX_ALERTS = 1000
@@ -91,8 +91,8 @@ def binary(cfg):
     """The suricata executable: [suricata].path, the PATH, then its Windows install folder; None when missing."""
     given = (cfg or {}).get("path") or ""
     if given:
-        return given if Path(given).is_file() else None
-    found = shutil.which("suricata")
+        return programs.which(given)
+    found = programs.which("suricata")
     if found:
         return found
     if sys.platform == "win32":
@@ -133,7 +133,7 @@ def update_rules(cfg, suricata=None):
     """Fetch ET Open with suricata-update (the user asks for it: it goes online) into rules_dir; the manifest records
     the result's SHA-256. ET Open has no versioned releases; suricata-update checks each download against the
     checksum the source publishes. Returns the manifest."""
-    tool = shutil.which("suricata-update")
+    tool = programs.which("suricata-update")
     command = [tool] if tool else [sys.executable, "-m", "suricata.update"]
     folder = rules_dir(cfg)
     state = paths.data_dir() / "suricata" / "state"
@@ -143,7 +143,8 @@ def update_rules(cfg, suricata=None):
     if suricata := suricata or binary(cfg):
         argv += ["--suricata", suricata]  # rules for the installed version
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=900, **NO_WINDOW)
+        with tempfile.TemporaryDirectory(prefix="yemu-rules-") as empty:  # `python -m` imports from the working folder
+            proc = subprocess.run(argv, cwd=empty, capture_output=True, text=True, timeout=900, **NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise SuricataError(f"suricata-update could not run: {e} (pip install suricata-update)") from None
     if proc.returncode != 0 or not (folder / RULES_FILE).is_file():

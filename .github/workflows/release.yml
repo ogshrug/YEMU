@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
@@ -182,6 +182,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [windows, linux, linux-libvirt]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write  # creates the release; no other job can change the repository
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -192,13 +194,21 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - uses: actions/checkout@v7
+        with:
+          path: src
+          sparse-checkout: packaging
+          persist-credentials: false
+      - name: Signing library
+        # pinned by hash, and installed before the step that holds the key
+        run: |
+          pip install --quiet --require-hashes --only-binary :all: -r src/packaging/signing-requirements.txt
       - name: Sign checksums
         # the app refuses updates whose SHA256SUMS.txt isn't signed by the key in yemu/core/updates.py
         env:
           YEMU_SIGNING_KEY: ${{ secrets.YEMU_SIGNING_KEY }}
         run: |
           test -n "$YEMU_SIGNING_KEY" || { echo "::error::the YEMU_SIGNING_KEY secret is not set"; exit 1; }
-          pip install --quiet cryptography
           python - <<'PY'
           import base64, os
           from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey

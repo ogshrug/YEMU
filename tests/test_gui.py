@@ -293,7 +293,7 @@ def test_path_label_elides_in_the_middle(gui):
     label.resize(200, 20)
     label.resizeEvent(QtGui.QResizeEvent(label.size(), label.size()))
     assert label.text().startswith("C:/") and label.text().endswith("file.yar") and "…" in label.text()
-    assert label.toolTip() == label.full
+    assert label.toolTip() == widgets.plain_tip(label.full)
 
 
 def test_update_badge_and_dialog(gui):
@@ -934,3 +934,84 @@ def test_a_result_is_never_delivered_inside_bridge_call(gui):
         assert pump(app, lambda: seen == [42])
     finally:
         ctx.bridge.runner = real
+
+
+def test_untrusted_text_is_never_html_in_tooltips_and_paths(qapp):
+    evil = '<img src="file://host/share/x.png">\n& more'
+    tip = widgets.plain_tip(evil)
+    assert "<img" not in tip and "&lt;img" in tip and "<br>&amp; more" in tip and widgets.plain_tip("") == ""
+    path = widgets.PathLabel(evil)
+    assert path.textFormat() == QtCore.Qt.TextFormat.PlainText and path.toolTip() == tip
+
+
+def _mock_run(app, ctx, win, tmp_path, text="echo hi\n"):
+    page = win.pages["analyze"]
+    assert pump(app, lambda: page.snap_combo.currentText() == "clean-baseline")
+    sample = tmp_path / "a.sh"
+    sample.write_text(text, encoding="utf-8")
+    page.set_sample(str(sample))
+    page.start()
+    return page
+
+
+def test_history_deletes_the_selected_analyses(gui, tmp_path, monkeypatch):
+    app, ctx, win = gui
+    history = win.pages["history"]
+    _mock_run(app, ctx, win, tmp_path)
+    assert pump(app, lambda: not ctx.analysis_running, 60)
+    win.show_page("history")
+    assert pump(app, lambda: not history.loading and history.model.rowCount() == 1)
+    history.search.setText("nomatch")
+    assert history.stack.currentIndex() == 2
+    history.search.clear()
+    assert history.stack.currentIndex() == 0 and not history.delete_btn.isEnabled()
+    history.table.selectRow(0)
+    assert history.delete_btn.isEnabled()
+    answer = [QtWidgets.QMessageBox.StandardButton.No]
+    monkeypatch.setattr(widgets.MessageBox, "question", lambda *a, **k: answer[0])
+    history.delete_selected()
+    assert history.model.rowCount() == 1
+    answer[0] = QtWidgets.QMessageBox.StandardButton.Yes
+    history.delete_selected()
+    assert pump(app, lambda: not history.loading and history.model.rowCount() == 0)
+    assert history.stack.currentIndex() == 1
+
+
+def test_a_report_can_be_left_by_its_own_nav_item(gui):
+    app, ctx, win = gui
+    win.show_page("history")
+    win.stack.setCurrentWidget(win.pages["report"])
+    win.nav.itemClicked.emit(win.nav.item(1))
+    assert win.stack.currentWidget() is win.pages["history"]
+
+
+def test_the_environment_is_fixed_during_a_run(gui, tmp_path):
+    app, ctx, win = gui
+    page = _mock_run(app, ctx, win, tmp_path)
+    assert ctx.analysis_running
+    assert not any(w.isEnabled() for w in (page.drop, page.vm_combo, page.snap_combo, page.run_for, page.fetch_btn))
+    assert pump(app, lambda: not ctx.analysis_running, 60)
+    assert all(w.isEnabled() for w in (page.drop, page.vm_combo, page.snap_combo, page.run_for))
+
+
+def test_quitting_during_a_run_powers_the_vm_off_first(gui, tmp_path, monkeypatch):
+    app, ctx, win = gui
+    stopped = []
+    stop_vm = ctx.backend.stop_vm
+
+    async def stop(name):
+        stopped.append(name)
+        return await stop_vm(name)
+
+    monkeypatch.setattr(ctx.backend, "stop_vm", stop)
+    closed = []
+    monkeypatch.setattr(
+        ctx, "shutdown", lambda real=ctx.shutdown: (closed.append(1), real())[1] if not closed else None
+    )
+    monkeypatch.setattr(widgets.MessageBox, "question", lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes)
+    page = win.pages["analyze"]
+    page.run_for.setValue(600)
+    _mock_run(app, ctx, win, tmp_path)
+    win.close()
+    assert not closed and pump(app, lambda: bool(closed), 60)
+    assert stopped and not ctx.analysis_running

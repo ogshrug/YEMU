@@ -23,6 +23,8 @@ MAX_UNPACKED_MB = 256  # one file taken out of an archive (the worker's file-siz
 MAX_MEMBERS = 10000
 PROBE_BYTES = 1 << 16  # a password is right when this much of a file decrypts and decompresses
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._+()\- ]")
+# names Windows takes for a device whatever the extension: nul.exe opens the null device, not a file
+_DEVICE_NAME = re.compile(r"(?:con|prn|aux|nul|com\d|lpt\d)\s*(?:\.|$)", re.I)
 
 
 class ArchiveError(RuntimeError):
@@ -88,6 +90,8 @@ def safe_name(member):
     if len(name) > 100:
         stem, dot, ext = name.rpartition(".")
         name = (stem[: 99 - len(ext)] + dot + ext) if dot and len(ext) <= 10 else name[:100]
+    if _DEVICE_NAME.match(name):
+        name = f"_{name}"
     return name or "sample"
 
 

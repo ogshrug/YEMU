@@ -107,6 +107,7 @@ def test_download_update_verifies_checksum(monkeypatch, tmp_path, tamper):
     monkeypatch.setattr(updates.requests, "get", get)
     rel = {
         "tag": "v0.7.0",
+        "version": "0.7.0",
         "assets": {
             "YEMU-0.7.0-windows-x64-setup.exe": "https://dl/setup.exe",
             "SHA256SUMS.txt": "https://dl/sums",
@@ -127,9 +128,10 @@ def test_download_update_verifies_checksum(monkeypatch, tmp_path, tamper):
 
 
 def test_download_refuses_release_without_checksums(tmp_path):
-    rel = {"tag": "v0.7.0", "assets": {"a.exe": "https://dl/a"}}
+    name = "YEMU-0.7.0-windows-x64-setup.exe"
+    rel = {"tag": "v0.7.0", "version": "0.7.0", "assets": {name: "https://dl/a"}}
     with pytest.raises(updates.UpdateError, match="SHA256SUMS"):
-        updates.download_update(rel, "a.exe", tmp_path)
+        updates.download_update(rel, name, tmp_path)
 
 
 def test_app_check_respects_setting_and_interval():
