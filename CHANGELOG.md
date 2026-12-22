@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: History could show an out-of-date list. When two reloads overlapped (a run ending while you open the page), the older one could come back last and replace the newer list, or empty the results of a search inside the analyses.
+- Fixed: the app sometimes handled a background task's result in the middle of the code that started it, when the task had already finished by the time it was handed over. Results now always arrive afterwards. This made the end-to-end GUI test fail now and then under load.
+
 ## 0.9.67 (2026-12-22)
 
 - Malware configurations for five more families, the ones the detection benchmark caught but YEMU couldn't describe: njRAT, XWorm, Quasar (1.4 and later), Remcos (including LZNT1-compressed settings) and Snake Keylogger (SMTP, FTP and Telegram exfiltration settings). Their C2 addresses join the IOCs, as before.

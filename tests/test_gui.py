@@ -61,7 +61,9 @@ def test_mock_analysis_end_to_end_through_gui(gui, tmp_path, monkeypatch):
 
     win.nav.setCurrentRow(1)
     history = win.pages["history"]
-    assert pump(app, lambda: history.model.rowCount() == 1)
+    # the run's end and the page switch each reload the list: wait for the last, or it can land after the search
+    # below and empty its column
+    assert pump(app, lambda: not history.loading and history.model.rowCount() == 1)
     history.search.setText("nomatch")
     assert history.proxy.rowCount() == 0
     history.search.setText("dropper")
@@ -860,3 +862,56 @@ def test_settings_saves_file_openers(gui, monkeypatch):
     assert len(yemu_config.load()["analysis"]["openers"]) == 1
     page.load()
     assert page.openers.rowCount() == 1
+
+
+def test_a_reload_that_comes_back_late_does_not_replace_a_newer_one(gui, monkeypatch):
+    import asyncio
+
+    app, ctx, win = gui
+    history = win.pages["history"]
+    real = ctx.db.get_recent_analyses
+    calls = []
+
+    async def reload(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:  # the older reload: slow, and from before the analysis existed
+            await asyncio.sleep(0.5)
+            return []
+        return [{"id": 7, "filename": "newer.exe", "verdict": "clean", "threat_score": 0, "status": "completed"}]
+
+    monkeypatch.setattr(ctx.db, "get_recent_analyses", reload)
+    history.refresh()
+    history.refresh()
+    assert pump(app, lambda: history.model.rowCount() == 1)
+    time.sleep(0.7)  # the older reload comes back now
+    assert pump(app, lambda: False, 0.3) is False
+    assert history.model.rowCount() == 1 and history.model.item(0, 1).text() == "newer.exe"  # it was dropped
+    assert len(calls) == 2 and not history.loading
+    monkeypatch.setattr(ctx.db, "get_recent_analyses", real)
+
+
+def test_a_result_is_never_delivered_inside_bridge_call(gui):
+    import concurrent.futures
+
+    app, ctx, _ = gui
+    seen = []
+
+    class Done:  # a task that has finished before submit() attaches its callback
+        def submit(self, coro, on_done=None):
+            coro.close()
+            future = concurrent.futures.Future()
+            future.set_result(42)
+            on_done(future.result(), None)
+            return future
+
+    real, ctx.bridge.runner = ctx.bridge.runner, Done()
+    try:
+
+        async def work():
+            return 42
+
+        ctx.bridge.call(work(), seen.append)
+        assert seen == []  # the caller finishes first, then the result arrives on the next pass of the event loop
+        assert pump(app, lambda: seen == [42])
+    finally:
+        ctx.bridge.runner = real
