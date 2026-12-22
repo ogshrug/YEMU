@@ -1,5 +1,6 @@
 import asyncio
 import importlib.util
+import ipaddress
 import json
 import os
 import socket
@@ -454,8 +455,11 @@ async def test_a_run_that_fails_mid_wait_is_cut_off_and_recorded_before_scoring(
         ("::ffff:93.184.215.14", 443), ("::ffff:10.0.0.1", 443), ("2606:4700:4700::1111", 443), ("fe80::1", 80),
     ],
 )  # fmt: skip
-async def test_every_spelling_of_a_private_or_odd_address_is_refused(ip, port):
+async def test_every_spelling_of_a_private_or_odd_address_is_refused(ip, port, monkeypatch):
     net = Internet("proxy", "socks5://127.0.0.1:1", 0, "t")
+    assert await net.refusal(ip, port) == "not a public address"
+    # the same on a Python whose ipaddress calls every special range global (3.10 did for 192.0.0.0/24)
+    monkeypatch.setattr(ipaddress.IPv4Address, "is_global", property(lambda self: True))
     assert await net.refusal(ip, port) == "not a public address"
 
 

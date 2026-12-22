@@ -52,12 +52,26 @@ def redact_proxy(url):
     return parts._replace(netloc=f"***@{host}{port}").geturl()
 
 
+# IANA's special-purpose IPv4 ranges, listed here because what ipaddress calls global differs between Python
+# releases (3.10's took 192.0.0.0/24 for public)
+NOT_PUBLIC = tuple(
+    ipaddress.IPv4Network(n)
+    for n in (
+        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
+        "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4",
+        "240.0.0.0/4",
+    )
+)  # fmt: skip
+
+
 def relayable(ip):
     """Only public IPv4 addresses (the guests have no IPv6): the relay must never become a way into the host or its
     network. Python calls multicast addresses global."""
     try:
         address = ipaddress.IPv4Address(ip)
     except ValueError:
+        return False
+    if any(address in network for network in NOT_PUBLIC):
         return False
     return address.is_global and not (address.is_multicast or address.is_reserved)
 
