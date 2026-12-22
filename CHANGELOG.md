@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.76 (2026-12-22)
 
 - The README, threat model, roadmap and other documents are rewritten in plainer words.
 - Fixed in the README: the order of the VM build steps. Software is installed before the VM goes offline.
