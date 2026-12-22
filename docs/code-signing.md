@@ -1,47 +1,36 @@
 # Code signing
 
-The Windows executables (`yemu.exe`, `yemu-gui.exe`) and the installer are **not signed yet**, so SmartScreen and
-Defender may warn the first time they run. Until they are, verify downloads against the release's
-`SHA256SUMS.txt`, which is signed with YEMU's release key (the built-in updater does this for you).
+The Windows programs (`yemu.exe`, `yemu-gui.exe`) and the installer are **not signed yet**, so SmartScreen and Defender may warn you the first time. For now, check your download against the release's `SHA256SUMS.txt`, which is signed with YEMU's release key. YEMU does this itself when it updates.
 
-The release workflow is ready to sign through the [SignPath Foundation](https://signpath.org), which signs
-open-source projects for free. Signing turns on by itself once the repository has the settings below; until then
-the release builds exactly as before.
+The release workflow is ready to sign with the [SignPath Foundation](https://signpath.org), which signs open-source projects for free. It starts by itself once the repository has the settings below. Until then, releases are built without it.
 
 ## What gets signed
 
-Only YEMU's own files: the two executables, then the installer built around them. Bundled third-party files
-(Python, Qt, libraries) keep their own signatures or none. The steps in `.github/workflows/release.yml`:
+Only YEMU's own files are signed: the two programs, and the installer. Python, Qt and other libraries keep the signature they came with, if any. `.github/workflows/release.yml` does it in this order:
 
-1. Build the bundle, zip and installer (`scripts/build.py --installer`).
-2. Upload `yemu.exe` and `yemu-gui.exe`, sign them (artifact configuration `executables`), and put them back.
-3. Rebuild the zip and installer around the signed executables (`scripts/build.py --repackage --installer`).
-4. Upload the installer, sign it (artifact configuration `installer`), and put it back.
-5. Check every signature with `Get-AuthenticodeSignature`; the build fails if any isn't valid.
+1. Builds the bundle, zip and installer (`scripts/build.py --installer`).
+2. Uploads `yemu.exe` and `yemu-gui.exe`, has them signed (artifact configuration `executables`) and puts them back.
+3. Builds the zip and installer again with the signed programs (`scripts/build.py --repackage --installer`).
+4. Uploads the installer, has it signed (artifact configuration `installer`) and puts it back.
+5. Checks every signature with `Get-AuthenticodeSignature`. The build fails if one isn't valid.
 
-Every release waits in step 2 and step 4 until an approver approves the signing request in SignPath (the
-Foundation requires a manual approval for each release). The workflow waits up to five hours for each.
+Steps 2 and 4 wait until someone approves the request in SignPath, for up to five hours each. The Foundation wants a person to approve every release.
 
-Every build also checks that both executables carry version information (product name YEMU and the release's
-version), which the Foundation requires on signed files.
+It also wants version information on signed files, so every build checks that both programs have the product name YEMU and the right version.
 
 ## Setting it up (owner)
 
-1. Apply at <https://signpath.org/apply>. Their conditions include an OSI license (YEMU is Apache-2.0),
-   multi-factor authentication on GitHub and SignPath for every team member, and **no hacking tools**. YEMU
-   analyses malware in an isolated VM and is a defensive tool, but the Foundation decides; describe it that way.
-2. In SignPath: create a project for this repository, link the predefined trusted build system **GitHub.com**
-   to it, and optionally install the [SignPath GitHub App](https://github.com/apps/signpath) on the repository.
-3. Add two artifact configurations, pasting the files in this repository:
+1. Apply at <https://signpath.org/apply>. You need an OSI license (YEMU has Apache-2.0) and multi-factor authentication on GitHub and SignPath for everyone on the team. They don't accept **hacking tools**. YEMU is a defensive tool that analyzes malware in an isolated VM, so describe it that way. The Foundation decides.
+2. In SignPath, create a project for this repository and link the trusted build system **GitHub.com** to it. You can also install the [SignPath GitHub App](https://github.com/apps/signpath) on the repository.
+3. Add two artifact configurations, and paste in these files:
    - slug `executables`: [`packaging/signpath/executables.xml`](../packaging/signpath/executables.xml)
    - slug `installer`: [`packaging/signpath/installer.xml`](../packaging/signpath/installer.xml)
-4. Create a signing policy (the Foundation's release-signing policy) and a CI user with submitter rights on it.
+4. Create a signing policy (the Foundation's release-signing policy) and a CI user who can submit to it.
 5. In the GitHub repository settings, add:
-   - secret `SIGNPATH_API_TOKEN`: the CI user's API token;
-   - variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` and `SIGNPATH_POLICY_SLUG`.
-6. The installer already meets the Foundation's privacy condition: it shows what YEMU downloads (`packaging/windows/privacy.txt`) and has a checkbox to turn off each default download (see the README's Privacy section).
-7. Once approved, publish the code signing policy below on the project's home page (the README) and release
-   pages, as the Foundation requires.
+   - the secret `SIGNPATH_API_TOKEN`, which is the CI user's API token
+   - the variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` and `SIGNPATH_POLICY_SLUG`
+6. The Foundation's privacy rule is already covered. The installer shows what YEMU downloads (`packaging/windows/privacy.txt`) and lets you turn off each download that's on by default. See Privacy in the README.
+7. Once YEMU is approved, put the policy below in the README and on the release pages. The Foundation requires it.
 
 ## Code signing policy (to publish once approved)
 

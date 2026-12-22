@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The README, threat model, roadmap and other documents are rewritten in plainer words.
+- Fixed in the README: the order of the VM build steps. Software is installed before the VM goes offline.
+
 ## 0.9.75 (2026-12-22)
 
 - Fixed: memory forensics took over 10 minutes in pip and source installs that also had the `jsonschema` package, and could run into its time limit. Volatility then checked the kernel's whole symbol file against a schema, about 3 minutes, again for each of its five checks. YEMU now starts it without that check, as the release builds always did: a 3 GB Linux dump that took 14 minutes takes about a minute and a half.
