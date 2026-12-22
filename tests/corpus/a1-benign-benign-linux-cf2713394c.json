@@ -1,0 +1,63 @@
+{
+ "expect": [
+  "clean"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": false,
+  "signed": false
+ },
+ "kind": "",
+ "name": "a1-benign-benign-linux-cf2713394c",
+ "note": "A1 benchmark: real benign-linux",
+ "sample": "cf2713394ca63900",
+ "yara": [
+  [
+   "Generic_Dropper",
+   10,
+   "static"
+  ],
+  [
+   "Ransomware_Heuristic",
+   25,
+   "static"
+  ]
+ ],
+ "events": [
+  {"action": "modified", "path": "/home/analyst/.xsession-errors", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/Thunar/uca.xml", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/home/analyst/.config/gtk-3.0/bookmarks", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/home/analyst/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-notifyd.xml", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/home/analyst/.config/xfce4/desktop/accels.scm", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/desktop/icons.screen0.yaml", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-13/17978715741.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-15/17978715743.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-14/17978715742.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-16/17978715744.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/lib/systemd/timers/stamp-e2scrub_all.timer", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/lib/systemd/timers/stamp-xfs_scrub_all.timer", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/var/lib/AccountsService/users/analyst", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/var/lib/xfsprogs/xfs_scrub_all_media.stamp", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/kern.log", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/syslog", "source": "diskdiff", "type": "file"},
+  {"type": "process"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 4460, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "execute", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-34e8ff0a/docker-compose", "path": "/usr/bin/env", "pid": "1581", "ppid": "unknown", "process_name": "env", "raw": "1797871584.601077 execve(\"/usr/bin/env\", [\"/usr/bin/env\", \"DISPLAY=:0\", \"XAUTHORITY=/home/analyst/.Xauthority\", \"HOME=/home/analyst\", \"XDG_RUNTIME_DIR=/run/user/1000\", \"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus\", \"/tmp/yemu-34e8", "type": "process"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-34e8ff0a/docker-compose", "path": "/etc/ld.so.cache", "pid": "1581", "ppid": "unknown", "process_name": "env", "raw": "1797871584.601541 openat(AT_FDCWD, \"/etc/ld.so.cache\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-34e8ff0a/docker-compose", "path": "/usr/lib/x86_64-linux-gnu/libsystemd.so.0", "pid": "1581", "ppid": "unknown", "process_name": "env", "raw": "1797871584.601589 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libsystemd.so.0\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-34e8ff0a/docker-compose", "path": "/usr/lib/x86_64-linux-gnu/libselinux.so.1", "pid": "1581", "ppid": "unknown", "process_name": "env", "raw": "1797871584.601626 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libselinux.so.1\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-34e8ff0a/docker-compose", "path": "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1", "pid": "1581", "ppid": "unknown", "process_name": "env", "raw": "1797871584.601652 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libgcc_s.so.1\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-34e8ff0a/docker-compose", "path": "/usr/lib/x86_64-linux-gnu/libm.so.6", "pid": "1581", "ppid": "unknown", "process_name": "env", "raw": "1797871584.601675 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libm.so.6\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-34e8ff0a/docker-compose", "path": "/usr/lib/x86_64-linux-gnu/libc.so.6", "pid": "1581", "ppid": "unknown", "process_name": "env", "raw": "1797871584.601749 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libc.so.6\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-34e8ff0a/docker-compose", "path": "/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0", "pid": "1581", "ppid": "unknown", "process_name": "env", "raw": "1797871584.601832 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-34e8ff0a/docker-compose", "path": "/usr/share/coreutils/locales/uucore/en-US.ftl", "pid": "1581", "ppid": "unknown", "process_name": "env", "raw": "1797871584.604155 openat(AT_FDCWD, \"/usr/share/coreutils/locales/uucore/en-US.ftl\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-34e8ff0a/docker-compose", "path": "/usr/share/coreutils/locales/env/en-US.ftl", "pid": "1581", "ppid": "unknown", "process_name": "env", "raw": "1797871584.604405 openat(AT_FDCWD, \"/usr/share/coreutils/locales/env/en-US.ftl\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"},
+  {"action": "execute", "cmdline": "/tmp/yemu-34e8ff0a/docker-compose", "path": "/tmp/yemu-34e8ff0a/docker-compose", "pid": "1581", "ppid": "unknown", "process_name": "docker-compose", "raw": "1797871584.604913 execve(\"/tmp/yemu-34e8ff0a/docker-compose\", [\"/tmp/yemu-34e8ff0a/docker-compose\"], 0x0 /* vars */) = 0", "type": "process"},
+  {"action": "open", "cmdline": "/tmp/yemu-34e8ff0a/docker-compose", "pid": "1581", "ppid": "unknown", "process_name": "docker-compose", "raw": "1797871584.605382 openat(AT_FDCWD, \"\", O_RDONLY, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-34e8ff0a/docker-compose", "path": "/tmp/yemu-34e8ff0a/docker-compose", "pid": "1581", "ppid": "unknown", "process_name": "docker-compose", "raw": "1797871584.606769 openat(AT_FDCWD, \"/tmp/yemu-34e8ff0a/docker-compose\", O_RDONLY|O_CLOEXEC, 00) = 4", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-34e8ff0a/docker-compose", "path": "/home/analyst/.docker/config.json", "pid": "1581", "ppid": "unknown", "process_name": "docker-compose", "raw": "1797871584.631552 openat(AT_FDCWD, \"/home/analyst/.docker/config.json\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"}
+ ]
+}

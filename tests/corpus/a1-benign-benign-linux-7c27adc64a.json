@@ -1,0 +1,57 @@
+{
+ "expect": [
+  "clean"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": false,
+  "signed": false
+ },
+ "kind": "",
+ "name": "a1-benign-benign-linux-7c27adc64a",
+ "note": "A1 benchmark: real benign-linux",
+ "sample": "7c27adc64a84d1c0",
+ "yara": [
+  [
+   "Generic_Dropper",
+   10,
+   "static"
+  ],
+  [
+   "Ransomware_Heuristic",
+   25,
+   "static"
+  ]
+ ],
+ "events": [
+  {"action": "modified", "path": "/home/analyst/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-notifyd.xml", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/desktop/icons.screen0.yaml", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/lib/systemd/timers/stamp-e2scrub_all.timer", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/lib/snapd/state.json", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/kern.log", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/syslog", "source": "diskdiff", "type": "file"},
+  {"type": "process"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 4460, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "execute", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-57e4b524/kubectl", "path": "/usr/bin/env", "pid": "1580", "ppid": "unknown", "process_name": "env", "raw": "1797874250.151767 execve(\"/usr/bin/env\", [\"/usr/bin/env\", \"DISPLAY=:0\", \"XAUTHORITY=/home/analyst/.Xauthority\", \"HOME=/home/analyst\", \"XDG_RUNTIME_DIR=/run/user/1000\", \"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus\", \"/tmp/yemu-57e4", "type": "process"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-57e4b524/kubectl", "path": "/etc/ld.so.cache", "pid": "1580", "ppid": "unknown", "process_name": "env", "raw": "1797874250.152197 openat(AT_FDCWD, \"/etc/ld.so.cache\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-57e4b524/kubectl", "path": "/usr/lib/x86_64-linux-gnu/libsystemd.so.0", "pid": "1580", "ppid": "unknown", "process_name": "env", "raw": "1797874250.152249 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libsystemd.so.0\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-57e4b524/kubectl", "path": "/usr/lib/x86_64-linux-gnu/libselinux.so.1", "pid": "1580", "ppid": "unknown", "process_name": "env", "raw": "1797874250.152304 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libselinux.so.1\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-57e4b524/kubectl", "path": "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1", "pid": "1580", "ppid": "unknown", "process_name": "env", "raw": "1797874250.152633 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libgcc_s.so.1\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-57e4b524/kubectl", "path": "/usr/lib/x86_64-linux-gnu/libm.so.6", "pid": "1580", "ppid": "unknown", "process_name": "env", "raw": "1797874250.152745 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libm.so.6\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-57e4b524/kubectl", "path": "/usr/lib/x86_64-linux-gnu/libc.so.6", "pid": "1580", "ppid": "unknown", "process_name": "env", "raw": "1797874250.152852 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libc.so.6\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-57e4b524/kubectl", "path": "/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0", "pid": "1580", "ppid": "unknown", "process_name": "env", "raw": "1797874250.153014 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-57e4b524/kubectl", "path": "/usr/share/coreutils/locales/uucore/en-US.ftl", "pid": "1580", "ppid": "unknown", "process_name": "env", "raw": "1797874250.154927 openat(AT_FDCWD, \"/usr/share/coreutils/locales/uucore/en-US.ftl\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-57e4b524/kubectl", "path": "/usr/share/coreutils/locales/env/en-US.ftl", "pid": "1580", "ppid": "unknown", "process_name": "env", "raw": "1797874250.155107 openat(AT_FDCWD, \"/usr/share/coreutils/locales/env/en-US.ftl\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"},
+  {"action": "execute", "cmdline": "/tmp/yemu-57e4b524/kubectl", "path": "/tmp/yemu-57e4b524/kubectl", "pid": "1580", "ppid": "unknown", "process_name": "kubectl", "raw": "1797874250.155580 execve(\"/tmp/yemu-57e4b524/kubectl\", [\"/tmp/yemu-57e4b524/kubectl\"], 0x0 /* vars */) = 0", "type": "process"},
+  {"action": "open", "cmdline": "/tmp/yemu-57e4b524/kubectl", "pid": "1580", "ppid": "unknown", "process_name": "kubectl", "raw": "1797874250.156089 openat(AT_FDCWD, \"\", O_RDONLY, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-57e4b524/kubectl", "path": "/tmp/yemu-57e4b524/kubectl", "pid": "1580", "ppid": "unknown", "process_name": "kubectl", "raw": "1797874250.158268 openat(AT_FDCWD, \"/tmp/yemu-57e4b524/kubectl\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-57e4b524/kubectl", "path": "/usr/local/sbin", "pid": "1580", "ppid": "unknown", "process_name": "kubectl", "raw": "1797874250.502169 openat(AT_FDCWD, \"/usr/local/sbin\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-57e4b524/kubectl", "path": "/usr/local/bin", "pid": "1580", "ppid": "unknown", "process_name": "kubectl", "raw": "1797874250.502230 openat(AT_FDCWD, \"/usr/local/bin\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-57e4b524/kubectl", "path": "/usr/sbin", "pid": "1580", "ppid": "unknown", "process_name": "kubectl", "raw": "1797874250.502239 openat(AT_FDCWD, \"/usr/sbin\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-57e4b524/kubectl", "path": "/usr/bin", "pid": "1580", "ppid": "unknown", "process_name": "kubectl", "raw": "1797874250.503315 openat(AT_FDCWD, \"/usr/bin\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-57e4b524/kubectl", "path": "/snap/bin", "pid": "1580", "ppid": "unknown", "process_name": "kubectl", "raw": "1797874250.505388 openat(AT_FDCWD, \"/snap/bin\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"}
+ ]
+}

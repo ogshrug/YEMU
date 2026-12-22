@@ -1,0 +1,43 @@
+{
+ "expect": [
+  "clean"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": false,
+  "signed": false
+ },
+ "kind": "windows",
+ "name": "a1-benign-benign-windows-0cbcb7ec4a",
+ "note": "A1 benchmark: real benign-windows",
+ "sample": "0cbcb7ec4a042622.exe",
+ "yara": [
+  [
+   "Anti_Debug",
+   30,
+   "static"
+  ]
+ ],
+ "events": [
+  {"action": "modified", "path": "C:\\Users\\analyst\\ntuser.dat.LOG1", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\Users\\analyst\\AppData\\Local\\Comms\\UnistoreDB\\USS.jtx", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\Users\\analyst\\AppData\\Local\\Microsoft\\Windows\\UsrClass.dat.LOG1", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\Users\\analyst\\AppData\\Local\\Microsoft\\Windows\\PowerShell\\StartupProfileData-NonInteractive", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\Microsoft\\Network\\Downloader\\qmgr.db", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\Microsoft\\Windows Defender\\Scans\\mpenginedb.db", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\Microsoft\\Windows Defender\\Scans\\mpenginedb.db-wal", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\qemu-ga\\qga.state", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "C:\\Windows\\System32\\Tasks\\yemu-f62345ea", "source": "diskdiff", "type": "file"},
+  {"type": "process"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?56fffccc3c49dd70", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?a45959a6faab5c2a", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?47bbd873836ed025", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/connecttest.txt", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/pinrulesstl.cab?e18cdfcdb52dd2b8", "source": "fakenet", "type": "network"},
+  {"action": "execute", "cmdline": "\"C:\\yemu-c5e951e1\\tcpview64.exe\"", "path": "tcpview64.exe", "pid": "2232", "ppid": "2020", "process_name": "tcpview64.exe", "raw": "Process Start tcpview64.exe", "type": "process"},
+  {"action": "open", "cmdline": "\"C:\\yemu-c5e951e1\\tcpview64.exe\"", "path": "C:\\Windows\\Prefetch\\TCPVIEW64.EXE-52AECD95.pf", "pid": "2232", "ppid": "2020", "process_name": "tcpview64.exe", "raw": "CreateFile C:\\Windows\\Prefetch\\TCPVIEW64.EXE-52AECD95.pf Desired Access: Generic Read, Disposition: Open, Options: Synchronous IO Non-Alert, Attributes: n/a, ShareMode: None, AllocationSize: n/a", "result": "NAME NOT FOUND", "type": "file"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?62126209741dd526", "source": "fakenet", "type": "network"}
+ ]
+}

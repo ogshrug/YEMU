@@ -1,0 +1,79 @@
+{
+ "expect": [
+  "suspicious",
+  "malicious"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": false,
+  "signed": false
+ },
+ "kind": "",
+ "name": "a1-mal-coinminer-635c57d432",
+ "note": "A1 benchmark: real CoinMiner",
+ "sample": "635c57d432287b95.elf",
+ "yara": [
+  [
+   "Generic_Dropper",
+   10,
+   "static"
+  ],
+  [
+   "SEKOIA_Miner_Lin_Xmrig_Strings",
+   75,
+   "static"
+  ]
+ ],
+ "events": [
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/42/f1146a6810d5207d6931ad51cddd1af68008fd61fbf5426a52a76c5252731f", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/ed/d0b18c1161c58fa61b49266b3c6f3dd6c6e807be05d207df3ac63c679668d9", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/marker", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/75/46e2ab82b496673719ca934c32b1d1c643acec86932e6d52ddef90fe3bb3f5", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/b3/74001d459c70e8dc38506a89ee557cf725bf032687e77232cf6b93b10b5d87", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/index", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/a6/d42e2ca8f9bd432710f663611f2c612f701eeef03dcfd6e53ad0cefa17111e", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/1a/7fea4bcd933da0839e2af40f1645cda22e2a6f59916ab238c5159bd5b49a44", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/87/a23a59d6ca6ec77805106eaae1e8a74269122079760f073ac246dcc6728643", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/c9/2c41601d3c5c1adf1b8b1847ce7d753e478fa3fde7a0a37db4a92bdf5170a4", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.xsession-errors.old", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.ssh/agent/s.apqMRpyqf6.agent.0JsZgAHAoC", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/home/analyst/.xsession-errors", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/Thunar/uca.xml", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/home/analyst/.config/gtk-3.0/bookmarks", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/home/analyst/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-notifyd.xml", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/home/analyst/.config/xfce4/desktop/accels.scm", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/desktop/icons.screen0.yaml", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-13/17978590291.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-15/17978590293.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-14/17978590292.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-16/17978590294.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/home/analyst/.Xauthority", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/lib/systemd/timers/stamp-xfs_scrub_all.timer", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/lib/systemd/timers/stamp-anacron.timer", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/var/lib/AccountsService/users/analyst", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/var/lib/xfsprogs/xfs_scrub_all_media.stamp", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/kern.log", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/lightdm/lightdm.log", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/syslog", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/Xorg.0.log", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/wtmp", "source": "diskdiff", "type": "file"},
+  {"type": "process"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 4460, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "execute", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "path": "/usr/bin/env", "pid": "1578", "ppid": "unknown", "process_name": "env", "raw": "1797859037.805799 execve(\"/usr/bin/env\", [\"/usr/bin/env\", \"DISPLAY=:0\", \"XAUTHORITY=/home/analyst/.Xauthority\", \"HOME=/home/analyst\", \"XDG_RUNTIME_DIR=/run/user/1000\", \"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus\", \"/tmp/yemu-17f5", "type": "process"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "path": "/etc/ld.so.cache", "pid": "1578", "ppid": "unknown", "process_name": "env", "raw": "1797859037.806464 openat(AT_FDCWD, \"/etc/ld.so.cache\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "path": "/usr/lib/x86_64-linux-gnu/libsystemd.so.0", "pid": "1578", "ppid": "unknown", "process_name": "env", "raw": "1797859037.806520 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libsystemd.so.0\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "path": "/usr/lib/x86_64-linux-gnu/libselinux.so.1", "pid": "1578", "ppid": "unknown", "process_name": "env", "raw": "1797859037.806580 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libselinux.so.1\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "path": "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1", "pid": "1578", "ppid": "unknown", "process_name": "env", "raw": "1797859037.806691 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libgcc_s.so.1\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "path": "/usr/lib/x86_64-linux-gnu/libm.so.6", "pid": "1578", "ppid": "unknown", "process_name": "env", "raw": "1797859037.806787 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libm.so.6\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "path": "/usr/lib/x86_64-linux-gnu/libc.so.6", "pid": "1578", "ppid": "unknown", "process_name": "env", "raw": "1797859037.806840 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libc.so.6\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "path": "/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0", "pid": "1578", "ppid": "unknown", "process_name": "env", "raw": "1797859037.806974 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "path": "/usr/share/coreutils/locales/uucore/en-US.ftl", "pid": "1578", "ppid": "unknown", "process_name": "env", "raw": "1797859037.808298 openat(AT_FDCWD, \"/usr/share/coreutils/locales/uucore/en-US.ftl\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "path": "/usr/share/coreutils/locales/env/en-US.ftl", "pid": "1578", "ppid": "unknown", "process_name": "env", "raw": "1797859037.808791 openat(AT_FDCWD, \"/usr/share/coreutils/locales/env/en-US.ftl\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"},
+  {"action": "execute", "cmdline": "/tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "path": "/tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "pid": "1578", "ppid": "unknown", "process_name": "635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "raw": "1797859037.809092 execve(\"/tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af\", [\"/tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af\"], 0x0 /* vars */) = 0", "type": "process"},
+  {"action": "rename", "cmdline": "/tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "path": "/tmp/yemu-17f559dc/.16", "pid": "1578", "ppid": "unknown", "process_name": "635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "raw": "1797859037.810949 rename(\"/tmp/yemu-17f559dc/635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af\", \"/tmp/yemu-17f559dc/.16\") = -1 EACCES", "result": "EACCES", "type": "file"},
+  {"action": "execute", "cmdline": "/tmp/yemu-17f559dc/.16", "path": "/tmp/yemu-17f559dc/.16", "pid": "1578", "ppid": "unknown", "process_name": "635c57d432287b95490459c026a582b3c0574d9621e4ed324ecd269a3cef30af", "raw": "1797859037.810957 execve(\"/tmp/yemu-17f559dc/.16\", [\"/tmp/yemu-17f559dc/.16\"], 0x0 /* vars */) = -1 ENOENT", "result": "ENOENT", "type": "process"}
+ ]
+}
