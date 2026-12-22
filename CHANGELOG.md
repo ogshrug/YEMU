@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A warning before a Windows VM's 90-day evaluation runs out: `yemu doctor`, `yemu vm list` and the VMs page say so when fewer than 14 days are left, and once it has ended (Windows then shuts itself down every hour). YEMU now records when it builds each VM, and whether from the evaluation; VMs built before count from the day their folder was made.
+
 ## 0.9.71 (2026-12-22)
 
 - The orchestrator's stages moved to their own modules in `yemu/core/stages/` (Linux tracing, the fake and real internet, Windows, memory, collection, scoring), so `orchestrator.py` holds the pipeline itself: 718 lines, down from 1,828. Nothing changes in what a run does.
