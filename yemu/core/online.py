@@ -47,10 +47,11 @@ async def start(orch, run):
             return False
         return choice == "real"
 
-    run.gateway = orch.vm_manager.new_gateway()
+    run.gateway = gateway = orch.vm_manager.new_gateway()
     orch.internet = run.internet = net = Internet(
-        run.internet_exit, way, 0, run.gateway.token, orch._notify_ui, ask, orch.config["internet"]["refuse_names"]
-    )
+        run.internet_exit, way, 0, gateway.token, orch._notify_ui, ask, orch.config["internet"]["refuse_names"],
+        gateway_up=gateway.running,
+    )  # fmt: skip
     orch._notify_ui(f"Checking {net.shown} before the sample gets the real internet...")
     await net.check_exit()
     seen = f" (seen as {net.address})" if net.address else ""

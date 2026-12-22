@@ -633,6 +633,9 @@ class MockGateway:
     async def stop(self):
         self.up = False
 
+    def running(self):
+        return self.up
+
 
 class MockVMManager(VMBackend):
     """Canned responses so the UI, CLI and tests run without virtualization."""
