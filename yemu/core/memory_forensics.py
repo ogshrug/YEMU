@@ -49,6 +49,7 @@ MAX_ISF_MB = 256
 ISF_NAME = re.compile(r"^[\w.+~-]+\.json(\.xz|\.gz|\.bz2)?$")
 USER_AGENT = "YEMU memory forensics"
 DUMP_NAME = "memory.elf"
+CACHE_FILES = ("identifier.cache", "valid_isf.hashcache")  # Volatility's own names
 
 PLUGINS = {
     "linux": {
@@ -150,9 +151,11 @@ def auto_cleanup(mcfg):
     return cleanup(max(0, int(mcfg.get("cleanup_days", 7))))
 
 
-# `python -c` puts the working folder on sys.path, and Volatility's is one it may write in: taken off first
+# `python -c` puts the working folder on sys.path, and Volatility's is one it may write in: taken off first.
+# With jsonschema installed, Volatility checks the kernel's whole symbol file against a schema, in Python: 3 minutes
+# per plugin for Ubuntu's. Without it, it skips the check, as in the release builds, which don't carry jsonschema.
 VOLATILITY = (
-    "import sys; sys.path[:] = [p for p in sys.path if p]; sys.argv[0] = 'vol'; "
+    "import sys; sys.path[:] = [p for p in sys.path if p]; sys.argv[0] = 'vol'; sys.modules['jsonschema'] = None; "
     "from volatility3.cli import main; main()"
 )
 
@@ -304,6 +307,19 @@ def _keep_windows_symbols(symbols):
             shutil.copy2(f, kept / rel)
 
 
+def _share_cache(done, workdir):
+    """What the first plugin worked out about the symbol files (an index of them, and which ones passed the schema),
+    for another plugin of the same run, which would work it out again. Each gets a copy: they run at the same time."""
+    (workdir / "cache").mkdir(parents=True, exist_ok=True)
+    for name in CACHE_FILES:
+        f = done / "cache" / name
+        try:
+            if f.is_file() and not f.is_symlink():  # Volatility may write in that folder
+                shutil.copyfile(f, workdir / "cache" / name)
+        except OSError as e:
+            logger.info(f"Could not reuse Volatility's {name}: {e}")
+
+
 def run_plugin(command, dump, plugin, workdir, symbols, timeout, network, confine):
     """One Volatility plugin's rows (JSON renderer). Raises ForensicsError."""
     workdir.mkdir(parents=True, exist_ok=True)
@@ -339,7 +355,8 @@ def run_plugin(command, dump, plugin, workdir, symbols, timeout, network, confin
 def analyse(command, dump, kind, isf, mcfg, confine=True, progress=None):
     """Run the plugins for this guest kind on the dump: {"rows": {key: rows}, "errors": {key: why},
     "seconds": {key: s}}. The process list goes first, alone: it fails fast when the symbols don't match (then the
-    rest is skipped), and on Windows it fetches the kernel's symbols the others use."""
+    rest is skipped), and on Windows it fetches the kernel's symbols the others use.
+    Its index of the symbol files is passed on to them."""
     dump = Path(dump)
     workdir = dump.parent / "work"
     workdir.mkdir(exist_ok=True)
@@ -357,6 +374,8 @@ def analyse(command, dump, kind, isf, mcfg, confine=True, progress=None):
         if progress:
             progress(key)
         start = time.monotonic()
+        if key != "processes":
+            _share_cache(workdir / "processes", workdir / key)
         try:
             result["rows"][key] = run_plugin(
                 command, dump, plugins[key], workdir / key, symbols, left, network=kind == "windows",

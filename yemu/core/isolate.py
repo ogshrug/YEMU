@@ -694,6 +694,9 @@ def _program_main(request, out):
                 stderr=stderr, timeout=int(request["cpu_seconds"]), **NO_WINDOW,
             )  # fmt: skip
         json.dump({"ok": True, "code": proc.returncode, "lockdown": lockdown}, out)
+    except subprocess.TimeoutExpired:  # its own text is the whole command line
+        name = Path(request["program"][0]).name
+        json.dump({"ok": False, "error": f"{name} took longer than {request['cpu_seconds']} s and was stopped"}, out)
     except BaseException as e:  # noqa: BLE001
         out.seek(0)
         out.truncate()

@@ -1,5 +1,6 @@
 import json
 import lzma
+import subprocess
 import sys
 
 import pytest
@@ -372,3 +373,35 @@ def test_volatility_keeps_the_users_own_packages(tmp_path, monkeypatch):
     with pytest.raises(memory_forensics.ForensicsError):
         memory_forensics.run_plugin(["vol"], tmp_path / "dump", "x", tmp_path, tmp_path, 5, True, True)
     assert seen["PYTHONUSERBASE"] == site.getuserbase()
+
+
+def test_later_plugins_reuse_what_the_first_worked_out_about_the_symbols(tmp_path, monkeypatch):
+    seen = {}
+
+    def run_plugin(command, dump, plugin, workdir, symbols, timeout, network, confine):
+        cache = workdir / "cache"
+        cache.mkdir(parents=True, exist_ok=True)
+        seen[plugin] = sorted(f.name for f in cache.iterdir())
+        for name in ("identifier.cache", "valid_isf.hashcache", "something-else"):
+            (cache / name).write_text(plugin)
+        return []
+
+    monkeypatch.setattr(memory_forensics, "run_plugin", run_plugin)
+    mcfg = {"timeout": 900}
+    result = memory_forensics.analyse(["vol"], tmp_path / "memory.elf", "linux", None, mcfg, confine=False)
+    assert not result["errors"] and len(seen) == len(memory_forensics.PLUGINS["linux"])
+    assert seen.pop("linux.pslist.PsList") == []
+    assert all(names == ["identifier.cache", "valid_isf.hashcache"] for names in seen.values())
+
+
+def test_volatility_starts_without_the_slow_schema_check(monkeypatch):
+    # jsonschema makes Volatility check the kernel's symbols against a schema: 3 minutes per plugin
+    code = memory_forensics.VOLATILITY.replace("from volatility3.cli import main; main()", "import jsonschema")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert "import of jsonschema halted" in done.stderr
+
+
+def test_a_program_that_runs_too_long_is_named_not_quoted(tmp_path):
+    with pytest.raises(isolate.ParserError) as e:
+        isolate.run_program([sys.executable, "-c", "import time; time.sleep(30)"], workdir=tmp_path, timeout=2)
+    assert "took longer than 2 s and was stopped" in str(e.value) and "sleep" not in str(e.value)
