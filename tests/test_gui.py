@@ -1015,3 +1015,15 @@ def test_quitting_during_a_run_powers_the_vm_off_first(gui, tmp_path, monkeypatc
     win.close()
     assert not closed and pump(app, lambda: bool(closed), 60)
     assert stopped and not ctx.analysis_running
+
+
+def test_quitting_with_an_unsaved_rule_asks_first(gui, monkeypatch):
+    app, ctx, win = gui
+    asked = []
+    monkeypatch.setattr(
+        widgets.MessageBox, "question", lambda *a, **k: asked.append(a[1]) or QtWidgets.QMessageBox.StandardButton.No
+    )
+    win.show()
+    win.pages["rules"].dirty = True
+    assert not win.close() and asked == ["Unsaved changes"]
+    win.pages["rules"].dirty = False

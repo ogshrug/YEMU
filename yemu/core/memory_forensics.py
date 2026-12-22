@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import shutil
+import site
 import stat
 import sys
 import time
@@ -316,6 +317,8 @@ def run_plugin(command, dump, plugin, workdir, symbols, timeout, network, confin
         "XDG_CACHE_HOME": str(cache), "APPDATA": str(workdir / "appdata"), "LOCALAPPDATA": str(workdir / "appdata"),
         "TEMP": str(workdir / "tmp"), "TMP": str(workdir / "tmp"), "TMPDIR": str(workdir / "tmp"),
         "PYTHONDONTWRITEBYTECODE": "1",
+        # the private APPDATA would hide what `pip install --user` put in the real one, volatility3 itself included
+        "PYTHONUSERBASE": site.getuserbase(),
     }  # fmt: skip
     try:
         out = isolate.run_program(

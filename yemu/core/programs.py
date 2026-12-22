@@ -6,7 +6,6 @@ every program is started by its full path, from an absolute PATH folder or the s
 
 import os
 import sys
-from pathlib import Path
 
 
 def which(name):
@@ -29,7 +28,7 @@ def which(name):
 
 def system(name):
     """The full path of one of Windows' own tools (taskkill, icacls)."""
-    return str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / f"{name}.exe")
+    return os.environ.get("SystemRoot", r"C:\Windows") + rf"\System32\{name}.exe"
 
 
 def harden():

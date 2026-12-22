@@ -60,7 +60,7 @@ class MainWindow(QMainWindow):
         self.resize(min(1320, free.width()), min(860, free.height()))
         self.colors = theme.colors(ctx.config["ui"]["theme"], ctx.config["ui"]["accent"])
 
-        central = QWidget()
+        central = self.body = QWidget()
         self.setCentralWidget(central)
         row = QHBoxLayout(central)
         row.setContentsMargins(0, 0, 0, 0)
@@ -236,6 +236,9 @@ class MainWindow(QMainWindow):
         self.close()
 
     def closeEvent(self, event):
+        if not self._quit_by and not self.pages["rules"].confirm_discard():
+            event.ignore()
+            return
         if self.ctx.analysis_running and not self._quit_by:
             event.ignore()
             if (
@@ -248,7 +251,7 @@ class MainWindow(QMainWindow):
                 == QMessageBox.StandardButton.Yes
             ):
                 self._quit_by = time.monotonic() + QUIT_WAIT
-                self.centralWidget().setEnabled(False)
+                self.body.setEnabled(False)
                 self.statusBar().showMessage("Stopping the analysis and powering its VM off...")
                 self._stop_then_quit()
             return

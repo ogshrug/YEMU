@@ -4,22 +4,18 @@ are, control characters in them could move the cursor, rewrite earlier lines, ch
 clipboard, so they're shown as \\x1b and the like.
 """
 
-import re
 import sys
 
 # C0 and C1 controls except tab and newline, and the characters that change the direction text is drawn in
-_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
-
-
-def _visible(match):
-    code = ord(match.group())
-    return f"\\x{code:02x}" if code < 256 else f"\\u{code:04x}"
+_CONTROL = {*range(0x20), *range(0x7F, 0xA0)} - {ord("\t"), ord("\n")}
+_DIRECTION = {0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)}
+_VISIBLE = {code: f"\\x{code:02x}" if code < 256 else f"\\u{code:04x}" for code in _CONTROL | _DIRECTION}
 
 
 def clean(text):
     # YEMU's own progress lines start with \r; anywhere else it's from the data
     head = "\r" if text.startswith("\r") else ""
-    return head + _CONTROL.sub(_visible, text[len(head) :])
+    return head + text[len(head) :].translate(_VISIBLE)
 
 
 class _Clean:

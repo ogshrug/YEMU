@@ -22,6 +22,7 @@ New:
 
 - Delete analyses, with their reports, captures, screenshots and dropped files: **Delete** on the History page (or `Del`, or a right-click), and `yemu delete <id>... --yes`.
 - Quitting during an analysis powers the VM off first. Before, it was left running with the sample in it.
+- Quitting with unsaved changes to a YARA rule asks first.
 - `Ctrl+F` goes to the page's search box; `Enter` opens the selected report; the page list and the drop zone work from the keyboard.
 
 Changed:
@@ -32,6 +33,7 @@ Changed:
 
 Fixed:
 
+- Windows: memory forensics failed with "No module named 'volatility3'" when Volatility was installed with `pip install --user` (or by a pip without administrator rights).
 - With a report open, clicking its page in the sidebar did nothing.
 - **Ctrl+Alt+Del** showed in runs that weren't interactive sessions.
 - Disabled buttons had icons too pale to see.

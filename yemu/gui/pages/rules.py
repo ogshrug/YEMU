@@ -225,7 +225,7 @@ class RulesPage(QWidget):
             if text:
                 top.setExpanded(True)
 
-    def _confirm_discard(self):
+    def confirm_discard(self):
         if not self.dirty:
             return True
         return (
@@ -237,7 +237,7 @@ class RulesPage(QWidget):
         data = item.data(0, Qt.ItemDataRole.UserRole)
         if not data or (self.current and self.current[0] == Path(data[0])):
             return  # a double-click is a click and an activation: open the file once
-        if not self._confirm_discard():
+        if not self.confirm_discard():
             return
         path, ro = Path(data[0]), data[1]
         try:
@@ -277,7 +277,7 @@ class RulesPage(QWidget):
             self.file_label.setText(self.current[0].name + "  •")
 
     def _new_rule(self):
-        if not self._confirm_discard():
+        if not self.confirm_discard():
             return
         name, ok = QInputDialog.getText(self, "New rule", "File name:", text="my_rule.yar")
         if not ok or not name.strip():

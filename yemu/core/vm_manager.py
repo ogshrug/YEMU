@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -212,7 +213,8 @@ class VMManager(VMBackend):
                         return False
                     # its own folder: another user could have put a link at a name they can guess
                     folder = tempfile.mkdtemp(prefix="yemu-", dir="/var/tmp")
-                    os.chmod(folder, 0o711)  # libvirt's own user has to reach the disk
+                    # libvirt's own user has to reach the disk: others may pass through, not list or write
+                    os.chmod(folder, os.stat(folder).st_mode | stat.S_IXGRP | stat.S_IXOTH)
                     new_path = os.path.join(folder, os.path.basename(disk_path))
                     self.logger.warning(f"Retrying in /var/tmp as {new_path}...")
                     return await self.create_disk(new_path, size_gb, backing_file)
