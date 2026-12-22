@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.73 (2026-12-22)
 
 - Real-internet runs, reviewed by trying to break their rules. Three fixes:
   - If the gateway VM stops mid-run, the internet is cut, and YEMU stops connecting to the gateway's port on this computer. Before, it kept connecting and would have handed the run's token to whatever took the port next.
