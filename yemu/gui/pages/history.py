@@ -1,3 +1,5 @@
+import logging
+
 from PySide6.QtCore import QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
@@ -15,6 +17,8 @@ from PySide6.QtWidgets import (
 
 from yemu.gui import theme
 from yemu.gui.widgets import EmptyState, StatCard, button, change_filter, human_time, page_header
+
+logger = logging.getLogger(__name__)
 
 COLUMNS = ["ID", "File", "Verdict", "Score", "Status", "Started", "Found"]
 FOUND = 6  # the column a search inside the analyses fills
@@ -51,6 +55,8 @@ class HistoryPage(QWidget):
         super().__init__(parent)
         self.setObjectName("Page")
         self.ctx = ctx
+        self._reloads = 0  # each reload's number: only the newest one's rows are shown
+        self.loading = False
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 24, 28, 24)
         root.setSpacing(16)
@@ -192,7 +198,21 @@ class HistoryPage(QWidget):
     def refresh(self):
         if not self.ctx.db_ready:
             return
-        self.ctx.bridge.call(self.ctx.db.get_recent_analyses(limit=1000), self._populate)
+        # reloads overlap (a run ends while the page opens): one that comes back late must not replace a newer list
+        self._reloads += 1
+        number, self.loading = self._reloads, True
+
+        def done(rows):
+            if number == self._reloads:
+                self.loading = False
+                self._populate(rows)
+
+        def failed(error):
+            if number == self._reloads:
+                self.loading = False
+            logger.error(f"Could not load the analyses: {error}")
+
+        self.ctx.bridge.call(self.ctx.db.get_recent_analyses(limit=1000), done, failed)
 
     def _populate(self, rows):
         self.model.removeRows(0, self.model.rowCount())

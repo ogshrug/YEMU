@@ -28,8 +28,9 @@ class AsyncRunner:
     def submit(self, coro, on_done=None):
         """
         Schedule coro on the runner loop and return a concurrent.futures.Future.
-        on_done(result, error) is called from the runner thread when it finishes;
-        GTK callers must hop back to the main thread with GLib.idle_add.
+        on_done(result, error) is called when it finishes: from the runner thread, or from the calling thread
+        itself, at once, when it had already finished by the time submit attached it. UI callers must hop to
+        their own thread either way (the Qt app's Bridge does).
         """
         future = asyncio.run_coroutine_threadsafe(coro, self._loop)
         if on_done:

@@ -6,7 +6,7 @@ single asyncio loop (AsyncRunner) where the DB, backends and orchestrator live.
 import asyncio
 import logging
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Qt, Signal
 
 from yemu import config as yemu_config
 from yemu.core.async_runner import AsyncRunner
@@ -24,7 +24,9 @@ class Bridge(QObject):
     def __init__(self, runner):
         super().__init__()
         self.runner = runner
-        self._done.connect(self._dispatch)
+        # always queued: a task that finished before submit() attached its callback reports on this (the Qt)
+        # thread, and a direct call would then run on_result inside call(), before the caller has returned
+        self._done.connect(self._dispatch, Qt.ConnectionType.QueuedConnection)
 
     def call(self, coro, on_result=None, on_error=None):
         def finished(result, error):
