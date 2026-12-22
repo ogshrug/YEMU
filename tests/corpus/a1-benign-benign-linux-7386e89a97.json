@@ -1,0 +1,58 @@
+{
+ "expect": [
+  "clean"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": false,
+  "signed": false
+ },
+ "kind": "",
+ "name": "a1-benign-benign-linux-7386e89a97",
+ "note": "A1 benchmark: real benign-linux",
+ "sample": "7386e89a97d0f240",
+ "yara": [
+  [
+   "Generic_Dropper",
+   10,
+   "static"
+  ],
+  [
+   "Ransomware_Heuristic",
+   25,
+   "static"
+  ]
+ ],
+ "events": [
+  {"action": "modified", "path": "/home/analyst/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-notifyd.xml", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/lib/systemd/timers/stamp-xfs_scrub_all.timer", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/var/lib/xfsprogs/xfs_scrub_all_media.stamp", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/lib/snapd/state.json", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/kern.log", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/syslog", "source": "diskdiff", "type": "file"},
+  {"type": "process"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 4460, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "execute", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-0264cb72/terraform", "path": "/usr/bin/env", "pid": "1574", "ppid": "unknown", "process_name": "env", "raw": "1797876223.252713 execve(\"/usr/bin/env\", [\"/usr/bin/env\", \"DISPLAY=:0\", \"XAUTHORITY=/home/analyst/.Xauthority\", \"HOME=/home/analyst\", \"XDG_RUNTIME_DIR=/run/user/1000\", \"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus\", \"/tmp/yemu-0264", "type": "process"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-0264cb72/terraform", "path": "/etc/ld.so.cache", "pid": "1574", "ppid": "unknown", "process_name": "env", "raw": "1797876223.253196 openat(AT_FDCWD, \"/etc/ld.so.cache\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-0264cb72/terraform", "path": "/usr/lib/x86_64-linux-gnu/libsystemd.so.0", "pid": "1574", "ppid": "unknown", "process_name": "env", "raw": "1797876223.253244 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libsystemd.so.0\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-0264cb72/terraform", "path": "/usr/lib/x86_64-linux-gnu/libselinux.so.1", "pid": "1574", "ppid": "unknown", "process_name": "env", "raw": "1797876223.253320 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libselinux.so.1\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-0264cb72/terraform", "path": "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1", "pid": "1574", "ppid": "unknown", "process_name": "env", "raw": "1797876223.253391 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libgcc_s.so.1\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-0264cb72/terraform", "path": "/usr/lib/x86_64-linux-gnu/libm.so.6", "pid": "1574", "ppid": "unknown", "process_name": "env", "raw": "1797876223.253459 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libm.so.6\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-0264cb72/terraform", "path": "/usr/lib/x86_64-linux-gnu/libc.so.6", "pid": "1574", "ppid": "unknown", "process_name": "env", "raw": "1797876223.253543 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libc.so.6\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-0264cb72/terraform", "path": "/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0", "pid": "1574", "ppid": "unknown", "process_name": "env", "raw": "1797876223.253668 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-0264cb72/terraform", "path": "/usr/share/coreutils/locales/uucore/en-US.ftl", "pid": "1574", "ppid": "unknown", "process_name": "env", "raw": "1797876223.255005 openat(AT_FDCWD, \"/usr/share/coreutils/locales/uucore/en-US.ftl\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-0264cb72/terraform", "path": "/usr/share/coreutils/locales/env/en-US.ftl", "pid": "1574", "ppid": "unknown", "process_name": "env", "raw": "1797876223.255158 openat(AT_FDCWD, \"/usr/share/coreutils/locales/env/en-US.ftl\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"},
+  {"action": "execute", "cmdline": "/tmp/yemu-0264cb72/terraform", "path": "/tmp/yemu-0264cb72/terraform", "pid": "1574", "ppid": "unknown", "process_name": "terraform", "raw": "1797876223.255362 execve(\"/tmp/yemu-0264cb72/terraform\", [\"/tmp/yemu-0264cb72/terraform\"], 0x0 /* vars */) = 0", "type": "process"},
+  {"action": "open", "cmdline": "/tmp/yemu-0264cb72/terraform", "pid": "1574", "ppid": "unknown", "process_name": "terraform", "raw": "1797876223.255721 openat(AT_FDCWD, \"\", O_RDONLY, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-0264cb72/terraform", "path": "/tmp/yemu-0264cb72/terraform", "pid": "1574", "ppid": "unknown", "process_name": "terraform", "raw": "1797876223.257940 openat(AT_FDCWD, \"/tmp/yemu-0264cb72/terraform\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-0264cb72/terraform", "path": "/usr/local/share/mime/globs2", "pid": "1574", "ppid": "unknown", "process_name": "terraform", "raw": "1797876223.282532 openat(AT_FDCWD, \"/usr/local/share/mime/globs2\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-0264cb72/terraform", "path": "/usr/share/mime/globs2", "pid": "1574", "ppid": "unknown", "process_name": "terraform", "raw": "1797876223.282601 openat(AT_FDCWD, \"/usr/share/mime/globs2\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-0264cb72/terraform", "path": "/home/analyst/.terraformrc", "pid": "1574", "ppid": "unknown", "process_name": "terraform", "raw": "1797876223.289747 openat(AT_FDCWD, \"/home/analyst/.terraformrc\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-0264cb72/terraform", "path": "/home/analyst/.terraform.d/plugins", "pid": "1574", "ppid": "unknown", "process_name": "terraform", "raw": "1797876223.289850 openat(AT_FDCWD, \"/home/analyst/.terraform.d/plugins\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-0264cb72/terraform", "path": "/home/analyst/.terraform.d/plugins/linux_amd64", "pid": "1574", "ppid": "unknown", "process_name": "terraform", "raw": "1797876223.289854 openat(AT_FDCWD, \"/home/analyst/.terraform.d/plugins/linux_amd64\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-0264cb72/terraform", "path": "/home/analyst/.terraform.d/credentials.tfrc.json", "pid": "1574", "ppid": "unknown", "process_name": "terraform", "raw": "1797876223.289858 openat(AT_FDCWD, \"/home/analyst/.terraform.d/credentials.tfrc.json\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"}
+ ]
+}

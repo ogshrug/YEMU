@@ -110,12 +110,17 @@ The score is capped at 100. Under 30 is **clean**, 30–69 is **suspicious**, an
 
 #### Calibration
 
-The default weights are tuned against a corpus of real traces in `tests/corpus`: 57 analyses from the real VMs. It covers real installers (Zoom, Firefox, Git, 7-Zip, Notepad++, PuTTY, Sysinternals, rustup, Docker, nvm, uv, Deno, Debian packages, ...), benign scripts, and imitations of common malware techniques (droppers, miners, reverse shells, stealers, ransomware, wipers, loaders, masquerading, Run keys, Startup scripts). The imitations' sources are in `tests/corpus/samples`. A test checks that every case still gets its expected verdict.
+The default weights are tuned against a corpus of real traces in `tests/corpus`: 127 analyses from the real VMs. It covers real installers (Zoom, Firefox, Git, 7-Zip, Notepad++, PuTTY, Sysinternals, rustup, Docker, nvm, uv, Deno, Debian packages, ...), benign scripts, and imitations of common malware techniques (droppers, miners, reverse shells, stealers, ransomware, wipers, loaders, masquerading, Run keys, Startup scripts). The imitations' sources are in `tests/corpus/samples`. A test checks that every case still gets its expected verdict.
+
+70 of the cases are real runs from the [detection benchmark](#detection-benchmark): Windows and Linux malware (AgentTesla, Formbook, Lumma, RedLine, Remcos, AsyncRAT, njRAT, XWorm, Quasar, Snake Keylogger, DarkGate, Amadey, Mirai, Gafgyt, XorDDoS, Tsunami, coin miners) and benign programs and installers, some of which look suspicious. Benign files that YEMU calls suspicious are expected as "clean or suspicious". Malware is expected as "suspicious or malicious". 10 malware runs are left out because their trace alone shows nothing (the sample saw the VM, or needed something it didn't get), so no weights could pass them.
+
+A further 40 runs, picked by hash (SHA-256 starting 0 to 3) before anything was tuned, are held out in `tests/corpus/heldout`. They are never used to tune weights; don't pass that folder to `--search`. They say how well the weights do on traces they weren't fitted to: 38 of 40 right (20 of 20 benign files clean, 18 of 20 malware suspicious or malicious). A test fails if that drops.
 
 ```bash
 yemu calibrate export 42 --expect clean --name my-installer   # add an analysis to a corpus
 yemu calibrate run                     # score a corpus (default: <data>/corpus) with your [scoring] weights
 yemu calibrate run tests/corpus --search   # try weight sets and show the ones with the fewest wrong verdicts
+yemu calibrate run tests/corpus/heldout    # how the weights do on runs they weren't tuned on
 ```
 
 When a YEMU update changes the default weights, weights you left at the old defaults move to the new ones. Weights you changed are kept (`[scoring].weights_version` records this).

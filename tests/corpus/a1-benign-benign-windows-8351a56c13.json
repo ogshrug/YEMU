@@ -1,0 +1,46 @@
+{
+ "expect": [
+  "clean"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": false,
+  "signed": false
+ },
+ "kind": "windows",
+ "name": "a1-benign-benign-windows-8351a56c13",
+ "note": "A1 benchmark: real benign-windows",
+ "sample": "8351a56c134aa6dd.exe",
+ "yara": [
+  [
+   "Packed_Executable",
+   30,
+   "static"
+  ]
+ ],
+ "events": [
+  {"action": "modified", "path": "C:\\Users\\analyst\\ntuser.dat.LOG1", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\Users\\analyst\\AppData\\Local\\Comms\\UnistoreDB\\USS.jtx", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\Users\\analyst\\AppData\\Local\\Microsoft\\Windows\\UsrClass.dat.LOG1", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\Users\\analyst\\AppData\\Local\\Microsoft\\Windows\\PowerShell\\StartupProfileData-NonInteractive", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\Microsoft\\Windows Defender\\Scans\\mpenginedb.db", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\Microsoft\\Windows Defender\\Scans\\mpenginedb.db-wal", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\qemu-ga\\qga.state", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "C:\\Windows\\System32\\Tasks\\yemu-28fdd756", "source": "diskdiff", "type": "file"},
+  {"type": "process"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?08e4b347c153980e", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?0859978fe6fa202f", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?a4f93d9e31a688e8", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/connecttest.txt", "source": "fakenet", "type": "network"},
+  {"action": "execute", "cmdline": "\"C:\\yemu-e151093a\\Rufus_4.16_X64_portable_en-US.exe\"", "path": "Rufus_4.16_X64_portable_en-US.exe", "pid": "7788", "ppid": "712", "process_name": "Rufus_4.16_X64_portable_en-US.exe", "raw": "Process Start Rufus_4.16_X64_portable_en-US.exe", "type": "process"},
+  {"action": "open", "cmdline": "\"C:\\yemu-e151093a\\Rufus_4.16_X64_portable_en-US.exe\"", "path": "C:\\Windows\\Prefetch\\RUFUS_4.16_X64_PORTABLE_EN-US-95850975.pf", "pid": "7788", "ppid": "712", "process_name": "Rufus_4.16_X64_portable_en-US.exe", "raw": "CreateFile C:\\Windows\\Prefetch\\RUFUS_4.16_X64_PORTABLE_EN-US-95850975.pf Desired Access: Generic Read, Disposition: Open, Options: Synchronous IO Non-Alert, Attributes: n/a, ShareMode: None, AllocationSize: n/a", "result": "NAME NOT FOUND", "type": "file"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/SectigoPublicCodeSigningRootR46.p7c", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/authrootstl.cab?9dbf7bc8f2b0b44c", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/CCBBF9E1485AF63CE47ABF8E9E648C2504FC319D.crt?5a7f4edef15f2aa6", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/authrootstl.cab?5b3c788186bde922", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/pinrulesstl.cab?912ae63631f9d5f4", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?43025b5170bd52d8", "source": "fakenet", "type": "network"}
+ ]
+}

@@ -1,0 +1,60 @@
+{
+ "expect": [
+  "suspicious",
+  "malicious"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": true,
+  "signed": false
+ },
+ "kind": "windows",
+ "name": "a1-mal-redlinestealer-05b00fdded",
+ "note": "A1 benchmark: real RedLineStealer",
+ "sample": "05b00fdded943545.exe",
+ "yara": [
+  [
+   "Anti_Debug",
+   30,
+   "static"
+  ],
+  [
+   "COD3NYM_SUSP_OBF_NET_Reactor_Native_Stub_Jan24",
+   70,
+   "static"
+  ],
+  [
+   "SIGNATURE_BASE_MAL_Malware_Imphash_Mar23_1",
+   75,
+   "static"
+  ]
+ ],
+ "events": [
+  {"action": "modified", "path": "C:\\Users\\analyst\\ntuser.dat.LOG1", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\Users\\analyst\\AppData\\Local\\Comms\\Unistore\\data\\AggregateCache.uca", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\Users\\analyst\\AppData\\Local\\Comms\\UnistoreDB\\USS.jtx", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\Users\\analyst\\AppData\\Local\\Microsoft\\Windows\\UsrClass.dat.LOG1", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\Users\\analyst\\AppData\\Local\\Microsoft\\Windows\\PowerShell\\StartupProfileData-NonInteractive", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\Microsoft\\Network\\Downloader\\qmgr.db", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\Microsoft\\Windows Defender\\Scans\\mpenginedb.db", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\Microsoft\\Windows Defender\\Scans\\mpenginedb.db-wal", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\qemu-ga\\qga.state", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "C:\\Windows\\System32\\Tasks\\yemu-87cf58df", "source": "diskdiff", "type": "file"},
+  {"type": "process"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?91df9420965d7e1a", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/MFEwTzBNMEswSTAJBgUrDgMCGgUABBQ%2FYHKj6JjF6UBieQioTYpFsuEriQQUtnf6aUhHn1MS1cLqBzJ2B9GXBxkCEHwbNTVK59t050FfEWnKa6g%3D", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/universal-root.crl", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/MFEwTzBNMEswSTAJBgUrDgMCGgUABBTDRSYViRCZTxmZjLENmnwVjLly9QQU1MAGIknrOUvdk%2BJcobhHdglyA1gCEF0QyxjrOnkAh4OrdHf50xk%3D", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/rb.crl", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?59d88a8ac5de0459", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?02a3d2e6ea2c008c", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/connecttest.txt", "source": "fakenet", "type": "network"},
+  {"action": "execute", "cmdline": "\"C:\\yemu-f5aeae27\\05b00fdded943545cd2b9265c6f10dd94e7e4068e76659d6c795c72e5d23e250.exe\"", "path": "05b00fdded943545cd2b9265c6f10dd94e7e4068e76659d6c795c72e5d23e250.exe", "pid": "8048", "ppid": "2060", "process_name": "05b00fdded943545cd2b9265c6f10dd94e7e4068e76659d6c795c72e5d23e250.exe", "raw": "Process Start 05b00fdded943545cd2b9265c6f10dd94e7e4068e76659d6c795c72e5d23e250.exe", "type": "process"},
+  {"action": "open", "cmdline": "\"C:\\yemu-f5aeae27\\05b00fdded943545cd2b9265c6f10dd94e7e4068e76659d6c795c72e5d23e250.exe\"", "path": "C:\\Windows\\Prefetch\\05B00FDDED943545CD2B9265C6F10-45F1FD07.pf", "pid": "8048", "ppid": "2060", "process_name": "05b00fdded943545cd2b9265c6f10dd94e7e4068e76659d6c795c72e5d23e250.exe", "raw": "CreateFile C:\\Windows\\Prefetch\\05B00FDDED943545CD2B9265C6F10-45F1FD07.pf Desired Access: Generic Read, Disposition: Open, Options: Synchronous IO Non-Alert, Attributes: n/a, ShareMode: None, AllocationSize: n/a", "result": "NAME NOT FOUND", "type": "file"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/pinrulesstl.cab?bb0c6bf99bc6ebde", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?583e977564c1aaef", "source": "fakenet", "type": "network"}
+ ]
+}

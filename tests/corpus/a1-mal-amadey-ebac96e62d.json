@@ -1,0 +1,33 @@
+{
+ "expect": [
+  "suspicious",
+  "malicious"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": true,
+  "signed": false
+ },
+ "kind": "windows",
+ "name": "a1-mal-amadey-ebac96e62d",
+ "note": "A1 benchmark: real Amadey",
+ "sample": "ebac96e62d7653ab.exe",
+ "yara": [
+  [
+   "Anti_Debug",
+   30,
+   "static"
+  ]
+ ],
+ "events": [
+  {"type": "process"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?f2b4356358c5de8e", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?c7406e3d3cba3d67", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/connecttest.txt", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?fe557d5d5e2db707", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/pinrulesstl.cab?79b12f73363ae3ae", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?abcf005ff586c156", "source": "fakenet", "type": "network"}
+ ]
+}

@@ -1,0 +1,49 @@
+{
+ "expect": [
+  "clean"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": false,
+  "signed": false
+ },
+ "kind": "windows",
+ "name": "a1-benign-benign-windows-a2fd831e39",
+ "note": "A1 benchmark: real benign-windows",
+ "sample": "a2fd831e3962222c.exe",
+ "yara": [
+  [
+   "Anti_Debug",
+   30,
+   "static"
+  ]
+ ],
+ "events": [
+  {"action": "modified", "path": "C:\\Users\\analyst\\ntuser.dat.LOG1", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\Users\\analyst\\AppData\\Local\\Comms\\Unistore\\data\\AggregateCache.uca", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\Users\\analyst\\AppData\\Local\\Comms\\UnistoreDB\\USS.jtx", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\Users\\analyst\\AppData\\Local\\Microsoft\\Windows\\UsrClass.dat.LOG1", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\Users\\analyst\\AppData\\Local\\Microsoft\\Windows\\PowerShell\\StartupProfileData-NonInteractive", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\Microsoft\\Network\\Downloader\\qmgr.db", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\Microsoft\\Windows Defender\\Scans\\mpenginedb.db", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\Microsoft\\Windows Defender\\Scans\\mpenginedb.db-wal", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "C:\\ProgramData\\qemu-ga\\qga.state", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "C:\\Windows\\System32\\Tasks\\yemu-5c5b0e65", "source": "diskdiff", "type": "file"},
+  {"type": "process"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?cec7d57ca86044ab", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?91d03eed3ec206cf", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?ee863b5cdf3f3957", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/connecttest.txt", "source": "fakenet", "type": "network"},
+  {"action": "execute", "cmdline": "\"C:\\yemu-991ba607\\IrfanView_4.76_Machine_X64_exe_en-US.exe\"", "path": "IrfanView_4.76_Machine_X64_exe_en-US.exe", "pid": "8076", "ppid": "2140", "process_name": "IrfanView_4.76_Machine_X64_exe_en-US.exe", "raw": "Process Start IrfanView_4.76_Machine_X64_exe_en-US.exe", "type": "process"},
+  {"action": "open", "cmdline": "\"C:\\yemu-991ba607\\IrfanView_4.76_Machine_X64_exe_en-US.exe\"", "path": "C:\\Windows\\Prefetch\\IRFANVIEW_4.76_MACHINE_X64_EX-35C28B84.pf", "pid": "8076", "ppid": "2140", "process_name": "IrfanView_4.76_Machine_X64_exe_en-US.exe", "raw": "CreateFile C:\\Windows\\Prefetch\\IRFANVIEW_4.76_MACHINE_X64_EX-35C28B84.pf Desired Access: Generic Read, Disposition: Open, Options: Synchronous IO Non-Alert, Attributes: n/a, ShareMode: None, AllocationSize: n/a", "result": "NAME NOT FOUND", "type": "file"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/MFIwUDBOMEwwSjAJBgUrDgMCGgUABBRIH1V64SBkA%2BzJQVQ6VFBAcvLB3wQUtqFUOQLDoD%2BOirz61PgcptE6Dv0CEQCZo4AKJlU7ZavcboSms%2Bo5", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/ctnca2.crl", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/MFEwTzBNMEswSTAJBgUrDgMCGgUABBRxypYNH69rICCzQBIRXN0YAFa3AAQU3XRdTADbe5%2BgdMqxbvc8wDLAcM0CEEKuEQoa3eCx8AQ034shATw%3D", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/ccsca2021.crl", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/pinrulesstl.cab?2ac2109799bcaad1", "source": "fakenet", "type": "network"},
+  {"action": "http", "dst_ip": "203.0.113.1", "dst_port": 80, "path": "/msdownload/update/v3/static/trustedr/en/disallowedcertstl.cab?b5437ba668c2e1e7", "source": "fakenet", "type": "network"}
+ ]
+}

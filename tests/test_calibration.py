@@ -22,6 +22,17 @@ def test_every_corpus_case_gets_its_expected_verdict():
     assert not misses, misses
 
 
+def test_held_out_runs_get_their_verdict():
+    """Real runs from the detection benchmark, picked by hash before any tuning and never used for it: how well the
+    weights do on traces they weren't fitted to. A change may not make it worse."""
+    cases = calibration.load_corpus(CORPUS / "heldout")
+    assert len(cases) >= 40 and not {c["name"] for c in cases} & {c["name"] for c in calibration.load_corpus(CORPUS)}
+    results = calibration.evaluate(cases, yemu_config.load()["scoring"])
+    benign = [r for r in results if r["expect"] == ["clean"]]
+    assert all(r["ok"] for r in benign), [r["name"] for r in benign if not r["ok"]]  # no false positives
+    assert sum(r["ok"] for r in results) >= 38
+
+
 def test_yara_cli_numeric_meta_is_kept():
     # yara 4.x prints `score =25` for numbers; losing it made every memory match count as an unrated rule (75)
     out = 'Generic_Dropper [description="Detects, droppers",score =25,ok=true] 6804\n0x10:$h1: http://\n'

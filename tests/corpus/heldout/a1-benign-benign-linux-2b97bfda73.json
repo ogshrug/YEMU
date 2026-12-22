@@ -1,0 +1,68 @@
+{
+ "expect": [
+  "clean"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": false,
+  "signed": false
+ },
+ "kind": "",
+ "name": "a1-benign-benign-linux-2b97bfda73",
+ "note": "A1 benchmark: real benign-linux",
+ "sample": "2b97bfda7384af0f",
+ "yara": [
+  [
+   "Generic_Dropper",
+   10,
+   "static"
+  ],
+  [
+   "Ransomware_Heuristic",
+   25,
+   "static"
+  ]
+ ],
+ "events": [
+  {"action": "modified", "path": "/home/analyst/.xsession-errors", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/Thunar/uca.xml", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/home/analyst/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-notifyd.xml", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/desktop/icons.screen0.yaml", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-13/17978734641.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-15/17978734643.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-14/17978734642.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-16/17978734644.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.local/state/gh/device-id", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/var/lib/AccountsService/users/analyst", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/kern.log", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/syslog", "source": "diskdiff", "type": "file"},
+  {"type": "process"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 4460, "source": "fakenet", "type": "network"},
+  {"action": "execute", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f38629d8/gh", "path": "/usr/bin/env", "pid": "1577", "ppid": "unknown", "process_name": "env", "raw": "1797873477.550557 execve(\"/usr/bin/env\", [\"/usr/bin/env\", \"DISPLAY=:0\", \"XAUTHORITY=/home/analyst/.Xauthority\", \"HOME=/home/analyst\", \"XDG_RUNTIME_DIR=/run/user/1000\", \"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus\", \"/tmp/yemu-f386", "type": "process"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f38629d8/gh", "path": "/etc/ld.so.cache", "pid": "1577", "ppid": "unknown", "process_name": "env", "raw": "1797873477.551006 openat(AT_FDCWD, \"/etc/ld.so.cache\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f38629d8/gh", "path": "/usr/lib/x86_64-linux-gnu/libsystemd.so.0", "pid": "1577", "ppid": "unknown", "process_name": "env", "raw": "1797873477.551185 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libsystemd.so.0\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f38629d8/gh", "path": "/usr/lib/x86_64-linux-gnu/libselinux.so.1", "pid": "1577", "ppid": "unknown", "process_name": "env", "raw": "1797873477.551236 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libselinux.so.1\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f38629d8/gh", "path": "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1", "pid": "1577", "ppid": "unknown", "process_name": "env", "raw": "1797873477.551325 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libgcc_s.so.1\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f38629d8/gh", "path": "/usr/lib/x86_64-linux-gnu/libm.so.6", "pid": "1577", "ppid": "unknown", "process_name": "env", "raw": "1797873477.551367 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libm.so.6\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f38629d8/gh", "path": "/usr/lib/x86_64-linux-gnu/libc.so.6", "pid": "1577", "ppid": "unknown", "process_name": "env", "raw": "1797873477.551399 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libc.so.6\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f38629d8/gh", "path": "/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0", "pid": "1577", "ppid": "unknown", "process_name": "env", "raw": "1797873477.551444 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f38629d8/gh", "path": "/usr/share/coreutils/locales/uucore/en-US.ftl", "pid": "1577", "ppid": "unknown", "process_name": "env", "raw": "1797873477.552689 openat(AT_FDCWD, \"/usr/share/coreutils/locales/uucore/en-US.ftl\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-f38629d8/gh", "path": "/usr/share/coreutils/locales/env/en-US.ftl", "pid": "1577", "ppid": "unknown", "process_name": "env", "raw": "1797873477.552826 openat(AT_FDCWD, \"/usr/share/coreutils/locales/env/en-US.ftl\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"},
+  {"action": "execute", "cmdline": "/tmp/yemu-f38629d8/gh", "path": "/tmp/yemu-f38629d8/gh", "pid": "1577", "ppid": "unknown", "process_name": "gh", "raw": "1797873477.553017 execve(\"/tmp/yemu-f38629d8/gh\", [\"/tmp/yemu-f38629d8/gh\"], 0x0 /* vars */) = 0", "type": "process"},
+  {"action": "open", "cmdline": "/tmp/yemu-f38629d8/gh", "pid": "1577", "ppid": "unknown", "process_name": "gh", "raw": "1797873477.553770 openat(AT_FDCWD, \"\", O_RDONLY, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-f38629d8/gh", "path": "/tmp/yemu-f38629d8/gh", "pid": "1577", "ppid": "unknown", "process_name": "gh", "raw": "1797873477.556106 openat(AT_FDCWD, \"/tmp/yemu-f38629d8/gh\", O_RDONLY|O_CLOEXEC, 00) = 4", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-f38629d8/gh", "path": "/home/analyst/.config/gh/config.yml", "pid": "1577", "ppid": "unknown", "process_name": "gh", "raw": "1797873477.872923 openat(AT_FDCWD, \"/home/analyst/.config/gh/config.yml\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-f38629d8/gh", "path": "/home/analyst/.config/gh/hosts.yml", "pid": "1577", "ppid": "unknown", "process_name": "gh", "raw": "1797873477.872985 openat(AT_FDCWD, \"/home/analyst/.config/gh/hosts.yml\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-f38629d8/gh", "path": "/home/analyst/.local/state/gh/device-id", "pid": "1577", "ppid": "unknown", "process_name": "gh", "raw": "1797873477.873329 openat(AT_FDCWD, \"/home/analyst/.local/state/gh/device-id\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"},
+  {"action": "mkdir", "cmdline": "/tmp/yemu-f38629d8/gh", "path": "/home/analyst/.local/state", "pid": "1577", "ppid": "unknown", "process_name": "gh", "raw": "1797873477.873509 mkdirat(AT_FDCWD, \"/home/analyst/.local/state\", 0755) = 0", "type": "file"},
+  {"action": "mkdir", "cmdline": "/tmp/yemu-f38629d8/gh", "path": "/home/analyst/.local/state/gh", "pid": "1577", "ppid": "unknown", "process_name": "gh", "raw": "1797873477.873771 mkdirat(AT_FDCWD, \"/home/analyst/.local/state/gh\", 0755) = 0", "type": "file"},
+  {"action": "write", "cmdline": "/tmp/yemu-f38629d8/gh", "path": "/home/analyst/.local/state/gh/device-id.tmp.536283281", "pid": "1577", "ppid": "unknown", "process_name": "gh", "raw": "1797873477.873842 openat(AT_FDCWD, \"/home/analyst/.local/state/gh/device-id.tmp.536283281\", O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC, 0600) = 4", "type": "file"},
+  {"action": "write", "cmdline": "/tmp/yemu-f38629d8/gh", "path": "/home/analyst/.local/state/gh/device-id.tmp.536283281", "pid": "1577", "ppid": "unknown", "process_name": "gh", "raw": "1797873477.873884 write(4, \"\", 0) = 36", "type": "file"},
+  {"action": "link", "cmdline": "/tmp/yemu-f38629d8/gh", "path": "/home/analyst/.local/state/gh/device-id", "pid": "1577", "ppid": "unknown", "process_name": "gh", "raw": "1797873477.873970 linkat(AT_FDCWD, \"/home/analyst/.local/state/gh/device-id.tmp.536283281\", AT_FDCWD, \"/home/analyst/.local/state/gh/device-id\", 0) = 0", "type": "file"},
+  {"action": "delete", "cmdline": "/tmp/yemu-f38629d8/gh", "path": "/home/analyst/.local/state/gh/device-id.tmp.536283281", "pid": "1577", "ppid": "unknown", "process_name": "gh", "raw": "1797873477.873993 unlinkat(AT_FDCWD, \"/home/analyst/.local/state/gh/device-id.tmp.536283281\", 0) = 0", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-f38629d8/gh", "path": "/home/analyst/.local/share/gh/extensions", "pid": "1577", "ppid": "unknown", "process_name": "gh", "raw": "1797873477.882184 openat(AT_FDCWD, \"/home/analyst/.local/share/gh/extensions\", O_RDONLY|O_DIRECTORY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"}
+ ]
+}

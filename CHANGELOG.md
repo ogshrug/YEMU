@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.9.68 (2026-12-22)
+## Unreleased
+
+- The calibration corpus has 167 real traces, up from 57: 70 real malware and benign runs from the detection benchmark join the 57 cases the weights are tuned on, and 40 more are held out (`tests/corpus/heldout`), never tuned on, to measure the weights on runs they weren't fitted to (38 of 40 right, no false positives). `yemu calibrate run tests/corpus/heldout` shows it.
+
+## 0.9.69 (2026-12-22)
 
 - Harder to tell from a PC. Measured on a Windows 11 guest, pafish 0.6 now detects 3 checks (was 6) and al-khaser 1.1.0 detects 16 (was 30); the README says why each remaining one stays.
   - The simulated user clicks about every 2 seconds and double-clicks about every 3, where samples that wait a few seconds for a click saw none.
@@ -9,7 +13,7 @@
   - New Windows VMs get a 128 GB disk (thin: it takes only the space the guest writes) and an ordinary DVD drive name.
 - Fixed: a failed guest agent call could be reported with an empty reason ("guest agent failed: "); it now names the error, a timeout for example.
 
-## 0.9.69 (2026-12-22)
+## 0.9.68 (2026-12-22)
 
 - Fixed: History could show an out-of-date list. When two reloads overlapped (a run ending while you open the page), the older one could come back last and replace the newer list, or empty the results of a search inside the analyses.
 - Fixed: the app sometimes handled a background task's result in the middle of the code that started it, when the task had already finished by the time it was handed over. Results now always arrive afterwards. This made the end-to-end GUI test fail now and then under load.

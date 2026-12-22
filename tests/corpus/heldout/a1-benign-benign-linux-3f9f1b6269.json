@@ -1,0 +1,79 @@
+{
+ "expect": [
+  "clean"
+ ],
+ "intel": {
+  "network": 0,
+  "sample": false,
+  "signed": false
+ },
+ "kind": "",
+ "name": "a1-benign-benign-linux-3f9f1b6269",
+ "note": "A1 benchmark: real benign-linux",
+ "sample": "3f9f1b6269deddc5.sh",
+ "yara": [
+  [
+   "Generic_Dropper",
+   10,
+   "static"
+  ],
+  [
+   "Self_Deletion",
+   20,
+   "static"
+  ]
+ ],
+ "events": [
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/42/f1146a6810d5207d6931ad51cddd1af68008fd61fbf5426a52a76c5252731f", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/ed/d0b18c1161c58fa61b49266b3c6f3dd6c6e807be05d207df3ac63c679668d9", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/marker", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/75/46e2ab82b496673719ca934c32b1d1c643acec86932e6d52ddef90fe3bb3f5", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/b3/74001d459c70e8dc38506a89ee557cf725bf032687e77232cf6b93b10b5d87", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/index", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/a6/d42e2ca8f9bd432710f663611f2c612f701eeef03dcfd6e53ad0cefa17111e", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/1a/7fea4bcd933da0839e2af40f1645cda22e2a6f59916ab238c5159bd5b49a44", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/87/a23a59d6ca6ec77805106eaae1e8a74269122079760f073ac246dcc6728643", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.cache/mesa_shader_cache/c9/2c41601d3c5c1adf1b8b1847ce7d753e478fa3fde7a0a37db4a92bdf5170a4", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.xsession-errors.old", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.ssh/agent/s.apqMRpyqf6.agent.DdjakjVEzM", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/home/analyst/.xsession-errors", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/Thunar/uca.xml", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/home/analyst/.config/gtk-3.0/bookmarks", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/home/analyst/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-notifyd.xml", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/home/analyst/.config/xfce4/desktop/accels.scm", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/desktop/icons.screen0.yaml", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-13/17978755081.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-15/17978755083.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-14/17978755082.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/home/analyst/.config/xfce4/panel/launcher-16/17978755084.desktop", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/home/analyst/.Xauthority", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/root/.cache/mesa_shader_cache/marker", "source": "diskdiff", "type": "file"},
+  {"action": "created", "path": "/var/lib/AccountsService/users/analyst", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/kern.log", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/lightdm/lightdm.log", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/syslog", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/Xorg.0.log", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/auth.log", "source": "diskdiff", "type": "file"},
+  {"action": "modified", "path": "/var/log/wtmp", "source": "diskdiff", "type": "file"},
+  {"type": "process"},
+  {"action": "dns", "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 443, "source": "fakenet", "type": "network"},
+  {"action": "tls", "dst_ip": "203.0.113.1", "dst_port": 4460, "source": "fakenet", "type": "network"},
+  {"action": "execute", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/usr/bin/env", "pid": "1569", "ppid": "unknown", "process_name": "env", "raw": "1797875516.101968 execve(\"/usr/bin/env\", [\"/usr/bin/env\", \"DISPLAY=:0\", \"XAUTHORITY=/home/analyst/.Xauthority\", \"HOME=/home/analyst\", \"XDG_RUNTIME_DIR=/run/user/1000\", \"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus\", \"/tmp/yemu-14ad", "type": "process"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/etc/ld.so.cache", "pid": "1569", "ppid": "unknown", "process_name": "env", "raw": "1797875516.102333 openat(AT_FDCWD, \"/etc/ld.so.cache\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/usr/lib/x86_64-linux-gnu/libsystemd.so.0", "pid": "1569", "ppid": "unknown", "process_name": "env", "raw": "1797875516.102379 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libsystemd.so.0\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/usr/lib/x86_64-linux-gnu/libselinux.so.1", "pid": "1569", "ppid": "unknown", "process_name": "env", "raw": "1797875516.102418 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libselinux.so.1\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1", "pid": "1569", "ppid": "unknown", "process_name": "env", "raw": "1797875516.102546 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libgcc_s.so.1\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/usr/lib/x86_64-linux-gnu/libm.so.6", "pid": "1569", "ppid": "unknown", "process_name": "env", "raw": "1797875516.102584 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libm.so.6\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/usr/lib/x86_64-linux-gnu/libc.so.6", "pid": "1569", "ppid": "unknown", "process_name": "env", "raw": "1797875516.102607 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libc.so.6\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0", "pid": "1569", "ppid": "unknown", "process_name": "env", "raw": "1797875516.102676 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/usr/share/coreutils/locales/uucore/en-US.ftl", "pid": "1569", "ppid": "unknown", "process_name": "env", "raw": "1797875516.103567 openat(AT_FDCWD, \"/usr/share/coreutils/locales/uucore/en-US.ftl\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/usr/bin/env DISPLAY=:0 XAUTHORITY=/home/analyst/.Xauthority HOME=/home/analyst XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/usr/share/coreutils/locales/env/en-US.ftl", "pid": "1569", "ppid": "unknown", "process_name": "env", "raw": "1797875516.103674 openat(AT_FDCWD, \"/usr/share/coreutils/locales/env/en-US.ftl\", O_RDONLY|O_CLOEXEC, 00) = -1 ENOENT", "result": "ENOENT", "type": "file"},
+  {"action": "execute", "cmdline": "/tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/tmp/yemu-14ad17b0/ohmyzsh-install.sh", "pid": "1569", "ppid": "unknown", "process_name": "ohmyzsh-install.sh", "raw": "1797875516.103833 execve(\"/tmp/yemu-14ad17b0/ohmyzsh-install.sh\", [\"/tmp/yemu-14ad17b0/ohmyzsh-install.sh\"], 0x0 /* vars */) = 0", "type": "process"},
+  {"action": "open", "cmdline": "/tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/etc/ld.so.cache", "pid": "1569", "ppid": "unknown", "process_name": "ohmyzsh-install.sh", "raw": "1797875516.104357 openat(AT_FDCWD, \"/etc/ld.so.cache\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/usr/lib/x86_64-linux-gnu/libc.so.6", "pid": "1569", "ppid": "unknown", "process_name": "ohmyzsh-install.sh", "raw": "1797875516.104402 openat(AT_FDCWD, \"/usr/lib/x86_64-linux-gnu/libc.so.6\", O_RDONLY|O_CLOEXEC, 00) = 3", "type": "file"},
+  {"action": "open", "cmdline": "/tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/tmp/yemu-14ad17b0/ohmyzsh-install.sh", "pid": "1569", "ppid": "unknown", "process_name": "ohmyzsh-install.sh", "raw": "1797875516.104569 openat(AT_FDCWD, \"/tmp/yemu-14ad17b0/ohmyzsh-install.sh\", O_RDONLY, 00) = 3", "type": "file"},
+  {"action": "write", "cmdline": "/tmp/yemu-14ad17b0/ohmyzsh-install.sh", "path": "/dev/null", "pid": "1569", "ppid": "unknown", "process_name": "ohmyzsh-install.sh", "raw": "1797875516.105011 openat(AT_FDCWD, \"/dev/null\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3", "type": "file"}
+ ]
+}
