@@ -7,7 +7,7 @@ import struct
 import pytest
 
 from yemu.core import heuristics, report_model
-from yemu.core.orchestrator import FAKENET_SCRIPT
+from yemu.core.stages.common import FAKENET_SCRIPT
 
 
 def _fakenet():
@@ -113,7 +113,7 @@ def test_fakenet_config_is_validated():
 
 
 def test_custom_fake_addresses_count_as_reaching_out():
-    from yemu.core.orchestrator import fake_ips
+    from yemu.core.stages.common import fake_ips
 
     ev = {"type": "network", "action": "connect", "dst_ip": "10.6.6.6", "dst_port": "443"}
     assert heuristics.analyse([ev])["network_alerts"] == 0  # a private address on its own is not "out"

@@ -2,8 +2,8 @@ import pytest
 
 from yemu.core import heuristics
 from yemu.core.behaviour_monitor import BehaviourMonitor, _unescape, dns_query_name
-from yemu.core.orchestrator import sample_kind
 from yemu.core.report_model import build_report
+from yemu.core.stages.common import sample_kind
 
 # glibc's resolver as strace prints it: the 12-byte label length comes out as \f
 DNS_SEND = (
@@ -113,7 +113,7 @@ def test_sample_kind(tmp_path, head, kind):
 
 
 def test_event_cap_keeps_processes_over_file_churn():
-    from yemu.core.orchestrator import _keep_events
+    from yemu.core.stages.common import _keep_events
 
     churn = [{"type": "file", "action": "write", "path": f"/usr/share/x/{i}", "timestamp": i} for i in range(50)]
     failed = [{"type": "file", "action": "delete", "path": "/x", "result": "ENOENT", "timestamp": 1}]
@@ -153,7 +153,7 @@ def test_writes_through_an_fd_keep_the_resolved_path():
 
 
 def test_event_cap_keeps_sensitive_reads():
-    from yemu.core.orchestrator import _keep_events
+    from yemu.core.stages.common import _keep_events
 
     reads = [{"type": "file", "action": "open", "path": f"/usr/lib/{i}.so"} for i in range(20)]
     shadow = {"type": "file", "action": "open", "path": "/etc/shadow"}

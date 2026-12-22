@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The orchestrator's stages moved to their own modules in `yemu/core/stages/` (Linux tracing, the fake and real internet, Windows, memory, collection, scoring), so `orchestrator.py` holds the pipeline itself: 718 lines, down from 1,828. Nothing changes in what a run does.
+
 ## 0.9.70 (2026-12-22)
 
 - The calibration corpus has 167 real traces, up from 57: 70 real malware and benign runs from the detection benchmark join the 57 cases the weights are tuned on, and 40 more are held out (`tests/corpus/heldout`), never tuned on, to measure the weights on runs they weren't fitted to (38 of 40 right, no false positives). `yemu calibrate run tests/corpus/heldout` shows it.

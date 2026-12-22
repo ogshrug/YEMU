@@ -11,8 +11,9 @@ from yemu import config as yemu_config
 from yemu import paths
 from yemu.core import gateway_vm, internet, online, report_model
 from yemu.core.internet import ExitProblem, Internet, way_out
-from yemu.core.orchestrator import AnalysisAborted, Orchestrator
+from yemu.core.orchestrator import Orchestrator
 from yemu.core.qemu_backend import QemuBackend
+from yemu.core.stages.common import AnalysisAborted
 from yemu.core.vm_manager import MockVMManager
 from yemu.storage.db import Database
 

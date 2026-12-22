@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (
 )
 
 from yemu.core import archives, online, url_fetch
-from yemu.core.orchestrator import ASK_CHOICES, ASK_TIMEOUT, Orchestrator
+from yemu.core.orchestrator import Orchestrator
+from yemu.core.stages.common import ASK_CHOICES, ASK_TIMEOUT
 from yemu.gui import theme
 from yemu.gui.live_panel import LivePanel
 from yemu.gui.vm_screen import VmScreen

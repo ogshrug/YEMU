@@ -272,8 +272,8 @@ async def test_a_capture_over_the_limit_is_deleted_once_the_vm_is_off(db, tmp_pa
     async def scan(*args):
         scanned.append(args)
 
-    monkeypatch.setattr("yemu.core.orchestrator.os.remove", locked)
-    monkeypatch.setattr("yemu.core.orchestrator.suricata.scan", scan)
+    monkeypatch.setattr("yemu.core.stages.collection.os.remove", locked)
+    monkeypatch.setattr("yemu.core.suricata.scan", scan)
     notes = []
     orch = Orchestrator(db, vm_manager=VM(), config=cfg, ui_callback=lambda msg, severity="INFO": notes.append(msg))
     aid = await orch.run_analysis(str(sample), guest_os="win11", run_pcap=True)

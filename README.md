@@ -35,7 +35,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 
 | Stage | Module |
 |---|---|
-| Pipeline orchestration | `yemu/core/orchestrator.py` |
+| Pipeline orchestration | `yemu/core/orchestrator.py`, its stages in `yemu/core/stages/` (Linux tracing, fake and real internet, Windows, memory, collection, scoring) |
 | VM backend interface and factory | `yemu/core/vm_backend.py` |
 | libvirt backend and mock backend | `yemu/core/vm_manager.py` |
 | Standalone QEMU backend (Windows + Linux) and guest-agent client | `yemu/core/qemu_backend.py`, `yemu/core/qga.py` |
