@@ -29,6 +29,7 @@ import sys
 import tempfile
 import time
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -525,6 +526,15 @@ class QemuBackend(VMBackend):
 
     def guest_os(self, vm_name):
         return "windows" if (self._load(vm_name) or {}).get("os_type") == "windows" else "linux"
+
+    def created(self, vm_name):
+        try:
+            st = self._vm_dir(vm_name).stat()
+        except OSError:
+            return None
+        # when the VM's folder was made: st_ctime is that only on Windows (elsewhere: the last metadata change)
+        made = getattr(st, "st_birthtime", None) or (st.st_ctime if os.name == "nt" else None)
+        return datetime.fromtimestamp(made).date() if made else None
 
     async def verify_environment(self, vm_name):
         if not self.available():

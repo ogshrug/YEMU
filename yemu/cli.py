@@ -356,9 +356,13 @@ def cmd_list_vms(args, cfg):
     vms = sorted(backend.list_vms())
     if not vms:
         print(f"No VMs on the {backend.name} backend. Create one with: yemu vm create <name>")
+    from yemu.core import vm_records
+
     for vm in vms:
         snaps = backend.list_snapshots(vm)
         print(f"{vm}  [{backend.name}]  snapshots: {', '.join(snaps) or '-'}")
+        if warning := vm_records.evaluation_warning(backend, vm):
+            print(f"  ! {warning}")
     return 0
 
 
@@ -936,6 +940,21 @@ def cmd_doctor(args, cfg):
 
     chosen = create_backend(cfg["vm"]["backend"], config=cfg)
     print(f"\nSelected backend ([vm].backend = {cfg['vm']['backend']}): {chosen.name}")
+    from yemu.core import vm_records
+
+    try:
+        windows = [vm for vm in sorted(chosen.list_vms()) if chosen.guest_os(vm) == "windows"]
+    except Exception as e:
+        windows = []
+        print(f"  Could not list its VMs: {e}")
+    for vm in windows:
+        warning = vm_records.evaluation_warning(chosen, vm)
+        start = vm_records.evaluation_start(chosen, vm)
+        _check(
+            f"{vm}: Windows evaluation",
+            warning is None,
+            warning or (f"started {start:%d %b %Y}, 90 days" if start else "not the evaluation, or start not known"),
+        )
     return 0
 
 

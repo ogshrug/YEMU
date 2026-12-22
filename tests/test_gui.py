@@ -469,6 +469,25 @@ def test_fake_internet_page_round_trips_every_setting(gui, monkeypatch):
     assert page.dns.rowCount() == 0 and page.all_ports.isChecked() and page.enabled.isChecked()
 
 
+def test_vms_page_warns_before_a_windows_evaluation_runs_out(gui, monkeypatch):
+    from datetime import date
+
+    from yemu.core import vm_records
+
+    app, ctx, win = gui
+    vms = win.pages["vms"]
+    vms.refresh()
+    assert pump(app, lambda: vms.model.rowCount() == 2) and vms.expiry.isHidden()
+    vm_records.record("mock-windows", evaluation=True, created=date(2026, 9, 24))
+    monkeypatch.setattr(vm_records, "_today", lambda: date(2026, 12, 16))  # 7 days left
+    vms.refresh()
+    assert pump(app, lambda: not vms.expiry.isHidden())
+    assert vms.expiry_text.text().startswith("mock-windows: its Windows evaluation ends in 7 days, on 23 Dec 2026.")
+    monkeypatch.setattr(vm_records, "_today", lambda: date(2026, 10, 1))
+    vms.refresh()
+    assert pump(app, lambda: vms.expiry.isHidden())
+
+
 def test_create_vm_dialog_offers_debloat_only_for_windows(gui):
     app, ctx, win = gui
     from yemu.gui.pages.vms import CreateVMDialog
