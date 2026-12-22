@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from yemu import paths
-from yemu.core import screenshots, smbios, vnc_tls
+from yemu.core import programs, screenshots, smbios, vnc_tls
 from yemu.core.qemu_tools import NO_WINDOW, choose_accel, find_binary
 from yemu.core.qga import QMP, AgentError, GuestAgent, forget
 from yemu.core.vm_backend import (
@@ -338,7 +338,9 @@ class QemuBackend(VMBackend):
     def _kill(self, pid):
         try:
             if os.name == "nt":
-                subprocess.run(["taskkill", "/PID", str(pid), "/F", "/T"], capture_output=True, **NO_WINDOW)
+                subprocess.run(
+                    [programs.system("taskkill"), "/PID", str(pid), "/F", "/T"], capture_output=True, **NO_WINDOW
+                )
             else:
                 os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
         except (OSError, ProcessLookupError):
@@ -922,7 +924,7 @@ class QemuBackend(VMBackend):
             return False
         address = f"unix:{state['vnc_path']}"
         for viewer in ("remote-viewer", "vncviewer", "tvnviewer", "gvncviewer"):
-            exe = shutil.which(viewer)
+            exe = programs.which(viewer)
             if exe:
                 target = f"vnc://{address}" if viewer == "remote-viewer" else address
                 subprocess.Popen([exe, target])

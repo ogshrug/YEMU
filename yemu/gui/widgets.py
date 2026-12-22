@@ -1,7 +1,8 @@
+import html
 from datetime import datetime
 
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QTextCharFormat, QTextCursor
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -85,11 +86,19 @@ def label(text="", object_name=None, wrap=False, selectable=False, rich=False):
     return lbl
 
 
+def plain_tip(text):
+    """Tooltip text shown as it is. Qt has no plain-text tooltips: text that looks like HTML is drawn as HTML, and an
+    <img> in a sample's file name would load a file or a network share."""
+    return f"<qt>{html.escape(str(text)).replace(chr(10), '<br>')}</qt>" if text else ""
+
+
 def button(text, icon_name=None, object_name=None, color=None):
     btn = QPushButton(text)
     if icon_name:
         c = theme.active()
-        btn.setIcon(theme.icon(icon_name, color or (c["accent_text"] if object_name == "Primary" else c["muted"]), 16))
+        icon = theme.icon(icon_name, color or (c["accent_text"] if object_name == "Primary" else c["muted"]), 16)
+        icon.addPixmap(theme.icon(icon_name, c["muted"], 16).pixmap(QSize(16, 16)), QIcon.Mode.Disabled)
+        btn.setIcon(icon)
     if object_name:
         btn.setObjectName(object_name)
     btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -245,8 +254,9 @@ class PathLabel(QLabel):
 
     def __init__(self, path, parent=None):
         super().__init__(parent)
+        self.setTextFormat(Qt.TextFormat.PlainText)  # a URL or a file name in an archive can hold "<img>"
         self.full = str(path)
-        self.setToolTip(self.full)
+        self.setToolTip(plain_tip(self.full))
         self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.setMinimumWidth(120)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -254,7 +264,7 @@ class PathLabel(QLabel):
 
     def set_path(self, path):
         self.full = str(path)
-        self.setToolTip(self.full)
+        self.setToolTip(plain_tip(self.full))
         self.setText(self.fontMetrics().elidedText(self.full, Qt.TextElideMode.ElideMiddle, max(self.width(), 120)))
         self.updateGeometry()
 
@@ -299,6 +309,8 @@ class DropZone(QFrame):
         self.setObjectName("DropZone")
         self.setAcceptDrops(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName("Choose a sample")
         self.setMinimumHeight(170)
         lay = QVBoxLayout(self)
         lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -337,6 +349,12 @@ class DropZone(QFrame):
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.browse_requested.emit()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.browse_requested.emit()
+        else:
+            super().keyPressEvent(event)
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls() and any(u.isLocalFile() for u in event.mimeData().urls()):

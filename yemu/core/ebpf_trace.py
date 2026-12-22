@@ -36,6 +36,7 @@ OPEN_FLAGS = (
     (0o200000, "O_DIRECTORY"), (0o2000000, "O_CLOEXEC"),
 )  # fmt: skip
 AT_FDCWD = -100
+NUMBER = re.compile(r"-?[0-9]{1,20}")  # any 64-bit one; int() refuses one of thousands of digits
 HEX = re.compile(r"\\x([0-9a-fA-F]{2})")
 
 
@@ -122,7 +123,7 @@ def _call(name, nr_args, text, second, argv):
         new_fd, new = second or (AT_FDCWD, "")
         return f"symlinkat({_quote(text)}, {_dirfd(new_fd)}, {_quote(new)})"
     if name == "connect":
-        values = [int(v) for v in text.split()[:24] if re.fullmatch(r"-?\d+", v)]
+        values = [int(v) for v in text.split()[:24] if NUMBER.fullmatch(v)]
         return f"connect({n1}, {_sockaddr(values, n2)})"
     if name == "sendto":
         return f"sendto({n1}, {_bytes_literal(text, n2)}, {n2}, 0, NULL, 0)"
@@ -149,14 +150,15 @@ def records(lines):
             continue
         if rec.get("type") == "lost_events":
             data = rec.get("data")
-            lost += int(data.get("events", 0)) if isinstance(data, dict) else 0
+            count = data.get("events") if isinstance(data, dict) else 0
+            lost += count if isinstance(count, int) and 0 <= count < 1 << 63 else 0
             continue
         data = rec.get("data")
         if rec.get("type") != "printf" or not isinstance(data, str) or " :: " not in data:
             continue
         head, text = data.split(" :: ", 1)
         fields = head.split()
-        if len(fields) != 8 or len(fields[0]) != 1 or not all(re.fullmatch(r"-?\d+", f) for f in fields[1:]):
+        if len(fields) != 8 or len(fields[0]) != 1 or not all(NUMBER.fullmatch(f) for f in fields[1:]):
             continue
         kind, *nums = fields
         pid, tid, ns, nr, n1, n2, n3 = map(int, nums)

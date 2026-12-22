@@ -164,6 +164,7 @@ class AnalyzePage(QWidget):
         self.drop.browse_requested.connect(self.browse)
         self.drop.file_selected.connect(self.set_sample)
         left.addWidget(self.drop)
+        self.fetching = False
         # or a URL: fetched from this computer, then analyzed like a dropped file
         url_row = QHBoxLayout()
         self.url_edit = QLineEdit()
@@ -171,7 +172,9 @@ class AnalyzePage(QWidget):
         self.url_edit.setClearButtonEnabled(True)
         self.fetch_btn = button("Fetch", "download")
         self.url_edit.returnPressed.connect(self.fetch_url)
-        self.url_edit.textChanged.connect(lambda t: self.fetch_btn.setEnabled(bool(t.strip())))
+        self.url_edit.textChanged.connect(
+            lambda t: self.fetch_btn.setEnabled(bool(t.strip()) and not self.fetching and not self.ctx.analysis_running)
+        )
         self.fetch_btn.setEnabled(False)
         self.fetch_btn.setToolTip(
             "Downloads the URL from this computer (through [url].proxy if set), following its redirects and the "
@@ -234,6 +237,7 @@ class AnalyzePage(QWidget):
         vm_row.addWidget(self.vm_combo, 1)
         refresh = button("", "refresh")
         refresh.setToolTip("Reload VMs")
+        refresh.setAccessibleName("Reload VMs")
         refresh.clicked.connect(self.refresh_vms)
         vm_row.addWidget(refresh)
         form.addRow("VM", vm_row)
@@ -321,6 +325,7 @@ class AnalyzePage(QWidget):
         self.cad_btn = button("Ctrl+Alt+Del", "keyboard")
         self.cad_btn.setToolTip("Send Ctrl+Alt+Del to the VM (the Windows sign-in screen asks for it)")
         self.cad_btn.clicked.connect(self._ctrl_alt_del)
+        self.cad_btn.hide()
         sr.addWidget(self.session_left)
         sr.addStretch(1)
         sr.addWidget(self.cad_btn)
@@ -411,24 +416,30 @@ class AnalyzePage(QWidget):
 
     def fetch_url(self):
         url = self.url_edit.text().strip()
-        if not url or self.ctx.analysis_running:
+        if not url or self.fetching or self.ctx.analysis_running:
             return
         if problem := url_fetch.url_problem(url):
             MessageBox.warning(self, "YEMU", f"Can't analyze {url}: {problem}")
             return
+        self.fetching = True
         self.fetch_btn.setEnabled(False)
         self.fetch_btn.setText("Fetching...")
 
         def done(got):
+            self.fetching = False
             self.fetch_btn.setText("Fetch")
+            if self.ctx.analysis_running:  # started on another file meanwhile: leave that one alone
+                url_fetch.discard(got["path"])
+                return
             self.fetch_btn.setEnabled(True)
             self._drop_fetched()
             self.fetched = got
             self.set_sample(got["path"])
 
         def failed(e):
+            self.fetching = False
             self.fetch_btn.setText("Fetch")
-            self.fetch_btn.setEnabled(True)
+            self.fetch_btn.setEnabled(not self.ctx.analysis_running)
             MessageBox.warning(self, "YEMU", f"Could not fetch {url}:\n{e}")
 
         self.ctx.bridge.call_sync(url_fetch.fetch, url, dict(self.ctx.config["url"]), on_result=done, on_error=failed)
@@ -604,6 +615,12 @@ class AnalyzePage(QWidget):
             and not self.ctx.analysis_running
         )
         self.start_btn.setEnabled(ok)
+        # the run has its own copy of these; the drop zone too, as a new sample would delete a fetched one in use
+        idle = not self.ctx.analysis_running
+        for w in (self.drop, self.url_edit, self.vm_combo, self.snap_combo, self.pcap, self.interactive):
+            w.setEnabled(idle)
+        self.fetch_btn.setEnabled(idle and not self.fetching and bool(self.url_edit.text().strip()))
+        self.run_for.setEnabled(idle and not self.interactive.isChecked())
         if self.ctx.analysis_running:
             self.start_btn.setText("Analysis running...")
         elif not self.sample_path:
@@ -903,5 +920,9 @@ class AnalyzePage(QWidget):
                 "The verdict is based on partial results."
             )
         else:
-            self.result_meta.setText("Open the report to see why it got this verdict.")
+            self.result_meta.setText(
+                "A simulated run (mock backend): nothing was executed, and the verdict means nothing."
+                if self.ctx.backend.name == "mock"
+                else "Open the report to see why it got this verdict."
+            )
         self.result_card.show()

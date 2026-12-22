@@ -10,7 +10,7 @@ removes managed sets (folders with a manifest) that are no longer configured.
 
 Hardening: the version is resolved (or a pinned `ref` is used) and recorded in the
 manifest; the download and every file are size-capped; archive paths are confined to
-the target folder (no zip-slip); each rule file must compile; and the new set replaces
+the target folder (no zip-slip); each rule file must compile without including others; and the new set replaces
 the old one atomically, so a failed sync never leaves a half-updated set.
 """
 
@@ -41,6 +41,7 @@ except ImportError:
 MAX_RULE_FILE_BYTES = 2 * 1024 * 1024
 # curated bundles ship thousands of rules in one file (YARA Forge core is ~8 MB)
 MAX_BUNDLE_FILE_BYTES = 64 * 1024 * 1024
+MAX_SET_BYTES = 256 * 1024 * 1024  # all of a set's files, unpacked
 GITHUB_REPO = re.compile(r"^https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 REF = re.compile(r"^[A-Za-z0-9._/-]{1,100}$")
 ASSET = re.compile(r"^[A-Za-z0-9._-]{1,100}\.zip$")
@@ -223,7 +224,7 @@ class YaraRuleSync:
         os.makedirs(self.rules_dir, exist_ok=True)
         staging = tempfile.mkdtemp(prefix=".sync-", dir=self.rules_dir)
         try:
-            synced, skipped = 0, []
+            synced, skipped, unpacked = 0, [], 0
             with zipfile.ZipFile(archive) as z:
                 members = [i for i in z.infolist() if i.filename.endswith((".yar", ".yara")) and not i.is_dir()]
                 for n, info in enumerate(members, 1):
@@ -233,9 +234,13 @@ class YaraRuleSync:
                             raise RuleSyncError("unsafe path in archive")
                         if info.file_size > self.max_file_bytes:
                             raise RuleSyncError(f"file is {info.file_size} bytes (limit {self.max_file_bytes})")
+                        if unpacked + info.file_size > MAX_SET_BYTES:
+                            raise RuleSyncError(f"the set is over {MAX_SET_BYTES >> 20} MB unpacked")
                         content = z.read(info)
+                        unpacked += len(content)
                         if yara:
-                            yara.compile(source=content.decode("utf-8", errors="ignore"))
+                            # includes off: a rule could name any file on this computer, or a network share
+                            yara.compile(source=content.decode("utf-8", errors="ignore"), includes=False)
                         dest = Path(staging, rel).resolve()
                         if Path(staging).resolve() not in dest.parents:
                             raise RuleSyncError("unsafe path in archive")

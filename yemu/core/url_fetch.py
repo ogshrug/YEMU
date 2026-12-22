@@ -18,6 +18,7 @@ import secrets
 import shutil
 import socket
 import ssl
+import threading
 import time
 from html.parser import HTMLParser
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
@@ -33,6 +34,9 @@ DOWNLOAD_EXT = (
     ".js", ".jse", ".vbs", ".vbe", ".wsf", ".hta", ".ps1", ".bat", ".cmd", ".lnk", ".jar", ".apk", ".sh", ".py",
     ".elf", ".bin", ".deb", ".rpm", ".appimage", ".doc", ".docm", ".xls", ".xlsm", ".pptm", ".one", ".pdf",
 )  # fmt: skip
+MAX_FETCH_SECONDS = 900  # for one request, whatever the timeout: a server can send a byte at a time for hours
+MAX_PAGE = 4_000_000  # characters of a page read for links
+EMBEDDED_IPV4 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("::/96"))  # NAT64, IPv4-compatible
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 )
@@ -99,6 +103,8 @@ def _public(ip):
         inner = ip.ipv4_mapped or ip.sixtofour
         if inner is not None:
             return relayable(str(inner))
+        if any(ip in net for net in EMBEDDED_IPV4):
+            return relayable(str(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)))
         return ip.is_global and not ip.is_multicast
     return relayable(str(ip))
 
@@ -205,6 +211,18 @@ def _get(url, cfg, allow_private):
         except OSError as e:
             errors.append(f"{ip}: {e}")
             continue
+        late = threading.Event()
+
+        def stop(late=late):
+            late.set()
+            try:  # the plain socket's own shutdown: safe while another thread reads through TLS
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)  # noqa: B023  (the one in use then)
+            except OSError:
+                pass
+
+        timer = threading.Timer(MAX_FETCH_SECONDS, stop)
+        timer.daemon = True
+        timer.start()
         try:
             if https:
                 try:
@@ -234,11 +252,14 @@ def _get(url, cfg, allow_private):
             )
             resp = conn.getresponse()
             body = resp.read(limit + 1)
+            if late.is_set():
+                raise OSError(f"took longer than {MAX_FETCH_SECONDS} s")
             headers = {k.lower(): v for k, v in resp.getheaders()}
             return _Response(resp.status, headers, body[:limit], ip, tls_note, len(body) > limit)
         except (OSError, http.client.HTTPException, ssl.SSLError) as e:
-            errors.append(f"{ip}: {e}")
+            errors.append(f"{ip}: " + (f"took longer than {MAX_FETCH_SECONDS} s" if late.is_set() else str(e)))
         finally:
+            timer.cancel()
             sock.close()
     raise FetchError(f"could not fetch {url}: {'; '.join(errors) or 'no address answered'}")
 
@@ -296,6 +317,7 @@ def page_facts(html, base):
     """What a page holds and where it sends the browser: {title, next: (url, why) or None, forms_with_password,
     scripts, downloads}."""
     parser = _Links()
+    html = html[:MAX_PAGE]
     try:
         parser.feed(html)
         parser.close()

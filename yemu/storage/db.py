@@ -221,6 +221,25 @@ class Database:
         except Exception as e:
             self.logger.error(f"Failed to update analysis: {e}")
 
+    async def delete_analysis(self, analysis_id):
+        """Deletes an analysis with everything recorded for it, and its sample when no other analysis has it."""
+        assert self.conn is not None
+        n = int(analysis_id)
+        related = "".join(
+            f"DELETE FROM {table} WHERE analysis_id = {n};" for table in ("events", "iocs", "features", "search_terms")
+        )
+        try:
+            # one script, so another coroutine's commit can't land in the middle of it
+            await self.conn.executescript(
+                f"BEGIN; {related} "
+                f"DELETE FROM samples WHERE id = (SELECT sample_id FROM analyses WHERE id = {n}) AND NOT EXISTS "
+                f"(SELECT 1 FROM analyses WHERE sample_id = samples.id AND id != {n}); "
+                f"DELETE FROM analyses WHERE id = {n}; COMMIT;"
+            )
+        except Exception:
+            await self.conn.rollback()
+            raise
+
     async def add_event(self, analysis_id, event_type, timestamp, severity, details):
         await self.add_events(analysis_id, [(event_type, timestamp, severity, details)])
 

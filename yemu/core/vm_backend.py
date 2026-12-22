@@ -120,6 +120,8 @@ class VMBackend(ABC):
 
     # True when a guest on this backend's NAT network can reach services on the host's loopback
     nat_reaches_host = False
+    # True when reverting to a snapshot also brings back the network the VM had then: it's checked again
+    snapshot_restores_network = False
     # True when new_gateway() gives a gateway VM for internet runs (gateway_vm.GatewayVM)
     supports_internet = False
 

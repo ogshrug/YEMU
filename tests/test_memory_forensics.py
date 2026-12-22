@@ -356,3 +356,19 @@ async def test_what_the_analyst_opened_in_a_session_is_not_scored_from_memory():
 
     assert await reasons({"pid": "900"})
     assert not await reasons({"pid": "900", "manual": True})
+
+
+def test_volatility_keeps_the_users_own_packages(tmp_path, monkeypatch):
+    """Its private APPDATA would hide what `pip install --user` installed on Windows."""
+    import site
+
+    seen = {}
+
+    def run_program(argv, **kw):
+        seen.update(kw["env"])
+        raise isolate.ParserError("stop here")
+
+    monkeypatch.setattr(isolate, "run_program", run_program)
+    with pytest.raises(memory_forensics.ForensicsError):
+        memory_forensics.run_plugin(["vol"], tmp_path / "dump", "x", tmp_path, tmp_path, 5, True, True)
+    assert seen["PYTHONUSERBASE"] == site.getuserbase()

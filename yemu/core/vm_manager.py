@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -52,6 +53,7 @@ class VMManager(VMBackend):
     """libvirt / QEMU-KVM backend (Linux hosts)."""
 
     name = "libvirt"
+    snapshot_restores_network = True
 
     def __init__(self, ui_callback=None):
         super().__init__(ui_callback=ui_callback)
@@ -207,7 +209,13 @@ class VMManager(VMBackend):
                 self.logger.error(f"qemu-img failed: {stderr.decode()}")
                 stderr_str = stderr.decode()
                 if "Permission denied" in stderr_str or "Could not open" in stderr_str:
-                    new_path = os.path.join("/var/tmp", os.path.basename(disk_path))
+                    if disk_path.startswith("/var/tmp/"):
+                        return False
+                    # its own folder: another user could have put a link at a name they can guess
+                    folder = tempfile.mkdtemp(prefix="yemu-", dir="/var/tmp")
+                    # libvirt's own user has to reach the disk: others may pass through, not list or write
+                    os.chmod(folder, os.stat(folder).st_mode | stat.S_IXGRP | stat.S_IXOTH)
+                    new_path = os.path.join(folder, os.path.basename(disk_path))
                     self.logger.warning(f"Retrying in /var/tmp as {new_path}...")
                     return await self.create_disk(new_path, size_gb, backing_file)
                 return False
@@ -465,7 +473,7 @@ class VMManager(VMBackend):
 
         dom = self._get_domain(vm_name)
         if not dom:
-            return []
+            return ["a VM that could not be inspected"]
         exposed = []
         try:
             conn = self._get_conn()
@@ -477,12 +485,13 @@ class VMManager(VMBackend):
                 net_root = ET.fromstring(conn.networkLookupByName(net_name).XMLDesc(0))
                 if net_root.find("forward") is not None:
                     exposed.append(net_name)
-            # bridge/direct interfaces put the guest straight on a host network
+            # bridge/direct interfaces put the guest straight on a host network, and user is NAT; the rest may too
             for iface in root.findall("./devices/interface"):
-                if iface.get("type") in ("bridge", "direct"):
+                if iface.get("type") not in ("network", "internal", "null"):
                     exposed.append(f"{iface.get('type')} interface")
         except (libvirt.libvirtError, ET.ParseError) as e:
             self.logger.warning(f"Could not inspect networks for {vm_name}: {e}")
+            exposed.append("a network that could not be inspected")  # unknown is not isolated
         return exposed
 
     async def revert_to_snapshot(self, vm_name, snapshot_name="clean-baseline"):

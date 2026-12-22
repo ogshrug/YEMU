@@ -113,10 +113,11 @@ class GuestAgent:
             if not line:
                 raise EOFError("the guest agent connection closed")
             try:
-                if json.loads(line).get("return") == token:
-                    return
-            except json.JSONDecodeError:
+                reply = json.loads(line)
+            except (ValueError, RecursionError):
                 continue
+            if isinstance(reply, dict) and reply.get("return") == token:
+                return
 
     async def execute(self, command, arguments=None, expect_reply=True):
         payload = {"execute": command}
@@ -132,9 +133,15 @@ class GuestAgent:
             line = line.lstrip(b"\xff").strip()
             if not line:
                 continue
-            resp = json.loads(line)
+            try:  # the agent runs in the guest, so a sample that took it over writes these
+                resp = json.loads(line)
+            except (ValueError, RecursionError):
+                raise AgentError(f"{command}: the reply is not JSON") from None
+            if not isinstance(resp, dict):
+                raise AgentError(f"{command}: unexpected reply")
             if "error" in resp:
-                raise AgentError(f"{command}: {resp['error'].get('desc', resp['error'])}")
+                error = resp["error"]
+                raise AgentError(f"{command}: {error.get('desc', error) if isinstance(error, dict) else error}")
             if "return" in resp:
                 return resp["return"]
 
@@ -143,6 +150,12 @@ class GuestAgent:
 
     async def exec(self, path, args, poll_interval=1.0, timeout=60):
         """Run a program in the guest; returns (exitcode, stdout, stderr). exitcode is None on timeout."""
+        try:
+            return await self._exec(path, args, poll_interval, timeout)
+        except (AttributeError, KeyError, TypeError, ValueError):  # a reply without the fields it should have
+            raise AgentError("guest-exec: unexpected reply") from None
+
+    async def _exec(self, path, args, poll_interval, timeout):
         pid = (await self.execute("guest-exec", {"path": path, "arg": list(args), "capture-output": True}))["pid"]
         # most commands end in well under a second: ask soon, then less and less often, up to poll_interval
         waited, delay = 0.0, 0.05
@@ -176,10 +189,14 @@ class GuestAgent:
             with open(local_path, "wb") as f:
                 while True:
                     data = await self.execute("guest-file-read", {"handle": handle, "count": chunk_size})
-                    f.write(base64.b64decode(data.get("buf-b64", "")))
+                    try:
+                        chunk = base64.b64decode(data.get("buf-b64", ""))
+                    except (AttributeError, TypeError, ValueError):
+                        raise AgentError(f"{guest_path}: unexpected reply") from None
+                    f.write(chunk)
                     if max_bytes is not None and f.tell() > max_bytes:
                         raise AgentError(f"{guest_path} is over {max_bytes} bytes")
-                    if data.get("eof") or not data.get("count"):
+                    if data.get("eof") or not chunk:
                         break
         finally:
             await self.execute("guest-file-close", {"handle": handle})

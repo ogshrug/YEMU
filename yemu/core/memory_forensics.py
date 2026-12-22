@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import shutil
+import site
 import stat
 import sys
 import time
@@ -34,7 +35,7 @@ except ImportError:  # pragma: no cover
     requests = None  # type: ignore[assignment]
 
 from yemu import paths
-from yemu.core import isolate
+from yemu.core import isolate, programs
 
 logger = logging.getLogger(__name__)
 
@@ -149,18 +150,25 @@ def auto_cleanup(mcfg):
     return cleanup(max(0, int(mcfg.get("cleanup_days", 7))))
 
 
+# `python -c` puts the working folder on sys.path, and Volatility's is one it may write in: taken off first
+VOLATILITY = (
+    "import sys; sys.path[:] = [p for p in sys.path if p]; sys.argv[0] = 'vol'; "
+    "from volatility3.cli import main; main()"
+)
+
+
 def volatility_command(mcfg):
     """How to start Volatility: [memory].volatility, then the bundled or installed volatility3, then `vol` on PATH."""
     configured = (mcfg.get("volatility") or "").strip()
     if configured:
-        found = shutil.which(configured) or (configured if os.path.isfile(configured) else None)
+        found = programs.which(configured)
         return [found] if found else None
     if getattr(sys, "frozen", False):
         # the release builds carry it: their console executable runs it (packaging/entry_cli.py)
         return [str(Path(sys.executable).with_name("yemu.exe" if os.name == "nt" else "yemu")), "--yemu-volatility"]
     if importlib.util.find_spec("volatility3") is not None:
-        return [sys.executable, "-c", "import sys; sys.argv[0] = 'vol'; from volatility3.cli import main; main()"]
-    found = shutil.which("vol") or shutil.which("vol3")
+        return [sys.executable, "-c", VOLATILITY]
+    found = programs.which("vol") or programs.which("vol3")
     return [found] if found else None
 
 
@@ -309,6 +317,8 @@ def run_plugin(command, dump, plugin, workdir, symbols, timeout, network, confin
         "XDG_CACHE_HOME": str(cache), "APPDATA": str(workdir / "appdata"), "LOCALAPPDATA": str(workdir / "appdata"),
         "TEMP": str(workdir / "tmp"), "TMP": str(workdir / "tmp"), "TMPDIR": str(workdir / "tmp"),
         "PYTHONDONTWRITEBYTECODE": "1",
+        # the private APPDATA would hide what `pip install --user` put in the real one, volatility3 itself included
+        "PYTHONUSERBASE": site.getuserbase(),
     }  # fmt: skip
     try:
         out = isolate.run_program(

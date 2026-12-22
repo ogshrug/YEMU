@@ -1,6 +1,7 @@
+import time
 from typing import Any
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -37,6 +38,7 @@ NAV = [
 ]
 
 
+QUIT_WAIT = 60  # seconds for a stopped run to power its VM off before the app closes anyway
 LOGO_HEIGHT = 44  # the lockup's box, padding included: the wordmark stays readable and the mark sits over the nav
 
 
@@ -58,7 +60,7 @@ class MainWindow(QMainWindow):
         self.resize(min(1320, free.width()), min(860, free.height()))
         self.colors = theme.colors(ctx.config["ui"]["theme"], ctx.config["ui"]["accent"])
 
-        central = QWidget()
+        central = self.body = QWidget()
         self.setCentralWidget(central)
         row = QHBoxLayout(central)
         row.setContentsMargins(0, 0, 0, 0)
@@ -81,7 +83,8 @@ class MainWindow(QMainWindow):
         self.nav = QListWidget()
         self.nav.setObjectName("Nav")
         self.nav.setIconSize(QSize(18, 18))
-        self.nav.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.nav.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.nav.setAccessibleName("Pages")
         for key, text in NAV:
             item = QListWidgetItem(_nav_icon(key, self.colors), f"  {text}")
             item.setData(Qt.ItemDataRole.UserRole, key)
@@ -116,10 +119,13 @@ class MainWindow(QMainWindow):
         for page in self.pages.values():
             self.stack.addWidget(page)
         self.nav.currentRowChanged.connect(lambda r: self.show_page(NAV[r][0]))
+        # a report opens over the page it came from: a click on that page's own item goes back to it
+        self.nav.itemClicked.connect(lambda item: self.show_page(item.data(Qt.ItemDataRole.UserRole)))
         self.pages["analyze"].open_report.connect(self.open_report)
         self.pages["history"].open_report.connect(self.open_report)
         self.pages["report"].back.connect(self._report_back)
         self._report_origin = "history"
+        self._quit_by = 0.0  # when to stop waiting for a run's VM to power off
 
         self.backend_status = QLabel()
         self.statusBar().addPermanentWidget(self.backend_status)
@@ -133,18 +139,32 @@ class MainWindow(QMainWindow):
                 header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         ctx.log.message.connect(self._on_log)
 
-        QShortcut(QKeySequence.StandardKey.Open, self).activated.connect(
-            lambda: (self.show_page("analyze"), self.pages["analyze"].browse())
-        )
+        QShortcut(QKeySequence.StandardKey.Open, self).activated.connect(self._open_sample)
+        QShortcut(QKeySequence.StandardKey.Find, self).activated.connect(self._find)
         for i in range(len(NAV)):
-            QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self).activated.connect(lambda i=i: self.nav.setCurrentRow(i))
+            QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self).activated.connect(lambda i=i: self.show_page(NAV[i][0]))
 
         self.nav.setCurrentRow(0)
+        central.setFocus()  # no focus ring anywhere until the keyboard is used
         self._update_status()
 
     def _open_sample(self):
         self.show_page("analyze")
-        self.pages["analyze"].browse()
+        if not self.ctx.analysis_running:
+            self.pages["analyze"].browse()
+
+    def _find(self):
+        """Ctrl+F: the open page's own search box, or History's."""
+        page = self.stack.currentWidget()
+        if page is self.pages["rules"]:
+            box = page.filter
+        elif page is self.pages["report"] and page.report:
+            box = page.show_search()
+        else:
+            self.show_page("history")
+            box = self.pages["history"].search
+        box.setFocus()
+        box.selectAll()
 
     def show_page(self, key):
         keys = [k for k, _ in NAV]
@@ -199,20 +219,44 @@ class MainWindow(QMainWindow):
         self.colors = theme.apply(QApplication.instance(), ui["theme"], self, accent=ui["accent"])
         for i, (key, _) in enumerate(NAV):
             self.nav.item(i).setIcon(_nav_icon(key, self.colors))
+        self._update_status()  # the dot is drawn in the theme's colours
 
     def _on_log(self, msg, severity):
         if severity == "CRITICAL":
             self.statusBar().showMessage(msg, 8000)
 
+    def _stop_then_quit(self):
+        if self.ctx.analysis_running and time.monotonic() < self._quit_by:
+            if orch := self.pages["analyze"].orch:
+                orch.kill()
+            QTimer.singleShot(200, self._stop_then_quit)
+            return
+        if self.ctx.analysis_running:
+            MessageBox.warning(self, "YEMU", "The VM didn't stop in time and may still be running: stop it by hand.")
+        self.close()
+
     def closeEvent(self, event):
-        if (
-            self.ctx.analysis_running
-            and MessageBox.question(
-                self, "Analysis running", "An analysis is still running. Quit anyway? The VM will be left running."
-            )
-            != QMessageBox.StandardButton.Yes
-        ):
+        if not self._quit_by and not self.pages["rules"].confirm_discard():
             event.ignore()
+            return
+        if self.ctx.analysis_running and not self._quit_by:
+            event.ignore()
+            if (
+                MessageBox.question(
+                    self,
+                    "Analysis running",
+                    "An analysis is still running. Stop it and quit? Its VM is powered off first; nothing more is "
+                    "collected or scored.",
+                )
+                == QMessageBox.StandardButton.Yes
+            ):
+                self._quit_by = time.monotonic() + QUIT_WAIT
+                self.body.setEnabled(False)
+                self.statusBar().showMessage("Stopping the analysis and powering its VM off...")
+                self._stop_then_quit()
+            return
+        if self.ctx.analysis_running and time.monotonic() < self._quit_by:
+            event.ignore()  # still powering off
             return
         self.ctx.shutdown()
         event.accept()

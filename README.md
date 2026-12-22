@@ -12,7 +12,7 @@ YEMU is a local malware analysis sandbox for Linux and Windows. It runs a sample
 ![YEMU report for a Windows 11 sample: score 100, malicious, with the findings behind the verdict and the process tree](docs/screenshots/report.png)
 
 > [!WARNING]
-> This tool executes real malware. Only run samples on a host you are willing to lose, and check the VM network before every run (see [Safety](#safety)). The project is under active development and is not yet hardened for production use.
+> This tool executes real malware. Only run samples on a host you are willing to lose, and check the VM network before every run (see [Safety](#safety)). YEMU isolates the VM, parses what comes back in a locked-down process and powers the VM off after every run, but no sandbox is escape-proof: read the [threat model](docs/threat-model.md) first, and use a dedicated machine for hostile samples.
 
 ## How it works
 
@@ -572,14 +572,14 @@ yemu gui              # or: python main.py, or the yemu-gui launcher
 | Page | What it does |
 |---|---|
 | **Analyze** | Drag a file onto the drop zone (or click to browse; a zip or 7z is opened and you pick the file inside it to run, see [Archives](#archives)), or paste a URL and **Fetch** it (see [Analyzing a URL](#analyzing-a-url)), pick the VM and snapshot, set how long it may run, and optionally turn on PCAP or an [interactive session](#interactive-sessions). While it runs, a stage tracker (revert, inject, execute, memory scan, collect, score) shows progress, with two buttons: **Close and report** (orange) ends the sample's time now and goes on to collect and score, and **Stop and kill** (red) powers the VM off and discards the run, with no report. Below it, **Live analysis** shows the process tree, network connections, file and registry changes (reads are hidden until you tick **Show reads**), detections (YARA hits and the behaviour findings) and the score so far, as the run reports them, above the live log. The score so far leaves out capa, memory forensics and lookups, which come at the end. When it finishes, a result card shows the score and verdict. |
-| **History** | Every analysis, with verdict counts, search by file name or ID, and a verdict filter. Press Enter in the search box to search inside every analysis (see [Search](#search)); a **Found** column shows what matched. Double-click a row to open its report. |
+| **History** | Every analysis, with verdict counts, search by file name or ID, and a verdict filter. Press Enter in the search box to search inside every analysis (see [Search](#search)); a **Found** column shows what matched. Double-click a row or press Enter to open its report. **Delete** removes the selected analyses with their reports, captures and screenshots. |
 | **Report** | Score gauge and verdict. Hashes and times. Counts of YARA hits, processes, file operations and network IOCs. **Why this verdict** lists every finding that added to the score. Tabs for the **process tree**, a process **graph** (processes, the files they dropped and the hosts they reached, with arrows for spawn, injection, file drop, running a dropped file and connections; click a node to see its events), **YARA** matches (with matched strings), **ATT&CK** (the MITRE ATT&CK techniques by tactic, keeping what the sample did in the run apart from what capa says its code could do), the **static** analysis of the file, its **capabilities** (capa, mapped to MITRE ATT&CK), a filterable **behaviour** timeline (files, processes, network and, for Windows samples, registry), the **files** the sample and the disk diff changed, **network** IOCs, **similar** earlier analyses, **screenshots** of the guest's screen while the sample ran, and raw JSON. Export to PDF, JSON, a one-file HTML report, a STIX 2.1 bundle or a MISP event. |
 | **VMs** | Shows the backend and its acceleration, and each VM's state and snapshots. Create a VM (with live progress), start, stop, open its console, or delete it. |
 | **YARA rules** | Built-in rules (read-only), your own rules and synced rule sets, in an editor with syntax highlighting. **Validate** compiles the rule, and saving also checks it. Synced sets are read-only, because each update replaces them. **Update now** re-syncs every configured source, and the panel shows each source's synced version and date. |
 | **Fake internet** | Everything the in-guest fake internet answers: the answer address or NXDOMAIN, per-domain DNS answers, which ports to answer, the default HTTP response and host/path rules, TLS behaviour (decrypt HTTPS, or log the server name and close or hold), per-port banners (with SMTP, FTP, POP3, IMAP, SSH and IRC presets), timeouts and log limits. **Save** checks the settings first. |
 | **Settings** | Backend, default VM and snapshot, timeouts, Windows Defender in the guest, [what opens each file type](#opening-files-with-your-own-program), QEMU folder and acceleration, the network-isolation override, theme and accent colour, YARA rule sources (**Add source**, **Remove**) and app updates, the abuse.ch threat-intelligence lists and Auth-Key, and the online hash lookups. Also shows where data is stored, **Run checks** runs `yemu doctor`, and **About** shows the version and licences. In a narrow window the cards stack in one column. |
 
-Shortcuts: `Ctrl+O` opens a sample, and `Ctrl+1` to `Ctrl+6` switch pages. The theme follows the system light/dark setting unless you set one in Settings, where you can also pick one of four accent colours. The app uses the bundled Inter and JetBrains Mono fonts (SIL Open Font License).
+Shortcuts: `Ctrl+O` opens a sample, `Ctrl+F` goes to the page's search box, and `Ctrl+1` to `Ctrl+6` switch pages. In History, `Enter` opens a report and `Del` deletes. The drop zone and the page list work from the keyboard too. If you quit during an analysis, YEMU asks first, then powers the VM off before it closes. The theme follows the system light/dark setting unless you set one in Settings, where you can also pick one of four accent colours. The app uses the bundled Inter and JetBrains Mono fonts (SIL Open Font License).
 
 A finished run on an Ubuntu guest, in the dark and light themes:
 
@@ -660,6 +660,7 @@ yemu analyze https://example.com/invoice        # fetch a URL (redirects, the pa
 yemu reports                                  # recent analyses
 yemu report 12                                # one analysis + events, as JSON
 yemu export 12 --format html|stix|misp|json|pdf [-o FILE | -o -]   # default: the reports folder
+yemu delete 12 13 --yes                       # with their reports, captures and screenshots
 yemu similar 12 [--limit N] [--json]          # earlier analyses like this one
 yemu search evil.example [--limit N] [--json] # every analysis with this domain, hash, IP, path, key, rule...
 yemu list-vms
@@ -705,7 +706,7 @@ While the sample runs, YEMU takes a screenshot of the guest's screen every `[ana
 
 #### Analyzing a URL
 
-Give `yemu analyze` a URL instead of a file (`yemu analyze https://...`), or paste one under the drop zone on the **Analyze** page and press **Fetch**. YEMU downloads it **from this computer**, through `[url].proxy` when you set one, so use a proxy or VPN when the site shouldn't see your address. Then:
+Give `yemu analyze` a URL instead of a file (`yemu analyze https://...`), or paste one under the drop zone on the **Analyze** page and press **Fetch**. YEMU downloads it **from this computer**, through `[url].proxy` when you set one, so use a proxy or VPN when the site shouldn't see your address. Names are still looked up with this computer's DNS, even with a proxy (YEMU checks the address before it connects); use a VPN if the lookup must stay private too. A download may take at most 15 minutes. Then:
 
 - It follows HTTP redirects, the `Refresh` header, and on a page a meta refresh, a script that sets `location`, or a download link (a file ending in `.exe`, `.zip`, `.js`, `.lnk` and so on). Up to `[url].max_redirects` steps; a loop stops it.
 - The file at the end is analyzed like a dropped one: a zip or 7z is opened, and you pick the file to run. A page that leads to no download is analyzed itself: the HTML file is scanned and run like any sample, and its title, password fields and links to downloads are in the report.
@@ -851,7 +852,7 @@ The most important points:
   ```bash
   virsh net-dumpxml malware-analysis   # an isolated network has no <forward> element
   ```
-- VMs made by the old `prepare_vm.sh` script (removed) used a NAT network and the fixed password `analysis-password`. Rebuild them with `yemu vm create` or **Prepare New VM**.
+- VMs made by the old `prepare_vm.sh` script (removed) used a NAT network and the fixed password `analysis-password`. Rebuild them with `yemu vm create` or **Create VM** on the VMs page.
 - Guest SSH password login is disabled. YEMU talks to the guest only through qemu-guest-agent. Treat the guest as untrusted and never bridge it to your LAN.
 - **A sample never runs on a dirty VM.** If the snapshot revert, the boot, the guest agent or the injection fails, the analysis is marked `failed` before anything executes.
 - **Every run has hard limits**, set under `[analysis]` in the config:
@@ -869,9 +870,11 @@ The most important points:
   - The version is resolved to an exact YARA Forge release tag or git commit and recorded in the manifest. To pin one, set `[rules].ref`.
   - Downloads (`max_download_mb`) and individual rule files are size-capped.
   - Archive paths can't escape the rules folder.
-  - Every rule must compile.
+  - Every rule must compile, and can't `include` other files.
   - The new rule set replaces the old one atomically.
-- **App updates are signature-checked.** The release's `SHA256SUMS.txt` is signed with YEMU's Ed25519 release key (`SHA256SUMS.txt.sig`), and the app refuses a download unless that signature and the file's checksum both match. Someone who takes over the GitHub release page can't swap in a different installer. Windows Authenticode signing is ready in the release workflow and turns on once YEMU is accepted by the SignPath Foundation ([Code signing](docs/code-signing.md)).
+- **App updates are signature-checked.** The release's `SHA256SUMS.txt` is signed with YEMU's Ed25519 release key (`SHA256SUMS.txt.sig`), and the app refuses a download unless that signature and the file's checksum both match. Someone who takes over the GitHub release page can't swap in a different installer, or offer an older one as new. Windows Authenticode signing is ready in the release workflow and turns on once YEMU is accepted by the SignPath Foundation ([Code signing](docs/code-signing.md)).
+- **Programs are found on PATH only.** YEMU never starts a QEMU, Volatility or Suricata lying in the folder you run it from, which may be the folder your samples are in. `[memory].volatility` and `[suricata].path` take a name on PATH or a full path.
+- **What a sample names stays text.** File names, command lines and URLs from a sample are never drawn as HTML in the app, and `yemu` shows control characters in them as `\x1b` on a terminal instead of obeying them.
 - Always analyse from a reverted snapshot. The pipeline reverts automatically, and powers the VM off after every run, interactive sessions included.
 
 ## Development

@@ -44,6 +44,7 @@ from yemu.gui.widgets import (
     human_size,
     human_time,
     label,
+    plain_tip,
     show_status,
 )
 
@@ -323,7 +324,10 @@ class ReportPage(QWidget):
             self.meta[key] = val
         copy = button("", "copy", "Flat")
         copy.setToolTip("Copy SHA-256")
-        copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.report["sha256"] if self.report else ""))
+        copy.setAccessibleName("Copy SHA-256")
+        copy.clicked.connect(
+            lambda: QGuiApplication.clipboard().setText(self.report["sha256"]) if self.report else None
+        )
         meta.addWidget(copy, 0, 2)
         meta.setColumnStretch(1, 1)
         info.addLayout(meta)
@@ -529,6 +533,13 @@ class ReportPage(QWidget):
         self.raw_view.setReadOnly(True)
         self.tabs.addTab(self.raw_view, "Raw JSON")
         self.tabs.currentChanged.connect(self._on_tab)
+
+    def show_search(self):
+        """The Files tab's filter when it's open, otherwise Behaviour's."""
+        if self.tabs.currentWidget() is self.f_view.parentWidget():
+            return self.f_search
+        self.tabs.setCurrentWidget(self.b_view.parentWidget())
+        return self.b_search
 
     # --- loading ---
     def load(self, analysis_id):
@@ -825,8 +836,8 @@ class ReportPage(QWidget):
                 [f"{d['start']}-{d['end']}", f"{d['process'] or '?'} ({d['pid']})", "  ".join(notes)]
             )
             tip = f"SHA-256 {d['sha256']}\nFirst bytes: {d['first_bytes']}\nSaved as captures/<id>-dumps/{d['file']}"
-            item.setToolTip(0, tip)
-            item.setToolTip(2, tip)
+            item.setToolTip(0, plain_tip(tip))
+            item.setToolTip(2, plain_tip(tip))
             top.addChild(item)
         self.memory_tree.addTopLevelItem(top)
         top.setExpanded(True)
@@ -841,7 +852,7 @@ class ReportPage(QWidget):
             rows += [(k.replace("_", " ").capitalize(), v) for k, v in c["other"].items() if v]
             for name, value in rows:
                 item = QTreeWidgetItem([name, value])
-                item.setToolTip(1, value)
+                item.setToolTip(1, plain_tip(value))
                 top.addChild(item)
             self.config_tree.addTopLevelItem(top)
             top.setExpanded(True)
@@ -857,8 +868,8 @@ class ReportPage(QWidget):
             for cells, tip in rows:
                 item = QTreeWidgetItem(cells)
                 if tip:
-                    item.setToolTip(0, tip)
-                    item.setToolTip(2, tip)
+                    item.setToolTip(0, plain_tip(tip))
+                    item.setToolTip(2, plain_tip(tip))
                 top.addChild(item)
             tree.addTopLevelItem(top)
             top.setExpanded(expanded)
@@ -976,8 +987,8 @@ class ReportPage(QWidget):
         for m in found.get("matches") or []:
             example = "; ".join(f"{k}={v}" for k, v in list((m.get("example") or {}).items())[:3])
             item = QTreeWidgetItem([m["title"], m["level"], m["author"], f"{m['count']}x: {example}"])
-            item.setToolTip(0, "\n".join([m.get("id", ""), *m.get("references", [])]))
-            item.setToolTip(3, example)
+            item.setToolTip(0, plain_tip("\n".join([m.get("id", ""), *m.get("references", [])])))
+            item.setToolTip(3, plain_tip(example))
             self.sigma_tree.addTopLevelItem(item)
         rules = found.get("rules") or {}
         note = f"{len(found.get('matches') or [])} of {rules.get('rules', 0):,} rules matched (SigmaHQ "
@@ -1010,8 +1021,8 @@ class ReportPage(QWidget):
             top = QTreeWidgetItem([f"{title} ({len(rows)})", ""])
             for a, b in rows:
                 child = QTreeWidgetItem([a, b])
-                child.setToolTip(0, a)
-                child.setToolTip(1, b)
+                child.setToolTip(0, plain_tip(a))
+                child.setToolTip(1, plain_tip(b))
                 top.addChild(child)
             self.interaction_tree.addTopLevelItem(top)
             top.setExpanded(True)
@@ -1039,9 +1050,9 @@ class ReportPage(QWidget):
                 groups[area] = QTreeWidgetItem([area, "", ""])
                 self.capa_tree.addTopLevelItem(groups[area])
             item = QTreeWidgetItem([c["name"], ids(c.get("attack", [])), ids(c.get("mbc", []))])
-            item.setToolTip(0, c.get("namespace", ""))
-            item.setToolTip(1, item.text(1))  # long lists are cut off in the column
-            item.setToolTip(2, item.text(2))
+            item.setToolTip(0, plain_tip(c.get("namespace", "")))
+            item.setToolTip(1, plain_tip(item.text(1)))  # long lists are cut off in the column
+            item.setToolTip(2, plain_tip(item.text(2)))
             groups[area].addChild(item)
         for area, item in groups.items():
             item.setText(0, f"{area} ({item.childCount()})")

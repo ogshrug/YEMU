@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased
+
+A security review of the whole app, and a round of interface work.
+
+Security:
+
+- Windows: YEMU could start a program lying in the folder it was run from (a `vol.exe`, `qemu-img.exe` or `taskkill.exe` next to your samples) instead of the real one. Tools are now looked up in PATH folders only, Windows' own tools are started by full path, and parser workers start in an empty private folder.
+- Tooltips and path labels drew text from a sample as HTML, so an `<img>` in a file name or URL could make the app load a file or a network share. They are plain text now.
+- `yemu` printed file names and command lines as they were, so a sample could send escape codes to your terminal. Control characters are shown as `\x1b` and the like.
+- libvirt: the check for networks that reach the internet stops the run when it can't read the VM's interfaces, and refuses interface types it doesn't know. The network is checked again after a snapshot revert, which can bring back older network settings.
+- Synced YARA rules can't `include` other files, and a rule set is capped at 256 MB unpacked.
+- An older signed release can't be offered as an update.
+- Fetching a URL refuses private addresses written as NAT64 or IPv4-compatible IPv6, and stops after 15 minutes.
+- Malformed replies from a guest agent, trace lines and fake-internet log lines are skipped or reported instead of ending the run with an error.
+- The relay's log message no longer shows the proxy's password, and `config.toml` is saved atomically, readable only by you.
+- A VM that didn't power off after a run is now reported. Before, the failure was silent on some backends.
+- The release job installs its signing library by hash, before the step that holds the signing key, and only that job can write to the repository.
+
+New:
+
+- Delete analyses, with their reports, captures, screenshots and dropped files: **Delete** on the History page (or `Del`, or a right-click), and `yemu delete <id>... --yes`.
+- Quitting during an analysis powers the VM off first. Before, it was left running with the sample in it.
+- Quitting with unsaved changes to a YARA rule asks first.
+- `Ctrl+F` goes to the page's search box; `Enter` opens the selected report; the page list and the drop zone work from the keyboard.
+
+Changed:
+
+- The sample and environment can't be changed during a run. Before, choosing another sample deleted a fetched one that was still in use.
+- History says so when nothing matches a search or filter.
+- A result from the mock backend says that nothing was executed.
+
+Fixed:
+
+- Windows: memory forensics failed with "No module named 'volatility3'" when Volatility was installed with `pip install --user` (or by a pip without administrator rights).
+- With a report open, clicking its page in the sidebar did nothing.
+- **Ctrl+Alt+Del** showed in runs that weren't interactive sessions.
+- Disabled buttons had icons too pale to see.
+- The backend's status dot kept its old colour after a theme change.
+
 ## 0.9.73 (2026-12-22)
 
 - Real-internet runs, reviewed by trying to break their rules. Three fixes:

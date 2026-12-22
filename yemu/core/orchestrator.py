@@ -166,6 +166,8 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
 
     def _kill(self):
         run = self.run
+        if run.killed:
+            return  # cancelling twice would interrupt the power-off
         run.killed = True
         run.finish.set()
         if run.pipeline_task and not run.pipeline_task.done():
@@ -315,7 +317,8 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
                 # always power off, whatever happened above; the next run reverts anyway
                 self._notify_ui("Cleaning up VM...")
                 try:
-                    await self.vm_manager.stop_vm(run.guest_os)
+                    if await self.vm_manager.stop_vm(run.guest_os) is False:
+                        raise RuntimeError("the VM may still be running")
                 except Exception as stop_err:
                     self._notify_ui(f"Failed to stop VM: {stop_err}", "CRITICAL")
                 await online.stop(run)
@@ -571,13 +574,9 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
             run.clock_skew = skew
             self.logger.info(f"The guest's clock is {skew:+.0f} s off the host's; its log times are corrected")
 
-    async def _prepare_vm(self, run):
+    async def _check_isolated(self, run):
+        """Stops the run when the VM's network reaches out and that isn't allowed."""
         vm = self.vm_manager
-        self._notify_ui("Verifying VM environment...")
-        ok, msg = await vm.verify_environment(run.guest_os)
-        if not ok:
-            raise AnalysisAborted(f"VM verification failed: {msg}")
-
         exposed = await vm.find_internet_facing_networks(run.guest_os)
         if exposed:
             where = f"{run.guest_os} is not isolated ({', '.join(exposed)} can reach the host LAN/internet)"
@@ -588,6 +587,14 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
                 raise AnalysisAborted(f"{where}. Set [network].allow_internet = true to run samples online.")
             self._notify_ui(f"WARNING: {where}. Samples may contact live infrastructure.", "CRITICAL")
 
+    async def _prepare_vm(self, run):
+        vm = self.vm_manager
+        self._notify_ui("Verifying VM environment...")
+        ok, msg = await vm.verify_environment(run.guest_os)
+        if not ok:
+            raise AnalysisAborted(f"VM verification failed: {msg}")
+
+        await self._check_isolated(run)
         try:
             await online.start(self, run)
         except (online.ExitProblem, RuntimeError) as e:
@@ -600,6 +607,8 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
         except Exception as e:
             # never detonate on a VM that may still carry a previous infection
             raise AnalysisAborted(f"Could not revert to snapshot '{run.snapshot}': {e}") from e
+        if vm.snapshot_restores_network:
+            await self._check_isolated(run)
 
         self._notify_ui("Starting VM...")
         if run.run_pcap and vm.host_capture:
