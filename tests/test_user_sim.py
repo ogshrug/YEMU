@@ -19,6 +19,19 @@ def test_clicks_stay_in_the_middle_of_the_screen():
     assert seen == {None, "click", "double"}
 
 
+def test_clicks_come_often_enough_for_a_sample_that_waits_a_few_seconds_for_one():
+    # pafish's checks wait 3 s for a click, and 3 s for a double-click; a glide takes about 0.4 s
+    rng, x, y = random.Random(7), 16000, 16000
+    actions = []
+    for _ in range(20000):
+        points, action = user_sim.plan(rng, x, y)
+        x, y = points[-1]
+        actions.append(action)
+    seconds = len(actions) * (0.4 + sum(user_sim.PAUSE) / 2)
+    clicks, doubles = sum(a is not None for a in actions), actions.count("double")
+    assert seconds / clicks < 2.0 and seconds / doubles < 3.0
+
+
 @pytest.mark.asyncio
 async def test_the_simulated_user_moves_and_clicks_until_cancelled(monkeypatch):
     real = asyncio.sleep

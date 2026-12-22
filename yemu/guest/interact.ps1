@@ -128,7 +128,13 @@ Add-Type -Namespace YEMU -Name Win32 -MemberDefinition @'
 [DllImport("user32.dll")] public static extern int GetWindowLongW(IntPtr hWnd, int index);
 [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hWnd);
 [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hWnd);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 '@
+# a person's pointer is on the button they press; some samples check (pafish's "plausible" dialog confirmation)
+function Point-At($c) {
+    $r = $c.Current.BoundingRectangle
+    if (-not $r.IsEmpty) { [void][YEMU.Win32]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) }
+}
 function Get-Win32Type($c) {
     $h = [IntPtr]$c.Current.NativeWindowHandle
     if ($h -eq [IntPtr]::Zero) { return $null }
@@ -191,11 +197,12 @@ function Click-Dialogs {
                     }
                 } else {
                     if (-not $want.ContainsKey($low)) { continue }
+                    Point-At $c
                     if ($win32) { Invoke-Win32 $c } else { $c.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
                 }
                 $clicked[$key] = 1 + [int]$clicked[$key]
                 Write-Step 'click' "$name in `"$title`""
-                Start-Sleep -Milliseconds 800
+                Start-Sleep -Milliseconds 300
                 return  # the window has changed: look again
             } catch { }
         }
@@ -205,8 +212,8 @@ function Click-Dialogs {
 # --- the run -------------------------------------------------------------------------------------------------
 if ($Mode -eq 'click') {
     while (-not (Test-Path -LiteralPath $cfg.stop)) {
-        Click-Dialogs
-        Start-Sleep -Milliseconds 700
+        Click-Dialogs  # quickly: some samples' dialogs close themselves after 3 seconds
+        Start-Sleep -Milliseconds 400
     }
     return
 }

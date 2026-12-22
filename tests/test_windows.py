@@ -150,7 +150,8 @@ def test_qemu_windows_hardware():
     cmd = b.build_command(vm, {"qmp_port": 1, "qga_port": 2, "vnc_display": 100})
     disk = next(c for c in cmd if c.startswith("ide-hd,drive=d0,bus=ide.0,bootindex=0"))
     assert ",model=SAMSUNG" in disk and ",serial=S4EN" in disk  # not "QEMU HARDDISK"
-    assert "ide-cd,drive=cd0,bus=ide.1,bootindex=1" in cmd and "ide-cd,drive=cd2,bus=ide.3" in cmd
+    dvd = ",model=HL-DT-ST DVD+-RW GU90N"  # not "QEMU DVD-ROM"
+    assert f"ide-cd,drive=cd0,bus=ide.1{dvd},bootindex=1" in cmd and f"ide-cd,drive=cd2,bus=ide.3{dvd}" in cmd
     assert "e1000e,netdev=n0" in cmd and "base=localtime" in cmd and "max" not in cmd
     assert cmd[cmd.index("-accel") + 1] == "whpx"  # the userspace irqchip hangs Windows at boot
     assert "+sse4.2,+popcnt" in cmd[cmd.index("-cpu") + 1]

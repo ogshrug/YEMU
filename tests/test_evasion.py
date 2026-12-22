@@ -17,8 +17,9 @@ def test_disguised_guests_report_a_real_pc():
     machine = cmd[cmd.index("-machine") + 1]
     assert machine.startswith("q35,") and "x-oem-id=DELL" in machine
     smbios = [cmd[i + 1] for i, c in enumerate(cmd) if c == "-smbios"]
-    assert [s.split(",")[0] for s in smbios] == ["type=0", "type=1", "type=2", "type=3"]
-    assert all("QEMU" not in s and ",," not in s for s in smbios)
+    assert [s.split(",")[0] for s in smbios] == ["type=0", "type=1", "type=2", "type=3", "type=4", "type=17"]
+    assert all("QEMU" not in s for s in smbios)
+    assert "manufacturer=Samsung" in smbios[5] and "sock_pfx=CPU" in smbios[4]
     serial = qemu_backend.disguise_serial("ubuntu-clean")
     assert f"serial={serial}" in smbios[1] and serial == qemu_backend.disguise_serial("ubuntu-clean")
     # a clone looks like the VM it was made from
@@ -81,3 +82,39 @@ def test_cli_wait_is_checked(tmp_path):
     sample.write_text("echo hi\n", encoding="utf-8")
     assert cli.main(["analyze", str(sample), "--backend", "mock", "--wait", "2"]) == 2
     assert cli.main(["analyze", str(sample), "--backend", "mock", "--wait", "10"]) in (0, 3)
+
+
+def test_a_disguised_guest_has_the_smbios_structures_of_a_pc(tmp_path):
+    from yemu.core import smbios
+
+    structures = smbios.desktop(8192)
+    # al-khaser takes 40 or fewer as a VM; QEMU writes about a dozen of its own
+    assert len(structures) >= 40
+    kinds = [s[0] for s in structures]
+    for kind in (7, 8, 9, 20, 26, 27, 28, 29, 41):  # Win32_CacheMemory, _PortConnector, _SystemSlot, _Fan...
+        assert kind in kinds
+    handles = [int.from_bytes(s[2:4], "little") for s in structures]
+    assert len(set(handles)) == len(handles) and min(handles) >= smbios.FIRST_HANDLE
+    for s in structures:  # each is well formed: its declared length, then strings ending in a double NUL
+        assert s.endswith(b"\0\0") and len(s) > s[1]
+        assert all(part.isascii() and part for part in s[s[1] : -2].split(b"\0") if s[s[1] : -2])
+    assert all(b"QEMU" not in s for s in structures)
+
+    b = QemuBackend(config={"qemu": {"bin_dir": "", "accel": "tcg", "extra_args": [], "disguise": True}})
+    files = b._write_smbios(tmp_path, {"ram_mb": 4096})
+    assert len(files) == len(structures) and all((tmp_path / "smbios").joinpath(f"{i:02d}.bin").is_file()
+                                                 for i in range(len(files)))  # fmt: skip
+    b.qemu_system = "qemu-system-x86_64"
+    vm = {"name": "w", "os_type": "windows", "ram_mb": 4096, "cpus": 2, "disk_path": "d.qcow2"}
+    cmd = b.build_command(vm, {"qmp_port": 1, "qga_port": 2, "vnc_display": 5, "relay_port": 3, "smbios_files": files})
+    assert [cmd[i + 1] for i, c in enumerate(cmd) if c == "-smbios" and cmd[i + 1].startswith("file=")] == [
+        "file=" + f for f in files
+    ]
+
+
+def test_a_disguised_windows_guest_has_an_ordinary_dvd_drive():
+    cmd = _cmd(os_type="windows", iso_path="win.iso")
+    cd = next(c for c in cmd if c.startswith("ide-cd,"))
+    assert "model=HL-DT-ST" in cd
+    plain = _cmd(disguise=False, os_type="windows", iso_path="w.iso")
+    assert "model=" not in next(c for c in plain if c.startswith("ide-cd,"))

@@ -24,6 +24,7 @@ TOOLS_CHECK = "command -v strace && command -v tcpdump && command -v yara && ech
 DESKTOP_CHECK = "systemctl is-active display-manager lightdm 2>/dev/null | grep -qx active && echo YEMU_DESKTOP_OK"
 PROVISION_TIMEOUT = 2 * 3600  # a desktop install under software emulation can take an hour or more
 WINDOWS_INSTALL_TIMEOUT = 3 * 3600  # Windows Setup, its reboots and the first logon
+WINDOWS_DISK_GB = 128  # thin; samples take a disk under 80 GB for a VM
 WINDOWS_TOOLS = r"C:\yemu-tools"
 WINDOWS_DEBLOAT = paths.PACKAGE_DIR / "guest" / "windows-debloat.ps1"
 # Defender would quarantine samples, so real-time scanning goes off and every drive is excluded (exclusions
@@ -155,8 +156,11 @@ async def provision_vm(
         if total:
             report(None, 0.05 + 0.3 * done / total)
 
-    if windows:  # Windows 11's own minimums, which the LabConfig bypass lets Setup skip but not run below
-        ram_mb, disk_gb = max(ram_mb, 4096), max(disk_gb, 64)
+    if windows:
+        # Windows 11 needs 4 GB of memory and 64 GB of disk (the LabConfig bypass lets Setup skip the check, not run
+        # below it); the disk is 128 GB because samples take one under 80 GB for a VM. It's thin: it takes space as
+        # the guest writes, not up front
+        ram_mb, disk_gb = max(ram_mb, 4096), max(disk_gb, WINDOWS_DISK_GB)
     spec = VMSpec(
         name=vm_name,
         disk_path=backend.vm_disk_path(vm_name),
