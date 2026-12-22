@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.71 (2026-12-22)
 
 - The orchestrator's stages moved to their own modules in `yemu/core/stages/` (Linux tracing, the fake and real internet, Windows, memory, collection, scoring), so `orchestrator.py` holds the pipeline itself: 718 lines, down from 1,828. Nothing changes in what a run does.
 
