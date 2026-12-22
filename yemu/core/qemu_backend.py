@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from yemu import paths
-from yemu.core import screenshots, vnc_tls
+from yemu.core import screenshots, smbios, vnc_tls
 from yemu.core.qemu_tools import NO_WINDOW, choose_accel, find_binary
 from yemu.core.qga import QMP, AgentError, GuestAgent, forget
 from yemu.core.vm_backend import (
@@ -59,8 +59,11 @@ DISGUISE = {
     "system": "type=1,manufacturer=Dell Inc.,product=OptiPlex 7090,version=1,family=OptiPlex",
     "board": "type=2,manufacturer=Dell Inc.,product=0K6CP5,version=A01",
     "chassis": "type=3,manufacturer=Dell Inc.",
+    "memory": "type=17,loc_pfx=DIMM,bank=BANK,manufacturer=Samsung,part=M378A1K43EB2-CWE,speed=3200",
     "disk_model": "SAMSUNG MZVLB512HBJQ-000L7",
+    "dvd_model": "HL-DT-ST DVD+-RW GU90N",  # Windows remembers every drive it saw, the install DVD too
 }
+CPU_MAKERS = {"GenuineIntel": "Intel(R) Corporation", "AuthenticAMD": "Advanced Micro Devices, Inc."}
 # Intel NIC prefixes: a new VM's MAC address isn't QEMU's 52:54:00
 INTEL_OUIS = ("3c:fd:fe", "a0:36:9f", "b4:96:91", "00:1b:21")
 
@@ -385,6 +388,14 @@ class QemuBackend(VMBackend):
             serial = disguise_serial(vm.get("clone_of") or vm["name"])
             for key in ("bios", "system", "board", "chassis"):
                 cmd += ["-smbios", DISGUISE[key] + (f",serial={serial}" if key in ("system", "chassis") else "")]
+            # QEMU's processor and memory entries name QEMU: this PC's processor, and an ordinary memory module
+            vendor, brand = host_cpu() or ("GenuineIntel", "Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz")
+            maker = CPU_MAKERS[vendor].replace(",", ",,")
+            cmd += ["-smbios", f"type=4,sock_pfx=CPU,manufacturer={maker},version={brand.replace(',', ',,')}"]
+            cmd += ["-smbios", f"{DISGUISE['memory']},serial={serial}"]
+            # and the structures a PC has that QEMU writes none of (yemu/core/smbios.py), written by start_vm
+            for path in state.get("smbios_files", []):
+                cmd += ["-smbios", "file=" + str(path).replace(",", ",,")]
         # WHPX crashes ("Unexpected VP exit code 4") with -cpu max; its default model works for Linux, but
         # Windows 11 24H2 triple-faults on it: Setup needs x86-64-v2 (SSE4.2, POPCNT), the installed system
         # also XSAVE/AVX/AES. Vendor-neutral, so the same VM boots on Intel and AMD hosts
@@ -415,7 +426,8 @@ class QemuBackend(VMBackend):
             for i, cd in enumerate(m for m in media if m):
                 cmd += ["-drive", f"file={cd},if=none,id=cd{i},media=cdrom,readonly=on"]
                 # the disk boots first; while it's still empty, the BIOS falls through to the install ISO
-                cmd += ["-device", f"ide-cd,drive=cd{i},bus=ide.{i + 1}" + (",bootindex=1" if i == 0 else "")]
+                dvd = f",model={DISGUISE['dvd_model']}" if self.disguise else ""
+                cmd += ["-device", f"ide-cd,drive=cd{i},bus=ide.{i + 1}{dvd}" + (",bootindex=1" if i == 0 else "")]
         else:
             cmd += ["-drive", f"file={vm['disk_path']},if=virtio,format=qcow2"]
             for cd in media:
@@ -528,6 +540,18 @@ class QemuBackend(VMBackend):
         return []
 
     # --- lifecycle ---
+    @staticmethod
+    def _write_smbios(vm_dir, vm):
+        """The extra SMBIOS structures (yemu/core/smbios.py), one file each, as -smbios file= takes them."""
+        folder = vm_dir / "smbios"
+        folder.mkdir(exist_ok=True)
+        files = []
+        for i, blob in enumerate(smbios.desktop(int(vm["ram_mb"]))):
+            path = folder / f"{i:02d}.bin"
+            path.write_bytes(blob)
+            files.append(str(path))
+        return files
+
     async def start_vm(self, vm_name, display=False, capture=None, cable=None):
         """cable: the gateway VM's socket (gateway_vm); the VM's network card then leads there and nowhere else."""
         vm = self._require(vm_name)
@@ -557,6 +581,8 @@ class QemuBackend(VMBackend):
             loadvm = None
         if loadvm:
             state["loadvm"] = loadvm
+        if self.disguise:
+            state["smbios_files"] = self._write_smbios(vm_dir, vm)
         self._resumed.discard(vm_name)
         cmd = self.build_command(vm, state)
         self.logger.info(f"Starting QEMU ({self.accel}): {' '.join(cmd)}")
@@ -867,7 +893,7 @@ class QemuBackend(VMBackend):
                     raise MemoryDumpError("QEMU could not write the dump")
                 await asyncio.sleep(1)
         except (OSError, asyncio.TimeoutError, AgentError, KeyError, json.JSONDecodeError) as e:
-            raise MemoryDumpError(f"QEMU: {e or type(e).__name__}") from e
+            raise MemoryDumpError(f"QEMU: {str(e) or type(e).__name__}") from e
         raise MemoryDumpError(f"the dump took longer than {timeout} s")
 
     async def open_gui(self, vm_name):
@@ -912,7 +938,7 @@ class QemuBackend(VMBackend):
             async with self._agent(vm_name, timeout=30) as qga:
                 await qga.execute("guest-set-user-password", args)
         except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError, ValueError) as e:
-            raise GuestCommandError(f"guest agent failed: {e or type(e).__name__}") from e
+            raise GuestCommandError(f"guest agent failed: {str(e) or type(e).__name__}") from e
 
     async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         self.logger.info(f"Running command in {vm_name}: {command}")
@@ -921,7 +947,7 @@ class QemuBackend(VMBackend):
                 code, out, err = await qga.exec(shell, shell_args(shell, command), timeout=timeout)
         except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError, ValueError) as e:
             # ValueError: a reply over the stream limit (copy large guest files with pull_file instead)
-            raise GuestCommandError(f"guest agent failed: {e or type(e).__name__}") from e
+            raise GuestCommandError(f"guest agent failed: {str(e) or type(e).__name__}") from e
         if code is None:
             raise GuestCommandError(f"timed out after {timeout}s in the guest: {command[:80]}")
         return out

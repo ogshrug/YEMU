@@ -325,3 +325,22 @@ async def test_yemus_own_command_does_not_name_the_sample(monkeypatch):
         pass
     grants = [c for c in commands[0].split(";") if "icacls" in c]
     assert len(grants) == 2 and not any(run.guest_sample in c for c in grants)
+
+
+def test_the_clicker_points_at_a_button_before_pressing_it():
+
+    script = interactivity.GUEST_SCRIPT.read_text(encoding="utf-8")
+    # pafish's "plausible" dialog check: the pointer must be inside the dialog when its button is pressed
+    press = script.index("Point-At $c\n")
+    assert press < script.index("if ($win32) { Invoke-Win32 $c } else", press)
+    assert "SetCursorPos" in script
+    powershell = shutil.which("powershell") or shutil.which("pwsh")
+    if powershell:
+        check = (
+            "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput("
+            "[Console]::In.ReadToEnd(), [ref]$null, [ref]$e); $e.Count"
+        )
+        out = subprocess.run(
+            [powershell, "-NoProfile", "-Command", check], input=script, capture_output=True, text=True, timeout=60
+        )
+        assert out.stdout.strip() == "0", out.stderr
