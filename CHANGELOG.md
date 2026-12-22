@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.72 (2026-12-22)
 
 - A warning before a Windows VM's 90-day evaluation runs out: `yemu doctor`, `yemu vm list` and the VMs page say so when fewer than 14 days are left, and once it has ended (Windows then shuts itself down every hour). YEMU now records when it builds each VM, and whether from the evaluation; VMs built before count from the day their folder was made.
 
