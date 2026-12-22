@@ -9,7 +9,7 @@
   - New Windows VMs get a 128 GB disk (thin: it takes only the space the guest writes) and an ordinary DVD drive name.
 - Fixed: a failed guest agent call could be reported with an empty reason ("guest agent failed: "); it now names the error, a timeout for example.
 
-## Unreleased
+## 0.9.69 (2026-12-22)
 
 - Fixed: History could show an out-of-date list. When two reloads overlapped (a run ending while you open the page), the older one could come back last and replace the newer list, or empty the results of a search inside the analyses.
 - Fixed: the app sometimes handled a background task's result in the middle of the code that started it, when the task had already finished by the time it was handed over. Results now always arrive afterwards. This made the end-to-end GUI test fail now and then under load.
