@@ -156,10 +156,11 @@ class Internet:
     """One run's way to the internet. notify(message, severity) reports progress; ask(text) -> bool asks the analyst
     about a port (None: nobody to ask, so refused)."""
 
-    def __init__(self, exit_name, way, port, token, notify=None, ask=None, refuse_names=()):
+    def __init__(self, exit_name, way, port, token, notify=None, ask=None, refuse_names=(), gateway_up=None):
         self.exit_name, self.way, self.port, self.token = exit_name, way, port, token
         self.notify = notify or (lambda message, severity="INFO": None)
         self.ask, self.refuse_names = ask, refuse_names
+        self.gateway_up = gateway_up or (lambda: True)  # whether the gateway VM still runs
         self.shown = {"tor": "Tor", "vpn": str(way)}.get(exit_name) or redact_proxy(way)
         self.records: list[dict] = []
         self.dropped = 0  # past MAX_RECORDS: counted, not kept
@@ -199,6 +200,16 @@ class Internet:
                 if found.get("IsTor") is not True:
                     raise ExitProblem(f"{self.way} is not a Tor proxy: the Tor Project says so")
                 self.address = str(found.get("IP", ""))[:45]
+            else:  # a proxy on this computer, or one without its own way out, leads out as this computer
+                self.address = await asyncio.wait_for(public_address(self.way), CHECK_TIMEOUT)
+                try:
+                    own = await vpn.own_addresses(public_address)
+                except OSError:
+                    own = []
+                if self.address in own:
+                    raise ExitProblem(f"{self.shown} does not hide this computer: the internet sees its own address")
+                if not own:
+                    self.notify("YEMU couldn't look up this computer's own address to compare.", "WARN")
         except (OSError, ValueError, AttributeError, asyncio.TimeoutError, asyncio.IncompleteReadError) as e:
             raise ExitProblem(f"{self.shown} does not work: {e or 'no answer in time'}") from e
 
@@ -220,6 +231,9 @@ class Internet:
     async def _watch_exit(self):
         while not self.closed:
             await asyncio.sleep(CHECK_EVERY)
+            if not self.gateway_up():
+                self.cut("the internet gateway VM stopped")
+                break
             try:
                 await asyncio.wait_for(self._exit_alive(), CHECK_TIMEOUT)
             except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as e:
@@ -254,6 +268,10 @@ class Internet:
     async def _worker(self):
         while True:
             writer = None
+            if not self.gateway_up():
+                # its port on this computer is free now, and whatever takes it next would get the run's token
+                self.cut("the internet gateway VM stopped")
+                return
             try:
                 reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
                 self._writers.add(writer)
@@ -387,7 +405,7 @@ class Internet:
 
     async def _tcp(self, reader, writer, request):
         ip, port = str(request.get("ip", ""))[:45], request.get("port")
-        if not isinstance(port, int) or not 0 < port < 65536:
+        if type(port) is not int or not 0 < port < 65536:  # not isinstance: JSON's true would pass as 1
             return
         record = self._record(kind="tcp", dst_ip=ip, dst_port=port, name=self.names.get(ip, ""))
         if why := await self.refusal(ip, port):

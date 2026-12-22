@@ -208,6 +208,14 @@ async def dial(adapter, ip, port):
         raise
 
 
+async def own_addresses(public_address):
+    """The addresses the internet sees for this computer's own network cards (those with a way out), each asked
+    through the card itself. OSError when the cards can't be listed."""
+    cards = [a for a in adapters() if a.hardware and a.up and a.address and a.gateway]
+    answers = await asyncio.gather(*(public_address(a) for a in cards), return_exceptions=True)
+    return [a for a in answers if isinstance(a, str)]
+
+
 async def check(adapter, public_address):
     """The address the internet sees through the adapter. public_address(adapter) asks for it. Raises OSError when
     the adapter leads out as this computer itself."""
@@ -215,9 +223,7 @@ async def check(adapter, public_address):
         seen = await public_address(adapter)
     except (OSError, ValueError, asyncio.TimeoutError, asyncio.IncompleteReadError) as e:
         raise OSError(f"it carries no internet traffic ({e or 'no answer in time'})") from e
-    others = [a for a in adapters() if a.hardware and a.up and a.address and a.gateway]
-    answers = await asyncio.gather(*(public_address(a) for a in others), return_exceptions=True)
-    own = [a for a in answers if isinstance(a, str)]  # a VPN may block the normal way out: nothing to compare with
+    own = await own_addresses(public_address)  # a VPN may block the normal way out: nothing to compare with
     if seen in own:
         raise OSError("the internet sees this computer's own address through it")
     if not own and not adapter.tunnel:

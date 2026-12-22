@@ -1,5 +1,6 @@
 import asyncio
 import importlib.util
+import ipaddress
 import json
 import os
 import socket
@@ -433,3 +434,140 @@ async def test_a_run_that_fails_mid_wait_is_cut_off_and_recorded_before_scoring(
     assert report["status"] == "failed"
     assert seen == {"gateway_up": False, "closed": True}
     assert sum(m.startswith("Real internet: ") for m in messages) == 1  # recorded once, not again in the cleanup
+
+
+# --- trying to break the rules (each attack tried in the review of the real-internet feature has a test here) ---
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ip, port",
+    [
+        # the gateway's own addresses and QEMU's idea of the host, on the ports they listen on
+        ("10.0.2.2", 8080), ("10.0.2.3", 53), ("10.0.2.3", 5353), ("10.0.99.2", 65000), ("10.0.99.3", 443),
+        # shared, link-local (cloud metadata), documentation, benchmarking and reserved ranges
+        ("100.64.0.1", 443), ("169.254.169.254", 80), ("192.0.0.8", 443), ("192.0.2.1", 443), ("198.18.0.1", 443),
+        ("198.51.100.1", 443), ("203.0.113.1", 443), ("240.0.0.1", 443), ("239.255.255.250", 80),
+        # other spellings of 127.0.0.1 and 10.0.0.1, and things that only look like an address
+        ("127.1", 443), ("2130706433", 443), ("0x7f000001", 443), ("017700000001", 443), ("010.0.0.1", 443),
+        (" 93.184.215.14", 443), ("93.184.215.14\n", 443), ("93.184.215.14:80", 443), ("93.184.215.14%1", 443),
+        # IPv6: the guests have none, and mapped addresses are a way to name a private one
+        ("::ffff:93.184.215.14", 443), ("::ffff:10.0.0.1", 443), ("2606:4700:4700::1111", 443), ("fe80::1", 80),
+    ],
+)  # fmt: skip
+async def test_every_spelling_of_a_private_or_odd_address_is_refused(ip, port, monkeypatch):
+    net = Internet("proxy", "socks5://127.0.0.1:1", 0, "t")
+    assert await net.refusal(ip, port) == "not a public address"
+    # the same on a Python whose ipaddress calls every special range global (3.10 did for 192.0.0.0/24)
+    monkeypatch.setattr(ipaddress.IPv4Address, "is_global", property(lambda self: True))
+    assert await net.refusal(ip, port) == "not a public address"
+
+
+@pytest.mark.asyncio
+async def test_a_hostile_gateways_odd_requests_get_nothing(monkeypatch):
+    async with World(monkeypatch) as w:
+        for request in (
+            {"op": "tcp", "ip": SITE, "port": True},  # JSON's true is an int to Python
+            {"op": "tcp", "ip": SITE, "port": 443.0}, {"op": "tcp", "ip": SITE, "port": "443"},
+            {"op": "tcp", "ip": [SITE], "port": 443}, {"op": "tcp", "ip": SITE}, {"op": "smtp", "ip": SITE},
+        ):  # fmt: skip
+            _, writer, answer = await w.gw.ask_host(request)
+            writer.close()
+            assert answer is None, request
+        for junk in (b"not json\n", b"[1, 2]\n", b'"tcp"\n', b"{" * 100_000 + b"\n"):
+            reader, writer = await asyncio.wait_for(w.gw.POOL.get(), 5)
+            writer.write(junk)
+            assert await asyncio.wait_for(reader.read(10), 5) == b"", junk  # the host hangs up
+        assert w.dialled == [] and not w.net.closed
+        assert await w.connect(SITE, 443)  # and it still serves the next one
+    assert w.dialled == [(SITE, 443)]
+
+
+@pytest.mark.asyncio
+async def test_a_gateway_that_dies_mid_run_cuts_it_and_nothing_else_gets_the_token(monkeypatch):
+    monkeypatch.setattr(internet, "CHECK_EVERY", 0.05)
+    up = {"gateway": True}
+    async with World(monkeypatch) as w:
+        w.net.gateway_up = lambda: up["gateway"]
+        reader, writer = await w.connect(SITE, 443)
+        up["gateway"] = False
+        for _ in range(100):
+            if w.net.closed:
+                break
+            await asyncio.sleep(0.05)
+        assert w.net.closed == "the internet gateway VM stopped"
+        assert await asyncio.wait_for(reader.read(10), 5) == b""  # the open connection is closed too
+
+    # a gateway that is gone when the run starts: its port may belong to anything now, so nothing connects to it
+    got = []
+
+    async def impostor(reader, writer):
+        got.append(await reader.readline())
+        writer.close()
+
+    server = await asyncio.start_server(impostor, "127.0.0.1", 0)
+    net = Internet("proxy", "socks5://127.0.0.1:1", server.sockets[0].getsockname()[1], "secret-token",
+                   gateway_up=lambda: False)  # fmt: skip
+    await asyncio.wait_for(net.run(), 5)
+    server.close()
+    assert net.closed == "the internet gateway VM stopped" and got == []
+
+
+@pytest.mark.asyncio
+async def test_a_proxy_that_leads_out_as_this_computer_is_refused(monkeypatch):
+    async def resolve(proxy, name):
+        return True, [SITE]
+
+    async def seen_as(way):
+        return OTHER
+
+    own = {"addresses": [OTHER]}
+
+    async def own_addresses(public_address):
+        if own["addresses"] is None:
+            raise OSError("can't list the adapters")
+        return own["addresses"]
+
+    monkeypatch.setattr(internet, "resolve", resolve)
+    monkeypatch.setattr(internet, "public_address", seen_as)
+    monkeypatch.setattr(internet.vpn, "own_addresses", own_addresses)
+    notes = []
+    net = Internet("proxy", "http://127.0.0.1:3128", 0, "t", lambda m, s="INFO": notes.append((s, m)))
+    with pytest.raises(ExitProblem, match="does not hide this computer"):  # e.g. a proxy with no way out of its own
+        await net.check_exit()
+    own["addresses"] = ["198.51.100.7"]
+    await net.check_exit()
+    assert net.address == OTHER and not notes
+    for nothing in ([], None):  # nothing to compare with: allowed, and the analyst is told
+        own["addresses"] = nothing
+        notes.clear()
+        await net.check_exit()
+        assert notes and notes[0][0] == "WARN"
+
+
+@pytest.mark.asyncio
+async def test_names_are_only_ever_looked_up_through_the_exit(monkeypatch):
+    dialled = []
+
+    async def dial(way, ip, port):
+        dialled.append((way, ip, port))
+        raise OSError("no answer")
+
+    monkeypatch.setattr(internet, "dial", dial)
+    with pytest.raises(OSError, match="no DNS answer"):
+        await internet.resolve("socks5://127.0.0.1:9050", "c2.example")
+    assert dialled == [("socks5://127.0.0.1:9050", ip, 443) for ip in internet.RESOLVERS]  # DNS over HTTPS, no port 53
+
+
+@pytest.mark.asyncio
+async def test_dns_answers_only_give_public_ipv4_addresses(monkeypatch):
+    async def body(proxy, ip, host, path, accept="*/*", limit=0):
+        data = [
+            {"type": 28, "data": "2606:4700:4700::1111"}, {"type": 1, "data": "::ffff:10.0.0.1"},
+            {"type": 1, "data": " 8.8.8.8"}, {"type": 1, "data": 134744072}, {"type": 1, "data": None},
+            {"type": 1, "data": "169.254.169.254"}, "not a record", {"type": 1, "data": SITE},
+        ]  # fmt: skip
+        return json.dumps({"Status": 0, "Answer": data}).encode()
+
+    monkeypatch.setattr(internet, "https_get", body)
+    assert await internet.resolve("socks5://x:1", "odd.example") == (True, [SITE])
