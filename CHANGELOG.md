@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.74 (2026-12-22)
 
 A security review of the whole app, and a round of interface work.
 
