@@ -1,8 +1,5 @@
 # Calibration samples
 
-Harmless scripts used to record the real traces in `tests/corpus/`. The `mal-*` ones only *imitate* malware: they
-contact made-up domains (answered by YEMU's fake internet inside the isolated VM), drop inert files and change things
-inside the throwaway analysis VM. None of them carries a real payload.
+These scripts were used to record the traces in `tests/corpus/`. They're harmless. The `mal-*` ones only act like malware: they contact made-up domains, which YEMU's fake internet answers inside the VM, and drop files that do nothing. Their changes are gone when the VM is reverted.
 
-To re-record a trace: `yemu analyze <sample> --vm <vm>`, then
-`yemu calibrate export <analysis id> --expect <verdict> --name <name>`.
+To record a trace again, run `yemu analyze <sample> --vm <vm>`, then `yemu calibrate export <analysis id> --expect <verdict> --name <name>`.

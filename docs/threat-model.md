@@ -1,30 +1,24 @@
 # YEMU threat model
 
-YEMU runs untrusted code on purpose. This document covers:
-
-- what YEMU protects
-- who and what it defends against
-- where the trust boundaries are
-- which mitigations exist
-- which risks remain for the analyst to manage
+YEMU runs untrusted code on purpose. This page says what it protects, who it protects against and how, and which risks are left for you to manage.
 
 ## What YEMU protects
 
-| Asset | Why it matters |
+| What | Why it matters |
 |---|---|
-| **The host** (the analyst's workstation) | A guest escape or a host-side parser bug would give the sample the analyst's machine. |
-| **The analyst's network and the internet** | A detonated sample must not spread, attack other hosts, or reach its operators. Reaching them would reveal the analysis and could trigger real-world harm. |
-| **Integrity of results** | A sample should not be able to forge or hide its own behaviour in the report, or poison later analyses. |
-| **Secrets on the host** | Credentials, SSH keys and other data must never be copied into a guest. |
+| **Your computer** | If a sample escapes the VM, or finds a bug in the code that reads its results, it has your computer. |
+| **Your network and the internet** | A sample must not spread, attack others or reach the people behind it. That would do real harm, and tell them someone is looking. |
+| **The results** | A sample shouldn't be able to fake or hide what it did, or affect later analyses. |
+| **Your secrets** | Passwords, SSH keys and other private data must never end up in the VM. |
 
 ## Adversaries
 
-1. **The sample.** It runs as the unprivileged `analyst` account where the VM has one (`[analysis].run_as_root` turns that off), but it may escalate to root. A `.deb` sample's install scripts always run as root. Assume it is hostile, VM-aware, and actively trying to escape or tamper.
-2. **Content the sample controls** that flows back to the host: strace logs, file names, YARA output, `/proc` data and the network capture.
-3. **Rule sources.** A compromised or malicious YARA repository could ship crafted archives or rules.
-4. **Local configuration mistakes**, for example a VM attached to a NAT or bridged network.
+1. **The sample.** Assume it's hostile, knows about VMs and is trying to get out. It runs as `analyst`, which has limited rights, if the VM has that account and you didn't set `[analysis].run_as_root`. It may still become root. The install scripts of a `.deb` always run as root.
+2. **Everything the sample can write to** that YEMU reads afterwards: trace logs, file names, YARA output, `/proc` data and the network capture.
+3. **Rule sources.** A YARA repository that was taken over could send harmful archives or rules.
+4. **Mistakes in your setup**, like a VM attached to a NAT or bridged network.
 
-Out of scope: a malicious local user with access to the host account, and supply-chain compromise of QEMU, libvirt, Python or PyPI dependencies. Keep those updated.
+YEMU doesn't protect against someone who already has access to your account, or against a compromised QEMU, libvirt, Python or PyPI package. Keep those updated.
 
 ## Trust boundaries and data flows
 
@@ -43,51 +37,224 @@ Out of scope: a malicious local user with access to the host account, and supply
 
 ## Mitigations in place
 
-| Risk | Mitigation |
-|---|---|
-| Sample reaches the network | The analysis network is isolated by default: libvirt network with no `<forward>`, or QEMU user-mode with `restrict=on`. NAT is used only while provisioning and furnishing (`yemu vm furnish` starts from the clean snapshot), before any sample exists; the guest's browser visits a fixed list of popular sites then, to give it a history. A failed furnish moves the VM back onto the isolated network and reverts it. A Windows guest that restarts mid-run (`--reboot`, or the sample's doing) comes back on the same restricted network: on WHPX, YEMU starts QEMU again with the run's settings. Every run checks the VM's interfaces and **aborts** if any is internet- or LAN-facing. QEMU's NAT is refused even with `allow_internet`, because it also reaches the host's loopback. On Linux and macOS, QMP and the guest agent listen on unix sockets in a private folder, not on TCP. |
-| Leftovers from an earlier sample | The VM is reverted to `clean-baseline` before every run. **If the revert fails, the analysis aborts before the sample executes.** |
-| Runaway analysis | Hard `[analysis].timeout`. The VM is always powered off in a `finally` block. There are also caps on sample size, stored events and PCAP size. |
-| Command injection through guest data | Guest paths are random per run and `shlex`-quoted. Guest file listings are only accepted if they match `strace.<pid>`, and the eBPF trace is one JSON record per line, each checked field by field. Memory-scan PIDs must be numeric. No guest-supplied string is ever interpolated into a host command. |
-| Host-side parser bugs | The sample (YARA static scan: libyara's PE, ELF and .NET modules; YEMU's static analysis; capa and vivisect, which disassemble it), the strace or eBPF trace archive, the Procmon and Sysmon logs and the packet capture are parsed in a separate worker process (`yemu/core/isolate.py`). It opens its input and output first, then locks itself down before reading any untrusted byte: memory, CPU-time and file-size limits and no child processes; on Linux also no new privileges, no new files or sockets (the open-file limit is set to the lowest free descriptor) and never root (it drops to `nobody`); on Windows a job object and Low integrity, so it can't write to the user's files. Results come back as JSON, never pickle, and YEMU stops the worker at `[analysis].parser_timeout`. The live view (`yemu/core/live.py`) feeds the growing eBPF trace or Sysmon log to one long-lived worker with the same limits and lockdown, one JSON line per chunk; a worker that hangs on a chunk for 30 s is killed and replaced (three times at most), and what it returns is only shown, never stored or scored. A parser bug therefore yields wrong results for that run, not the analyst's machine. |
-| Archive bombs and hostile archives | Zip and 7z samples are listed and unpacked in the same locked-down parser process (pyzipper, py7zr). Only the one file the analyst picks is written, into a file opened before the lockdown, under a random private folder, with a name reduced to safe characters (no folders, so no path traversal), and it stops at 256 MB; the worker's memory limit bounds a decompressor that asks for a huge dictionary. At most 10,000 entries are listed. The file is deleted when the analysis ends. |
-| Network signatures (Suricata) | Suricata parses the run's hostile packets in native code. It is the user's own install, never bundled, and runs like Volatility: started by the parser worker, which limits and lowers itself first (memory and CPU limits, no new privileges, Low integrity on Windows, a network namespace of its own on Linux), with a config YEMU writes for each pass and its log folder the only place it can write. Its `eve.json` is parsed in the locked-down worker; alert fields are kept as plain strings and cut to 300 characters, with at most 1,000 alerts per pass. The decrypted-HTTPS pass reads a capture YEMU writes from the fake internet's log; its fields are cut too. Rules come from ET Open through `suricata-update`, which the user runs; ET Open isn't versioned, so YEMU records the SHA-256 of what was installed. Matches now add to the score (once per run), so traffic or events a sample makes on purpose can only raise its own verdict. |
-| Sigma rules | The run's events are the guest's, so Sigma's queries run over them in the locked-down parser worker, in an in-memory SQLite database. Values are bound as parameters, never written into SQL, and cut to 2,000 characters; at most 200 matches are kept. The queries come from a pinned SigmaHQ release whose SHA-256 is checked before pySigma converts it on the host; names in the zip with `..` or a leading `/` are skipped and nothing from it is written to disk except the converted queries. Matches now add to the score (once per run), so traffic or events a sample makes on purpose can only raise its own verdict. |
-| Process dumps | The guest lists the sample's memory regions and copies them; both are the sample's to shape. The listing is parsed line by line against a strict pattern (numeric PID, hex addresses, four permission characters; anything else is dropped), PIDs and addresses go back into guest commands only as integers, and guest paths are quoted. Copies are pulled with a byte cap (16 MB a region, 64 MB a run), saved under their SHA-256 (no guest-chosen names on the host) and YARA-scanned in the locked-down worker. They are never run. |
-| Malware configurations | Extractors decode attacker-controlled bytes (XOR, TLV settings, base64, AES). They run in the locked-down parser worker on files opened before the lockdown (at most 64 MB each), with bounded loops (128 settings, 50 C2s, 12 AES key candidates); a malformed configuration is dropped, never retried. Every returned value becomes a plain string cut to 300 characters, ports outside 1-65535 are dropped, and only host names and IPv4 addresses that pass a strict pattern join the IOC list. |
-| Memory dumps (Volatility) | The guest's RAM is the sample's to shape, and Volatility parses it. Volatility runs as a separate program started by the same worker, which limits and lowers itself first and passes it on: memory and CPU limits, no new privileges, Low integrity on Windows (it can write only to its own folder, labelled Low), and on Linux a network namespace of its own when unprivileged user namespaces allow it (Linux symbols are fetched before it starts; Windows dumps need Microsoft's symbol server, so there it keeps the network). Unlike the Python parsers it can open files, since it reads the dump and its symbols by path, and on Linux it keeps YEMU's user (don't run YEMU as root). Its output comes back as JSON and is reduced to a summary. The dump is written by QEMU or libvirt, never by the guest, and deleted once read. Symbol files are downloaded only from GitHub (the Abyss-W4tcher index and its release assets), with size limits. |
-| URL analysis | The host fetches the URL, so the site sees the host's address unless `[url].proxy` is set. Every step's address is checked before connecting (all addresses a name resolves to must be public), so a URL or redirect can't reach the host's loopback, LAN or cloud metadata service. IPv6 addresses that embed an IPv4 one (NAT64) are judged by the embedded address. The name lookup itself goes through the host's DNS, even with a proxy. A fetch ends after 15 minutes. The body is capped (`max_mb`), written to its own folder under the data directory with a safe name, never opened or run on the host, and deleted after the run. Pages are parsed with the standard library's HTML parser for links only. |
-| Memory snapshots (fast start) | On KVM the baseline keeps the guest's RAM, taken after the VM was moved to the isolated network and checked, so no run starts from a state that was ever online with the sample. The network comes from QEMU's command line, not from the saved state, so a restored guest still gets `restrict=on`. The disk and RAM are restored together (`-loadvm`) before every run. If QEMU refuses the saved state, the disk is reverted offline and the VM boots instead. The guest clock is set from the host after a restore, so certificates and timestamps are current. |
-| HTTPS decryption | Each run gets a new CA, made on the host and never stored there. Only that run's guest trusts it, and the snapshot revert takes it away again. Its private key goes into the guest (the fake internet signs each server certificate there), so a sample that reads it learns nothing beyond its own run. The certificate for a server name is made only for names that look like DNS names, otherwise for the address. |
-| Hostile screenshots | Frames are drawn on the host by the hypervisor (QEMU's `screendump`; libvirt's PPM, converted to PNG by YEMU, at most 8192×8192). The guest chooses the pixels, never the file's structure, so the PNG decoders in the desktop app and the browser only ever see files YEMU or QEMU wrote. Frame names are checked against a fixed pattern before a report opens them, and a run keeps at most `max_screenshots` + 1. |
-| Host disk filled by the guest | Every file pulled from the guest stops at a byte limit (strace archive, PCAP). Events are capped, and guest command output is bounded by the agent's timeouts. |
-| Tampered monitoring | Samples run unprivileged, so they can't kill the tracer (bpftrace or strace) or edit its logs (the work folder stays root's). On QEMU, the PCAP is written by QEMU on the host side of the NIC. One analysis per VM at a time (an OS file lock), so runs can't revert each other's disk. |
-| Malicious rule archive | GitHub URLs only. The commit is pinned or resolved and recorded. Downloads and individual files are size-capped. Zip-slip paths are rejected. Every rule must compile, with `include` turned off so a rule can't read other files. A set unpacks to at most 256 MB. The new set is staged and swapped in atomically. |
-| Poisoned or leaked threat intelligence | abuse.ch lists are downloaded in bulk and matched locally, so no indicator from an analysis is sent out. Downloads are HTTPS, size-capped and parsed as JSON or CSV data only. A bad list can cause wrong verdicts, not run code. The Auth-Key travels in the download URL (abuse.ch's scheme), so YEMU never logs or shows those URLs. |
-| Hash lookups reveal what you analyse | Off by default. Turned on, only the sample's SHA-256 goes to MalwareBazaar or VirusTotal, never the file; a hash of a targeted sample can still tell its author it was found, so leave them off for sensitive cases. Answers are untrusted: each field is type-checked and cut to 120 characters, and a failed lookup is only a warning. The VirusTotal key is masked when the config is printed. |
-| Tampered updates | App updates are downloaded only when the user confirms, and are verified against the release's `SHA256SUMS.txt`, whose Ed25519 signature must match the release key built into YEMU. The file must also carry the version offered, so an older signed release can't be passed off as an update. The release job installs its signing library by hash, before the step that holds the key, and only that job can write to the repository. Rule updates go through the same pinned, size-capped and zip-slip-safe sync as manual syncs. |
-| Programs planted next to a sample | Windows looks for programs in the current folder first, and `python -m` imports from it. YEMU looks its tools up in absolute PATH folders only (`yemu/core/programs.py`), starts Windows' own tools by their full path, turns the current-folder search off for itself and its child processes, and starts parser workers in an empty private folder. |
-| Hostile text on the command line | On a terminal, control and text-direction characters in anything `yemu` prints are shown as `\x1b` and the like (`yemu/core/terminal.py`), so a file name can't move the cursor, rewrite earlier output or reach the clipboard. Output to a pipe or a file is unchanged. |
-| Guest credentials | Each VM gets a random console password, and SSH password login is off. YEMU only talks to the guest through the agent. |
-| Tampered guest tools | The Windows 11 evaluation ISOs (one per version, from Microsoft's download host), virtio-win, Process Monitor, Sysmon, YARA, the Visual C++ runtime, embeddable Python and the software presets (Firefox, SumatraPDF, 7-Zip, LibreOffice) are pinned to one version and SHA-256, checked after every download and on every cached copy, before they go into a guest. |
-| Forged report content | Reports escape guest strings (the PDF uses ReportLab's `escape`). The GUI renders guest data as plain text, never HTML, and so do its tooltips and message boxes (Qt would otherwise render text that looks like HTML). The Analyze page's live view gets guest events while the run goes on. It shows them as plain-text rows with no links or tooltips, with control and text-direction characters replaced and each value cut to 300 characters. It draws them in batches from a queue, with at most 5,000 rows per table, so a flood of events can't freeze the app. The process graph draws its labels as plain-text graphics items, with control characters removed and each label cut short, and it draws at most 400 nodes. Scoring only counts behaviour attributed to the sample's own process tree. |
+### The network
+
+The analysis network is isolated: a libvirt network without `<forward>`, or QEMU's user-mode network with `restrict=on`. Before every run YEMU checks the VM's interfaces, and **stops** if one can reach your network or the internet. QEMU's NAT is refused even with `allow_internet`, because it can also reach programs on your own computer.
+
+A VM is only online while YEMU builds or furnishes it, which is before any sample is in it. Its browser then visits a fixed list of popular sites to get a history. If furnishing fails, the VM goes back to the isolated network and its snapshot.
+
+When Windows restarts during a run, it comes back on the same isolated network. On WHPX that means YEMU starts QEMU again with the same settings.
+
+On Linux and macOS, YEMU talks to QEMU and the guest agent over unix sockets in a private folder, so there's no open port.
+
+### Clean starts and limits
+
+The VM goes back to `clean-baseline` before every run. **If that fails, the run stops before the sample starts.** Only one analysis can use a VM at a time, so two runs can't revert each other's disk.
+
+A run ends after `[analysis].timeout`, and the VM is always switched off. The size of the sample, the number of stored events and the size of the capture are limited too. Every file copied from the guest stops at a maximum size, so a sample can't fill your disk.
+
+On KVM the snapshot also holds the guest's memory. It's taken after the VM was moved to the isolated network and checked. The network settings come from QEMU's command line and not from the snapshot, so a restored VM still has `restrict=on`. Disk and memory are restored together. If QEMU refuses, the disk is reverted and the VM boots instead. YEMU then sets the guest's clock.
+
+### Commands and file names from the guest
+
+Every run uses random paths in the guest, and all of them are quoted. YEMU only accepts trace files named `strace.<pid>`. eBPF records are JSON lines, and each field is checked. Process IDs have to be numbers. Text from the guest never becomes part of a command on your computer.
+
+### Reading the sample and its logs
+
+This is the riskiest work, so it happens in a separate, locked-down process (`yemu/core/isolate.py`). It handles the YARA scan, static analysis, capa, the traces, the Procmon and Sysmon logs and the packet capture.
+
+The process opens its input and output, then gives up its rights before it reads anything untrusted. It has limits on memory, processor time and file size, and can't start other programs. On Linux it also can't open new files or connections, can't gain rights, and never runs as root. On Windows it runs at Low integrity, so it can't change your files. It answers in JSON and is stopped after `[analysis].parser_timeout`. A bug in a parser can give you wrong results for that run, but it can't take over your computer from there.
+
+The live view uses one such process for the whole run. If it hangs for 30 seconds it's replaced, up to three times. What it returns is shown, but never stored or scored.
+
+### Archives
+
+Zip and 7z files are listed and unpacked in the same kind of process. Only the file you picked is written, into a random private folder, with a cleaned-up name and no folders. It can be 256 MB at most, and memory is limited, so an archive bomb doesn't get far. At most 10,000 entries are listed. The file is deleted when the analysis ends.
+
+### Suricata
+
+Suricata reads hostile packets in native code. You install it yourself, and YEMU runs it with limited memory and processor time, no way to gain rights, Low integrity on Windows, and no network on Linux. It can only write to its log folder.
+
+Its output is read in the locked-down process. Alert fields are treated as text and cut to 300 characters, with at most 1,000 alerts per pass. The pass over decrypted HTTPS reads a capture YEMU makes from the fake internet's log.
+
+The rules come from ET Open, through `suricata-update`. ET Open has no versions, so YEMU writes down the SHA-256 of what was installed. Alerts add to the score, so a sample that triggers them on purpose only makes itself look worse.
+
+### Sigma
+
+The rules come from one fixed SigmaHQ release, and its SHA-256 is checked. Nothing in the zip is written to disk except the converted queries, and names with `..` or a leading `/` are skipped.
+
+The queries run in the locked-down process, in a database that only exists in memory. Values from the sample are never put into the SQL itself. They're cut to 2,000 characters, and at most 200 matches are kept. As with Suricata, a sample can only raise its own score.
+
+### Process dumps
+
+The sample controls its own memory, so the list of memory regions is checked line by line and anything unexpected is dropped. Copies are limited to 16 MB each and 64 MB per run. They're saved under their SHA-256, scanned in the locked-down process and never run.
+
+### Malware configurations
+
+Decoding a configuration means working with bytes the attacker chose. It happens in the locked-down process, on files of at most 64 MB, with fixed limits: 128 settings, 50 servers and 12 possible AES keys. A broken configuration is dropped. Values are treated as text and cut to 300 characters. Ports have to be real ports, and only proper host names and IPv4 addresses join the IOCs.
+
+### Memory dumps
+
+Volatility reads the guest's memory, which the sample also controls. It's started by the locked-down process and has the same limits on memory, processor time and rights. On Windows it can only write to its own folder.
+
+It's less locked down than the other parsers in two ways. It can open files, because it needs the dump and its symbols. And on Windows it keeps the network, because it gets symbols from Microsoft. On Linux it has no network when your system allows unprivileged user namespaces, and the symbols are downloaded before it starts. It runs as your own user there, so don't run YEMU as root.
+
+QEMU or libvirt writes the dump, never the guest, and it's deleted after reading. Linux symbols are only downloaded from GitHub, with a size limit.
+
+### URLs
+
+Your computer fetches the URL, so the site sees your address unless you set `[url].proxy`. The name is looked up with your computer's DNS, even with a proxy.
+
+At every step, all addresses the name leads to must be public. That stops a link or redirect from reaching your computer, your network or a cloud server's metadata service. IPv6 addresses with an IPv4 one inside (NAT64) are judged by the one inside.
+
+A fetch ends after 15 minutes or at `max_mb`. The file gets a safe name in its own folder, is never opened on your computer, and is deleted after the run. Pages are only searched for links.
+
+### HTTPS decryption
+
+Each run gets a new certificate authority. Only that run's guest trusts it, and it's gone after the snapshot is reverted. Its private key is in the guest, so a sample could read it, but it's useless for any other run. Certificates are only made for names that look like DNS names, or else for the address.
+
+### Screenshots
+
+The hypervisor draws the picture on your computer. The guest decides what's in it, but not how the file is built. libvirt's pictures are converted by YEMU and can be 8192×8192 at most. File names are checked before a report opens them, and a run keeps `max_screenshots` plus one.
+
+### Tampering with the recording
+
+Samples run without admin rights, so they can't stop the Linux tracer or change its logs. On the QEMU backend the packet capture is made outside the VM.
+
+### YARA rules
+
+Rules only come from GitHub, from one exact commit that's written down. Files and downloads have a maximum size, and a set can be 256 MB unpacked. Archives can't write outside their folder. Every rule has to compile, and `include` is off so a rule can't read other files. The new set replaces the old one only when everything worked.
+
+### Threat intelligence
+
+The abuse.ch lists are downloaded whole and compared on your computer, so nothing about your analysis is sent out. They're treated as data, with a size limit. A bad list can cause a wrong verdict but can't run code. Your Auth-Key is part of the download address, so YEMU never logs or shows those addresses.
+
+Hash lookups are off by default. When you turn them on, only the sample's SHA-256 goes to MalwareBazaar or VirusTotal, never the file. In a targeted attack even that can tell the author they were found, so leave lookups off for sensitive cases. The answers are checked and cut to 120 characters, and a failed lookup is only a warning. Your VirusTotal key is hidden when you print the config.
+
+### Updates
+
+YEMU downloads an app update only when you say so. The release's `SHA256SUMS.txt` must have a valid Ed25519 signature from the release key built into YEMU, and the file must match it. It must also be the version that was offered, so an older signed release can't be passed off as new.
+
+The release job checks its signing library by hash before the step that has the key. Only that job can write to the repository.
+
+### Programs next to a sample
+
+Windows looks for programs in the current folder first, which may be where your samples are. YEMU only uses programs from your PATH, starts Windows' own tools by their full path, and runs its parsers in an empty private folder (`yemu/core/programs.py`).
+
+### Text in the terminal
+
+On a terminal, `yemu` prints control characters and characters that change the text direction as `\x1b` and the like. A file name can't move the cursor, change earlier output or reach your clipboard. Output to a file or pipe isn't changed.
+
+### Tools and passwords in the guest
+
+Every VM gets a random password, and you can't log in over SSH with it. YEMU only uses the guest agent.
+
+Everything installed in a Windows guest is one fixed version with a known SHA-256: the Windows ISOs, virtio-win, Process Monitor, Sysmon, YARA, the Visual C++ runtime, Python, Firefox, SumatraPDF, 7-Zip and LibreOffice. The hash is checked after every download, and again when a saved copy is used.
+
+### What you see in a report
+
+Text from the guest is always shown as plain text in the app, never as HTML, also in tooltips and message boxes. The PDF escapes it.
+
+The live view removes control characters and cuts each value to 300 characters. It shows at most 5,000 rows per table, so a flood of events can't freeze the app. The graph draws at most 400 nodes. Only what the sample's own processes did is scored.
 
 ## Residual risks (what the analyst must manage)
 
-- **Hypervisor escapes.** QEMU, KVM, WHPX, virtio devices, the slirp user-mode network stack and qemu-guest-agent all have had CVEs. Keep QEMU and the host OS patched. For hostile samples, use a **dedicated analysis machine** that holds no sensitive data.
-- **Host-side parsers.** The parser worker (see above) can still read files the user can read, and on Windows it can still open network connections; a bug exploited there could leak data, but not modify the host or persist. Some parsing stays in YEMU's own process because it's plain Python over text and can't run native code: the in-guest YARA output, the fake internet's JSON log and the report writers (ReportLab). `[analysis].isolate_parsers = false` turns the worker off, for debugging only. Run YEMU as an unprivileged user, never as root or Administrator.
-- **Evasion.** Samples can detect VMs, the tracer (bpftrace or strace in the process list; strace's ptrace where eBPF can't run), or the fake internet (every name resolves to one address, HTTP answers are empty, and HTTPS certificates come from a CA that isn't a public one), and then behave benignly. The fake internet runs as root inside the guest, so a sample that escalates can also forge its log. A `clean` verdict means "nothing observed", not "safe".
-- **Windows guests.** The sample runs with `analyst`'s limited token, and the work folder and Procmon's log are writable only by SYSTEM and Administrators. But `analyst` is an administrator (it has to be, for autologon and the install), so a UAC bypass gives the sample a full token: it can then stop Procmon or Sysmon, which leaves gaps rather than forged events. YEMU checks at the end of the run whether Sysmon is still running and whether an event log was cleared, and reports either as a finding; a sample that stops Procmon only leaves a shorter log. The Sysmon events' XML is parsed in the locked-down worker, and a chunk with a DTD is refused. Defender is turned off in the guest, and the CSV parser on the host reads text the sample can influence (process names, paths, registry data). The fake internet runs as SYSTEM in the guest on Python's embeddable build, so a sample with a full token can stop it or tamper with its log, like on Linux.
-- **Internet runs (opt-in, one run at a time).** With `--internet`, live malware reaches its real servers, and nothing below makes that harmless: it can fetch a next stage, send out what is in the VM, attack sites over allowed web connections, and show its operators that it ran. What limits it runs on the host, outside both VMs. The analysis VM's only network card is a unix-socket cable to a throwaway gateway VM, whose own second card is QEMU's `restrict=on` network: the host connects in, nothing connects out. A gateway taken over by the sample can only ask YEMU for a connection, as the gateway itself does. YEMU parses one short JSON line per request, allows only public IPv4 addresses and checked ports, enforces the limits, and dials only through the Tor or proxy address in the config (never `direct`) or sockets tied to the VPN's network adapter (`IP_UNICAST_IF` on Windows, `SO_BINDTODEVICE` on Linux), which fail instead of taking another route. A VPN is chosen by adapter name, so YEMU refuses network cards and virtual switches, and compares the address the internet sees through it with this computer's own; a proxy's address is compared too, so a proxy that leads out as this computer is refused. DNS answers with private addresses are dropped, and connections are made to the address that was checked. CI runs the attack for real (`tests/e2e/internet.py`): a root shell in the gateway and in the guest, against listeners on the host, and removes a WireGuard tunnel to see that nothing takes the normal way instead (`tests/e2e/vpn.py`). What's left: a QEMU escape, now with two VMs to escape from; a compromised or logging exit, which sees the traffic as any proxy does; an exit that forwards into your own network, which YEMU can't see past; and programs running as you on the host, which can reach the cable and the gateway's loopback port (each run has its own token). If YEMU is killed, nothing answers the gateway any more, so the sample is cut off at once; the gateway switches itself off three minutes later. If the gateway's QEMU stops instead, YEMU cuts the run and stops connecting to its loopback port, which anything on this computer could then take, so the run's token goes to nobody else. A review in December 2026 tried private ranges and every other spelling of an address, IPv6, DNS outside the exit, odd ports and junk from a hostile gateway, a VPN that drops mid-run, a gateway that dies, and the guest connecting to the gateway's own addresses; each attack has a test in `tests/test_internet.py`.
-- **Real-internet relay (Windows, opt-in).** When `[fakenet].relay_proxy` is set and the analyst approves a connection, real traffic from the sample reaches its server. That server sees the proxy's address and may change its behaviour, serve a next stage, or note that the sample was analysed. The guest has no route out: QEMU forwards a host loopback port *into* the guest, and the host is the one that connects outward. The guest only names the address in a header line, and the host checks it against the addresses the analyst approved during that run. It refuses anything that isn't a public address, so a compromised guest can't use the relay to reach the host, the LAN or an address nobody approved. A sample with a full token can still send any data it likes over an approved connection.
-- **Automated interactivity.** Emails, PDFs, Office files and pictures from the sample are taken apart on the host, in the locked-down parser process (attachments and links only: nothing in them is run there). Every limit is fixed: 3 levels of nested email, 20 attachments, 64 MB of them, 20 links, 32 MB inflated per PDF, 8 MB per Office part, 40 megapixels per picture. File names are reduced to characters no shell treats specially, and the worker's answer is checked again before use. Links must be plain `http(s)://` addresses and are only fetched by the guest, through the run's isolated network. During the run, the guest's UAC prompts are switched off for the administrator account, Office runs macros, and SmartScreen is off; all three come back with the snapshot. The clicker runs elevated so it can press an elevated installer's buttons, but what the stages open is started from a separate, unelevated task, so it gets the rights a double-click gives. The clicker never presses a button outside its list, and never in File Explorer, the taskbar, the Start menu, browsers or Procmon. The guest's log of what was clicked and opened can be written by the sample, so it's read as untrusted text, capped and shown, never acted on.
-- **Interactive sessions.** In a session you work inside the VM the sample runs in. Don't type real credentials or open real accounts there: the sample can read what you type and see the screen. Its view of you is the screen only; clipboard sharing and file transfer aren't set up. The screen is drawn by YEMU's own VNC client, which asks only for raw and CopyRect updates and desktop resizes, checks every size, rectangle and length against the screen before using it (8192 pixels a side at most), and drops the guest's clipboard text unread. QEMU's VNC server listens on a unix socket in a 0700 folder on Linux, and on `127.0.0.1` with mutual TLS on Windows (`yemu/core/vnc_tls.py`): each start gets a new certificate authority whose key is discarded, QEMU only accepts the one client certificate it signed, and the files stay in the VM's folder until the VM stops. Other accounts on the computer can't connect; a program running as you can read that folder, and so could. With libvirt the display has no listener: libvirt passes YEMU a connected socket. The scoring trusts the tracer's process tree to tell the sample's processes from yours, so a sample that escalates to root can make its activity look like yours (unscored) or yours like its own.
-- **Guest agent trust.** Output from the guest (strace logs, YARA hits in memory) is produced inside a compromised machine and can be forged by a sample that escalates to root. Treat it as evidence, not proof.
-- **Update trust.** A compromised GitHub account alone can't ship an update, but a stolen release signing key (the `YEMU_SIGNING_KEY` Actions secret) could. Windows binaries aren't Authenticode-signed yet (see the roadmap). The same applies to third-party rule sources such as YARA Forge: a malicious rule can cause false verdicts or slow scans, but it can't execute code on the host.
-- **Mistakes in `allow_internet`.** Setting `[network].allow_internet = true` lets samples run on a libvirt NAT or bridged network, which deliberately exposes live infrastructure to them.
-- **Benchmarks.** `yemu benchmark` runs every file in its manifest without asking, one after another, so only list files you are prepared to detonate. Each file is checked against the SHA-256 in the manifest before it runs, archives are unpacked in the locked-down worker, and the unpacked copy is deleted after its run. The manifest and `results.json` name real samples and the verdicts YEMU gave them; they stay in the data folder unless you move them. Keep the samples themselves in their password-protected archives.
-- **Shared resources.** Don't add shared folders, clipboard sharing, USB passthrough or port forwards to analysis VMs. YEMU doesn't configure any, but manual changes in virt-manager could add them.
+### Hypervisor escapes
+
+QEMU, KVM, WHPX, the virtio devices, QEMU's network code and the guest agent have all had security holes. Keep QEMU and your system updated. For hostile samples, use a **separate computer** without anything sensitive on it.
+
+### Parsers on your computer
+
+The locked-down process can still read the files you can read, and on Windows it can still open connections. A bug there could leak data, but it couldn't change your computer or stay on it.
+
+Some reading happens in YEMU itself, because it's plain Python working on text: the YARA output from the guest, the fake internet's log and the report writers. `[analysis].isolate_parsers = false` turns the separate process off and is only meant for debugging. Never run YEMU as root or Administrator.
+
+### Evasion
+
+A sample can notice the VM, the tracer or the fake internet, and then do nothing. The fake internet is easy to spot: every name leads to the same address, pages are empty, and the HTTPS certificates don't come from a public authority. It runs as root in the guest, so a sample that becomes root can change its log.
+
+`clean` means YEMU saw nothing. It doesn't mean the file is safe.
+
+### Windows guests
+
+The sample runs with limited rights, and only SYSTEM and administrators can write to the work folder and Procmon's log. But `analyst` is an administrator, since Windows needs that to sign in by itself. If the sample gets around UAC, it has full rights and can stop Procmon or Sysmon. That leaves gaps in the record.
+
+At the end YEMU checks whether Sysmon still runs and whether an event log was cleared, and reports either. A sample that only stops Procmon leaves a shorter log and nothing else.
+
+Defender is off in the guest. The fake internet runs as SYSTEM, so a sample with full rights can stop it or change its log. Text like process names, paths and registry data comes from the sample, and the logs are read in the locked-down process. Sysmon events that contain a DTD are refused.
+
+### Runs with the real internet
+
+This is off unless you ask for it, for one run at a time. With `--internet`, live malware reaches its real servers. It can download its next stage, send out what's in the VM, attack sites over allowed web connections, and show the people behind it that it ran. YEMU makes that harder. It can't make it safe.
+
+**The gateway.** The analysis VM has one network card, connected to a second, throwaway VM. That VM can't connect out either, because its other card is on QEMU's `restrict=on` network. All it can do is ask YEMU for a connection. A sample that takes it over can do no more than that.
+
+**The connection.** YEMU reads one short line per request. It allows only public IPv4 addresses and checked ports, applies the limits, and connects through your Tor, proxy or VPN. A `direct` exit is refused. VPN connections are tied to the VPN's network adapter, so they fail when it drops and don't take another way. Network cards and virtual switches are refused as a VPN. For a VPN or proxy, YEMU compares the address the internet sees with your own and refuses it if they're the same. DNS answers with private addresses are dropped, and YEMU connects to the address it checked.
+
+**If something stops.** If YEMU is killed, the sample is cut off at once, and the gateway switches itself off three minutes later. If the gateway's QEMU stops, YEMU cuts the run and stops using its port, because another program could take that port over. The run's token is never sent there.
+
+**How it's tested.** CI attacks this for real, with a root shell in the gateway and in the guest (`tests/e2e/internet.py`), and by removing a WireGuard tunnel in the middle of a run (`tests/e2e/vpn.py`). A review in December 2026 tried private addresses in every spelling, IPv6, DNS outside the exit, odd ports, junk from a hostile gateway, a VPN that drops, a gateway that dies, and connections to the gateway itself. Each of these has a test in `tests/test_internet.py`.
+
+**What's left:**
+
+- An escape from QEMU, now with two VMs to escape from.
+- A Tor exit, proxy or VPN that logs or changes the traffic.
+- An exit that leads into your own network, which YEMU can't see.
+- Programs that run as you on this computer. They can reach the cable between the VMs and the gateway's port, although each run has its own token.
+
+### The real-internet relay
+
+This is for Windows guests, and also off by default. If you set `[fakenet].relay_proxy` and approve a connection, real traffic from the sample reaches its server. The server sees the proxy's address. It may act differently, send a next stage or notice that the sample was analyzed.
+
+The guest itself still has no way out. Your computer makes the connection, and only to public addresses you approved in that run, so a hostile guest can't use it to reach anything else. Over an approved connection, a sample with full rights can send whatever it likes.
+
+### Automated interactivity
+
+Emails, PDFs, Office files and pictures are taken apart on your computer, in the locked-down process. Only links and attachments are taken out, and nothing is run there. The limits are fixed:
+
+| What | Limit |
+|---|---|
+| Emails inside emails | 3 levels |
+| Attachments | 20, 64 MB in all |
+| Links | 20 |
+| Unpacked data per PDF | 32 MB |
+| Each part of an Office file | 8 MB |
+| Each picture | 40 megapixels |
+
+File names keep only safe characters. Links have to start with `http://` or `https://`, and only the guest opens them, on the isolated network.
+
+During the run, UAC prompts are off for the administrator account, Office runs macros and SmartScreen is off. All three come back with the snapshot. The part that clicks runs with full rights so it can press an installer's buttons, but files are opened separately, with the rights a double-click gives. It only presses buttons on its list, and never in File Explorer, the taskbar, the Start menu, browsers or Procmon. The sample can change the guest's log of what was clicked, so YEMU shows it but never acts on it.
+
+### Interactive sessions
+
+You're working in the same VM as the sample. It can read what you type and see the screen, so don't enter real passwords or open real accounts. There's no shared clipboard or file transfer.
+
+The screen comes from YEMU's own small VNC client. It checks every size against the screen, up to 8192 pixels a side, and ignores clipboard text from the guest. On Linux, QEMU's VNC server is on a unix socket in a folder only you can open. On Windows it's on `127.0.0.1` and needs a certificate that's made each time the VM starts. Other accounts on the computer can't connect. A program running as you could, because it can read those files. With libvirt there's no server at all, and YEMU gets the connection directly.
+
+YEMU relies on the process tree to tell the sample's processes from yours. A sample that becomes root can make its work look like yours, which isn't scored, or yours look like its own.
+
+### The guest agent
+
+Everything the guest reports comes from a computer the sample may control. If the sample became root, it could have faked it. Treat it as evidence and not as proof.
+
+### Trust in updates
+
+Someone who takes over the GitHub account can't ship an update with that alone. Someone who steals the release key (the `YEMU_SIGNING_KEY` secret) can. The Windows files aren't code-signed yet, see the roadmap.
+
+The same goes for rule sources like YARA Forge. A bad rule can cause wrong verdicts or slow scans, but it can't run code on your computer.
+
+### Allowing the internet by mistake
+
+`[network].allow_internet = true` lets samples run on a libvirt NAT or bridged network. They can then attack real systems.
+
+### Benchmarks
+
+`yemu benchmark` runs every file on its list without asking, so only list files you're ready to run. Each one is checked against its SHA-256 first, unpacked in the locked-down process and deleted afterwards. The list and `results.json` name real samples and their verdicts. They stay in your data folder unless you move them. Keep the samples in their password-protected archives.
+
+### Shared resources
+
+Don't add shared folders, a shared clipboard, USB devices or port forwards to an analysis VM. YEMU never does, but you could by accident in virt-manager.
 
 ## Responsible use
 
-YEMU is for analysing malware you are authorised to handle: your own incident response, research samples, or CTF material. Don't use it to develop, test or tune malware against detection. Follow your organisation's handling policy and the laws that apply to you. Keep samples in password-protected archives outside the analysis environment.
+Use YEMU for malware you're allowed to handle, such as your own incidents, research samples or CTF files. Don't use it to build malware or to test whether malware gets past detection. Follow your organisation's rules and the law where you live, and keep samples in password-protected archives outside the analysis VM.
