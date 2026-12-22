@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Real-internet runs, reviewed by trying to break their rules. Two fixes:
+  - If the gateway VM stops mid-run, the internet is cut, and YEMU stops connecting to the gateway's port on this computer. Before, it kept connecting and would have handed the run's token to whatever took the port next.
+  - A proxy exit is checked like a VPN: if the internet sees this computer's own address through it (a proxy on this computer with no way out of its own), the run doesn't start.
+- New tests for each attack tried: every spelling of a private address, IPv6, DNS outside the exit, odd ports and junk from a hostile gateway, a gateway that dies, and a proxy that doesn't hide this computer. `tests/e2e/internet.py` (a real Ubuntu VM on QEMU/WHPX) and `tests/e2e/vpn.py` (WireGuard, as root) pass.
+
 ## 0.9.72 (2026-12-22)
 
 - A warning before a Windows VM's 90-day evaluation runs out: `yemu doctor`, `yemu vm list` and the VMs page say so when fewer than 14 days are left, and once it has ended (Windows then shuts itself down every hour). YEMU now records when it builds each VM, and whether from the evaluation; VMs built before count from the day their folder was made.
