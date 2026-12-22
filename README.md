@@ -538,7 +538,7 @@ A sample that connects to a hard-coded address skips DNS, so the fake internet n
 
 With the real internet, the VM stays isolated. The fake internet in the guest passes that one connection to YEMU on the host through a port QEMU forwards *into* the guest, and YEMU makes the outgoing connection through your proxy. YEMU connects only to addresses and ports you approved during that run, and only public ones, never the host or your LAN. Use a proxy or VPN you're happy for the sample's server to see, because that server will see its address. Every relayed connection is in the report, with the bytes sent each way.
 
-The evaluation expires after 90 days. Rebuild the VM then, or install from your own licensed ISO with `--iso`.
+The evaluation expires after 90 days, counted from the install: reverting to the snapshot doesn't reset it. Once it has run out, Windows shuts itself down every hour. YEMU remembers when it built each VM and warns in `yemu doctor`, `yemu vm list` and the VMs page when fewer than 14 days are left. Rebuild the VM then, or install from your own licensed ISO with `--iso` (YEMU doesn't warn about those). A VM built before 0.9.72 counts from the day its folder was made (QEMU backend; on Linux only where the file system keeps that date).
 
 Other VM commands: `yemu vm list`, `yemu vm start <name> [--console]`, `yemu vm stop <name>` and `yemu vm delete <name> --yes`. On the qemu backend `--console` starts the VM in a window of QEMU's own. For a VM that's already running without one, use **Console** on the app's VMs page, which draws the screen itself; on Linux hosts `--console` also opens a VNC viewer on the VM's unix socket if one is installed.
 

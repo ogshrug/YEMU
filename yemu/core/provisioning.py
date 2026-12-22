@@ -13,7 +13,7 @@ import os
 import zipfile
 
 from yemu import paths
-from yemu.core import lived_in, sysmon
+from yemu.core import lived_in, sysmon, vm_records
 from yemu.core.vm_backend import POWERSHELL, PROVISION_NETWORK, VM_NAME_RULE, GuestCommandError, VMSpec, valid_vm_name
 from yemu.core.vm_catalog import ANALYST, CATALOG, DONE_MARKER
 from yemu.core.vm_provisioner import VMProvisioner
@@ -218,6 +218,7 @@ async def provision_vm(
     spec.disk_path = disk
     if not await backend.define_vm(spec):
         raise ProvisioningError("Failed to define VM.")
+    vm_records.record(vm_name, evaluation=windows and not windows_iso)  # the evaluation counts from the install
     report("VM defined.", 0.45)
 
     if windows:

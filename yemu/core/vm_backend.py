@@ -110,6 +110,10 @@ class VMBackend(ABC):
         """'linux' or 'windows': which analysis pipeline the VM's guest needs."""
         return "linux"
 
+    def created(self, vm_name):
+        """The day the VM was made, where the backend can tell (see vm_records), else None."""
+        return None
+
     @abstractmethod
     async def verify_environment(self, vm_name):
         """Return (ok: bool, message: str)."""

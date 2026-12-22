@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLineEdit,
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from yemu.core import vm_records
 from yemu.core.provisioning import provision_vm
 from yemu.core.vm_backend import VM_NAME_RULE, valid_vm_name
 from yemu.core.vm_catalog import CATALOG
@@ -267,6 +269,16 @@ class VMsPage(QWidget):
         bl.addWidget(self.banner_text, 1)
         root.addWidget(self.banner)
 
+        # Windows evaluations about to run out (vm_records)
+        self.expiry = QFrame()
+        self.expiry.setObjectName("WarnBanner")
+        el = QVBoxLayout(self.expiry)
+        el.setContentsMargins(16, 12, 16, 12)
+        self.expiry_text = label("", wrap=True)
+        el.addWidget(self.expiry_text)
+        self.expiry.hide()
+        root.addWidget(self.expiry)
+
         bar = QHBoxLayout()
         self.create_btn = button("Create VM", "plus", "Primary")
         self.start_btn = button("Start", "play")
@@ -365,7 +377,8 @@ class VMsPage(QWidget):
             rows = []
             for vm in sorted(vms):
                 snaps = await asyncio.to_thread(b.list_snapshots, vm)
-                rows.append((vm, await b.vm_state(vm), snaps))
+                warning = await asyncio.to_thread(vm_records.evaluation_warning, b, vm)
+                rows.append((vm, await b.vm_state(vm), snaps, warning))
             return rows
 
         self.ctx.bridge.call(collect(), self._populate, lambda e: self.ctx.log(f"Could not list VMs: {e}", "WARN"))
@@ -374,7 +387,10 @@ class VMsPage(QWidget):
         selected = self._selected()
         colors = theme.colors(self.ctx.config["ui"]["theme"])
         self.model.removeRows(0, self.model.rowCount())
-        for name, state, snaps in rows:
+        warnings = [w for *_, w in rows if w]
+        self.expiry_text.setText("\n".join(warnings))
+        self.expiry.setVisible(bool(warnings))
+        for name, state, snaps, _ in rows:
             st = QStandardItem(state)
             st.setForeground(QColor(colors[STATE_COLORS.get(state, "muted")]))
             self.model.appendRow(
