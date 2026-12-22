@@ -83,7 +83,7 @@ def _strace(args):
     import zlib  # noqa: F401
 
     from yemu.core.behaviour_monitor import BehaviourMonitor  # noqa: F401
-    from yemu.core.orchestrator import _parse_strace_logs, _read_strace_archive
+    from yemu.core.stages.tracing import _parse_strace_logs, _read_strace_archive
 
     f = open(args["archive"], "rb")  # noqa: SIM115  (closed by run)
 
@@ -104,7 +104,7 @@ def _ebpf(args):
 
     from yemu.core.behaviour_monitor import BehaviourMonitor  # noqa: F401
     from yemu.core.ebpf_trace import to_strace
-    from yemu.core.orchestrator import _parse_strace_logs, _read_trace_archive
+    from yemu.core.stages.tracing import _parse_strace_logs, _read_trace_archive
 
     f = open(args["archive"], "rb")  # noqa: SIM115  (closed by run)
 

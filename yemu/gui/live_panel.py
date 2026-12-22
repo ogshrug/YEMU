@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from yemu.core import heuristics
-from yemu.core.orchestrator import fake_ips
+from yemu.core.stages.common import fake_ips
 from yemu.core.threat_scorer import ThreatScorer, rule_scores
 from yemu.gui.widgets import label
 

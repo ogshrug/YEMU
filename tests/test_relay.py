@@ -4,8 +4,9 @@ import importlib.util
 import pytest
 
 from yemu.core import relay as relay_module
-from yemu.core.orchestrator import FAKENET_SCRIPT, Orchestrator
+from yemu.core.orchestrator import Orchestrator
 from yemu.core.relay import Relay, proxy_problem, relayable
+from yemu.core.stages.common import FAKENET_SCRIPT
 
 
 def _fakenet():

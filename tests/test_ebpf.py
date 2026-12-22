@@ -7,7 +7,8 @@ import pytest
 
 from yemu import config as yemu_config
 from yemu.core import ebpf_trace
-from yemu.core.orchestrator import EBPF_CHECK, _parse_strace_logs, _read_trace_archive
+from yemu.core.stages.common import EBPF_CHECK
+from yemu.core.stages.tracing import _parse_strace_logs, _read_trace_archive
 
 
 def rec(kind, pid, ns, nr=0, n1=0, n2=0, n3=0, text="", tid=None):

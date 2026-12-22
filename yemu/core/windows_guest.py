@@ -227,7 +227,7 @@ class WindowsGuest:
 
     # ------------------------------------------------------------------ stages
     async def inject(self):
-        from yemu.core.orchestrator import AnalysisAborted
+        from yemu.core.stages.common import AnalysisAborted
 
         run, w = self.run, q(self.run.workdir)
         # SYSTEM and Administrators own the folder; the sample (a limited token) can read itself, not the log
@@ -236,7 +236,7 @@ class WindowsGuest:
             f"icacls {w} /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "
             "'*S-1-5-32-545:(OI)(CI)RX' | Out-Null"
         )
-        from yemu.core.orchestrator import check_guest_space
+        from yemu.core.stages.common import check_guest_space
 
         free = (await self.ps(f"(Get-Item {w}).PSDrive.Free")).strip()
         check_guest_space(run, int(free) if free.isdigit() else None)

@@ -181,7 +181,7 @@ def test_strace_archive_only_yields_plain_strace_logs(tmp_path):
     import io
     import tarfile
 
-    from yemu.core.orchestrator import _read_strace_archive
+    from yemu.core.stages.tracing import _read_strace_archive
 
     path = tmp_path / "s.tgz"
     with tarfile.open(path, "w:gz") as tar:
@@ -285,7 +285,8 @@ async def test_parsers_run_in_a_locked_down_worker(db, tmp_path, monkeypatch):
 
 def test_no_size_limit_by_default_but_the_guest_must_have_room(tmp_path):
     from yemu import config as yemu_config
-    from yemu.core.orchestrator import AnalysisAborted, _Run, check_guest_space
+    from yemu.core.orchestrator import _Run
+    from yemu.core.stages.common import AnalysisAborted, check_guest_space
 
     assert yemu_config.load()["analysis"]["max_sample_mb"] == 0  # 0: no limit
     run = _Run(_sample(tmp_path, b"x"), "vm", "clean-baseline", False, False)
