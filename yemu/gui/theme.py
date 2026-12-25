@@ -369,6 +369,7 @@ def stylesheet(c):
     QPushButton#Primary:hover {{ background: {c['accent_hover']}; border-color: {c['accent_hover']}; }}
     QPushButton#Primary:focus {{ border-color: {c['text']}; }}
     QPushButton#Primary:disabled {{ background: {c['border']}; border-color: {c['border']}; color: {c['muted']}; }}
+    QPushButton#Toggle:checked {{ background: {c['accent']}; color: {c['accent_text']}; border-color: {c['accent']}; }}
     QPushButton#Danger {{ color: {c['danger']}; }}
     QPushButton#Finish, QPushButton#Kill {{ color: {c['on_fill']}; font-weight: 600; }}
     QPushButton#Finish {{ background: {c['orange']}; border: 1px solid {c['orange']}; }}

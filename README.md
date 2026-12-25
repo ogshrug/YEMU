@@ -731,6 +731,8 @@ The app looks and works the same on Windows and Linux.
 
 Drag a file onto the drop zone, or click it to browse. If it's a zip or 7z, you pick the file inside to run ([Archives](#archives)). You can also paste a link and press **Fetch** ([Analyze a URL](#analyzing-a-url)).
 
+Samples can be up to 1 GB. For a bigger one, press **Freesize** and then pick the file: the limit is skipped until you press it again. To change the limit itself, use **Largest sample** in Settings. On the command line it's `yemu analyze --freesize`.
+
 Then choose the VM and how long the sample may run. Turn on PCAP if you want the network traffic saved, or an [interactive session](#interactive-sessions) if you want to use the VM yourself.
 
 During the run you see which step YEMU is on. Two buttons end it early:
@@ -993,7 +995,7 @@ Zip files with WinZip AES encryption work, which is what MalwareBazaar uses. So 
 
 ##### What happens to the file
 
-Only the file you chose is unpacked, and only when the analysis starts. This happens in the same locked-down process that reads every sample. The file goes in a private folder under `<data>/unpacked/`, can be up to 256 MB, and is deleted when the analysis ends. Its name is cleaned up, but the extension stays because Windows needs it.
+Only the file you chose is unpacked, and only when the analysis starts. This happens in the same locked-down process that reads every sample. The file goes in a private folder under `<data>/unpacked/`, can be as big as `max_sample_mb` allows (1 GB by default), and is deleted when the analysis ends. Its name is cleaned up, but the extension stays because Windows needs it.
 
 The report says which archive the sample came from, with the archive's SHA-256.
 
@@ -1268,7 +1270,7 @@ You can change these limits under `[analysis]`:
 | Setting | Default | What it does |
 |---|---|---|
 | `timeout` | 900 s | The analysis stops and the VM is switched off |
-| `max_sample_mb` | 0 (no limit) | Bigger samples are refused. Without a limit, YEMU still checks that the VM has room for the sample plus 512 MB. A big sample doesn't count against `parser_memory_mb`, because YARA doesn't load it all into memory |
+| `max_sample_mb` | 1024 | Bigger samples are refused. You can change it in Settings (**Largest sample**), and 0 means no limit. **Freesize** on the Analyze page (or `--freesize`) skips it. YEMU always checks that the VM has room for the sample plus 512 MB. A big sample doesn't count against `parser_memory_mb`, because YARA doesn't load it all into memory |
 | `max_events` | 20000 | How many events are stored per analysis |
 | `max_pcap_mb` | 200 | Bigger captures aren't copied to your computer |
 

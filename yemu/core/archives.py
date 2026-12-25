@@ -20,7 +20,7 @@ from yemu import paths
 ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06")  # a file, or an empty archive
 SEVENZIP_MAGIC = b"7z\xbc\xaf\x27\x1c"
 DEFAULT_PASSWORDS = ["infected", "malware", "virus"]
-MAX_UNPACKED_MB = 256  # one file taken out of an archive (the worker's file-size limit on Linux)
+DISK_RESERVE_MB = 2048  # left free on this computer's disk when a file is unpacked with no size limit
 MAX_MEMBERS = 10000
 PROBE_BYTES = 1 << 16  # a password is right when this much of a file decrypts and decompresses
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._+()\- ]")
@@ -125,6 +125,14 @@ def list_members(path, config=None, password=None):
         raise ArchiveError(str(e).removeprefix("archive_list: ")) from None
 
 
+def max_unpacked(config):
+    """The most bytes one file may unpack to: [analysis].max_sample_mb, or what the disk has room for without it."""
+    limit = int((config or {}).get("analysis", {}).get("max_sample_mb", 1024))
+    if limit:
+        return limit << 20
+    return max(1 << 20, shutil.disk_usage(paths.data_dir()).free - (DISK_RESERVE_MB << 20))
+
+
 def extract(path, member, password=None, config=None):
     """Take one file out of the archive into a new private folder; returns its path. Raises ArchiveError."""
     archive_kind = kind(path)
@@ -141,7 +149,7 @@ def extract(path, member, password=None, config=None):
         "member": member,
         "password": password,
         "output": str(target),
-        "max_bytes": MAX_UNPACKED_MB << 20,
+        "max_bytes": max_unpacked(config),
     }
     try:
         _parse("archive_extract", args, config)

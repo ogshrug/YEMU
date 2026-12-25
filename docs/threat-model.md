@@ -69,7 +69,7 @@ The live view uses one such process for the whole run. If it hangs for 30 second
 
 ### Archives
 
-Zip and 7z files are listed and unpacked in the same kind of process. Only the file you picked is written, into a random private folder, with a cleaned-up name and no folders. It can be 256 MB at most, and memory is limited, so an archive bomb doesn't get far. At most 10,000 entries are listed. The file is deleted when the analysis ends.
+Zip and 7z files are listed and unpacked in the same kind of process. Only the file you picked is written, into a random private folder, with a cleaned-up name and no folders. It can be as big as the sample limit allows (1 GB by default), and memory is limited, so an archive bomb doesn't get far. With no limit, or with **Freesize** on, unpacking stops when 2 GB of disk space is left. At most 10,000 entries are listed. The file is deleted when the analysis ends.
 
 ### Suricata
 

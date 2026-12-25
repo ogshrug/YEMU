@@ -7,6 +7,9 @@
   - A browser using its own profile no longer counts as stealing browser data, and neither does Edge when a sample opens a web page.
   - Windows' own `WalletService.dll` isn't a wallet, and Winsock's list of programs isn't an autostart.
   - A folder named on a command line no longer counts as a downloaded file that was run.
+- Samples over 1 GB are refused by default (there was no limit). Change it in Settings under **Largest sample**, where 0 means no limit. A limit you already set stays as it is.
+- **Freesize**, a button on the Analyze page (`yemu analyze --freesize`), takes a sample of any size until you press it again.
+- A file inside a zip or 7z can be as big as any other sample. It was limited to 256 MB.
 - New scored behaviour, +45: a sample that keeps starting copies of itself, as packed malware does to unpack.
 
 ## 0.9.77 (2026-12-25)

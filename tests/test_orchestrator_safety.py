@@ -288,7 +288,7 @@ def test_no_size_limit_by_default_but_the_guest_must_have_room(tmp_path):
     from yemu.core.orchestrator import _Run
     from yemu.core.stages.common import AnalysisAborted, check_guest_space
 
-    assert yemu_config.load()["analysis"]["max_sample_mb"] == 0  # 0: no limit
+    assert yemu_config.load()["analysis"]["max_sample_mb"] == 1024
     run = _Run(_sample(tmp_path, b"x"), "vm", "clean-baseline", False, False)
     run.size = 3 << 30
     check_guest_space(run, None)  # the guest didn't say: go ahead (the copy itself fails if it can't fit)

@@ -158,6 +158,8 @@ def cmd_analyze(args, cfg):
         return 2
     if args.reboot:
         cfg["analysis"]["reboot"] = True
+    if args.freesize:
+        cfg["analysis"]["max_sample_mb"] = 0
     # more than one at a time: the runs past the first use clones of the VM
     cfg["analysis"]["parallel"] = max(cfg["analysis"]["parallel"], args.jobs)
     backend = create_backend(args.backend or cfg["vm"]["backend"], ui_callback=callback, config=cfg)
@@ -1031,6 +1033,7 @@ def build_parser():
     p.add_argument("--member", help="the file to run from a zip or 7z sample (needed when it holds several)")
     p.add_argument("--password", help="the archive's password (tried before [analysis].archive_passwords)")
     p.add_argument("--no-unpack", action="store_true", help="run a zip or 7z sample as it is, without unpacking it")
+    p.add_argument("--freesize", action="store_true", help="take a sample of any size (skips max_sample_mb)")
     p.set_defaults(func=cmd_analyze)
 
     p = sub.add_parser("reports", help="list recent analyses")

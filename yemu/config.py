@@ -119,7 +119,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "screenshot_interval": 5,  # seconds between screenshots of the guest's screen while it runs; 0: none
         "max_screenshots": 30,  # per analysis; one more is taken when the sample exits
         "parallel": 1,  # analyses of one VM at a time; past the first, each runs on a throwaway clone (QEMU)
-        "max_sample_mb": 0,  # refuse larger samples; 0: no limit (the VM's free space is still checked)
+        "max_sample_mb": 1024,  # refuse larger samples; 0: no limit (the VM's free space is still checked)
         "max_events": 20000,  # behaviour events stored per analysis (the rest are counted, not stored)
         "max_pcap_mb": 200,  # captures larger than this are not copied back to the host
         # the sample, guest logs and captures are parsed in a separate locked-down process (yemu/core/isolate.py)
@@ -319,7 +319,7 @@ screenshot_interval = 5     # seconds between screenshots of the guest while the
 max_screenshots = 30        # per analysis, plus one when the sample exits
 parallel = 1                # analyses of one VM at a time; past the first, each runs on a throwaway
                             # clone of its snapshot (QEMU backend; each clone needs the VM's RAM)
-max_sample_mb = 0           # refuse larger samples; 0 = no limit (YEMU still checks the VM has room)
+max_sample_mb = 1024        # refuse larger samples; 0 = no limit (YEMU still checks the VM has room)
 max_events = 20000
 max_pcap_mb = 200
 isolate_parsers = true      # parse the sample, guest logs and captures in a locked-down process
