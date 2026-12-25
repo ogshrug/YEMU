@@ -39,11 +39,17 @@ async def _connect(host, port, timeout):
     return await asyncio.wait_for(asyncio.open_connection(host, port, limit=STREAM_LIMIT), timeout)
 
 
+RETRY_PAUSE = 3  # seconds between two tries to reach a silent agent
+
+
 class GuestAgent:
-    def __init__(self, host, port, timeout=10):
+    def __init__(self, host, port, timeout=10, tries=1):
+        """tries: how often to try reaching the agent; a busy guest can go quiet for a minute. Only the first
+        contact is repeated, never a command."""
         self.host = host
         self.port = port
         self.timeout = timeout
+        self.tries = tries
         self._reader: asyncio.StreamReader | None = None
         self._entry: dict = {}
         self._writer: asyncio.StreamWriter | None = None
@@ -74,10 +80,18 @@ class GuestAgent:
                     return self
                 except _BROKEN:  # QEMU restarted or dropped it: connect again below
                     self._drop()
-            self._reader, self._writer = await _connect(self.host, self.port, self.timeout)
-            entry["rw"] = (self._reader, self._writer)
-            await self._sync()
-            return self
+            for left in reversed(range(self.tries)):
+                try:
+                    self._reader, self._writer = await _connect(self.host, self.port, self.timeout)
+                    entry["rw"] = (self._reader, self._writer)
+                    await self._sync()
+                    return self
+                except (*_BROKEN, asyncio.TimeoutError):
+                    self._drop()
+                    if not left:
+                        raise
+                    await asyncio.sleep(RETRY_PAUSE)
+            raise AgentError("not connected")
         except BaseException:
             self._drop()
             entry["lock"].release()
