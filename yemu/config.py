@@ -54,7 +54,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "allow_internet": False,  # run samples on a VM whose network can reach out (never QEMU's NAT)
         "fake_internet": True,  # answer the sample's DNS and TCP in the guest, and log what it asked for
     },
-    "fakenet": {  # what the fake internet answers ([network].fake_internet turns it on); Linux guests
+    "fakenet": {  # what the fake internet answers ([network].fake_internet turns it on)
         "answer_ip": "203.0.113.1",  # every name without an override resolves here (TEST-NET-3)
         "unknown_names": "fake",  # fake: resolve to answer_ip | nxdomain: only overridden names resolve
         "dns_ttl": 60,
@@ -228,7 +228,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "sigma": {
         # SigmaHQ's community rules over the run's events (yemu/core/sigma.py); `yemu update sigma` fetches them
-        "enabled": True,  # runs when the rules have been fetched; matches are shown, not scored
+        "enabled": True,  # runs when the rules have been fetched; scored by [scoring].sigma_match
     },
     "rules": {
         # every source is synced into its own set and loaded; entries are
@@ -272,7 +272,7 @@ name = "malware-analysis"
 allow_internet = false      # true: run samples on a libvirt NAT network (QEMU NAT is always refused)
 fake_internet = true        # answer DNS/TCP in the guest with a fake internet and log the requests
 
-[fakenet]                   # what the fake internet answers (Linux guests); the app's Fake internet page edits it
+[fakenet]                   # what the fake internet answers ; the app's Fake internet page edits it
 answer_ip = "203.0.113.1"   # names without an override resolve here
 unknown_names = "fake"      # fake | nxdomain (only overridden names resolve)
 dns_ttl = 60
@@ -415,7 +415,7 @@ memory_mb = 3072
 
 [sigma]
 # SigmaHQ's community rules over the run's events; `yemu update sigma` fetches and converts them
-enabled = true              # matches are shown, not scored
+enabled = true              # scored by [scoring].sigma_match
 
 [rules]
 max_download_mb = 100       # per source

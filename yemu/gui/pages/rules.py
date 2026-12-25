@@ -264,6 +264,7 @@ class RulesPage(QWidget):
         self.file_label.setText(path.name + ("  (read-only)" if ro else ""))
         self._set_editable(not ro)
         self.validate_btn.setEnabled(True)
+        self.status.setStyleSheet("")  # a validation result's colour
         self.status.setText(str(path))
 
     def _set_editable(self, editable):

@@ -3,7 +3,7 @@ import zipfile
 
 import pytest
 
-from yemu.core import isolate, sigma
+from yemu.core import isolate, procmon, sigma
 
 pytest.importorskip("sigma.backends.sqlite")
 
@@ -183,3 +183,19 @@ async def test_a_mock_run_shows_the_matches(tmp_path):
     ]
     html = to_html(report)
     assert "Sigma rules" in html and "&lt;b&gt;Every process" in html and "<b>Every" not in html
+
+
+def test_registry_values_reach_the_rules_as_sysmon_writes_them():
+    rows = [
+        '"Time of Day","Process Name","PID","Operation","Path","Result","Detail"\n',
+        r'"1:00:00.0 PM","s.exe","5","Process Start","","SUCCESS","Parent PID: 1, Command line: C:\t\s.exe"' + "\n",
+        r'"1:00:01.0 PM","s.exe","5","RegSetValue","HKLM\SOFTWARE\A","SUCCESS","Type: REG_DWORD, Length: 4, Data: 1"'
+        + "\n",
+        r'"1:00:02.0 PM","s.exe","5","RegSetValue","HKCU\Run\B","SUCCESS","Type: REG_SZ, Length: 8, Data: b.exe"'
+        + "\n",
+        r'"1:00:03.0 PM","s.exe","5","RegSetValue","HKCU\C","SUCCESS","Type: REG_BINARY, Length: 2, Data: 31 01"'
+        + "\n",
+    ]
+    found = sigma.tables(procmon.parse_procmon_csv(rows, r"C:\t\s.exe"), windows=True)
+    assert [r["Details"] for r in found["windows", "registry_set"]] == ["DWORD (0x00000001)", "b.exe", "Binary Data"]
+    assert found["windows", "registry_event"][0]["Details"] == "DWORD (0x00000001)"

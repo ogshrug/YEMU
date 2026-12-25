@@ -76,11 +76,11 @@ def build(events):
             me = process(e.get("pid"), name, cmdline)
             edge(process(e.get("ppid")), me, "spawn")
             if me:
-                path = e.get("dest") or e["path"] if action == "rename" else e["path"]
+                path = e["path"]
                 dropped.add(path)
                 edge(me, node(f"f:{path}", "file", path.replace("\\", "/").rsplit("/", 1)[-1] or path, path), "drop")
         elif kind == "network" and action in CONNECTS:
-            where = e.get("dst_ip") or e.get("domain")
+            where = e.get("dst_ip")
             me = process(e.get("pid"), name, cmdline) if where and not _local(where) else None
             edge(process(e.get("ppid")), me, "spawn")
             if me:

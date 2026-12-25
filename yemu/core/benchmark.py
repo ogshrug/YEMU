@@ -20,7 +20,6 @@ listed SHA-256, so a wrong or swapped file is reported, not scored. Manifests an
 out of the repository: the default output folder is <data>/benchmark/<manifest name>.
 """
 
-import hashlib
 import json
 import os
 import statistics
@@ -137,18 +136,10 @@ def find_file(entry, samples_dir):
     return None
 
 
-def _sha256(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        while chunk := f.read(1 << 20):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _prepare(entry, found, cfg):
     """(path to run, origin, unpacked path or None). Raises archives.ArchiveError or ValueError."""
     if not archives.wants_unpack(found):
-        if (got := _sha256(found)) != entry["sha256"]:
+        if (got := archives.sha256_file(found)) != entry["sha256"]:
             raise ValueError(f"SHA-256 mismatch: the file is {got}")
         return found, None, None
     listing = archives.list_members(found, cfg, entry["password"])
@@ -156,7 +147,7 @@ def _prepare(entry, found, cfg):
         raise archives.ArchiveError("none of the passwords opened it; set password in the manifest")
     member = archives.pick(listing, entry["member"])
     path = archives.extract(found, member, listing["password"], cfg)
-    if (got := _sha256(path)) != entry["sha256"]:
+    if (got := archives.sha256_file(path)) != entry["sha256"]:
         archives.discard(path)
         raise ValueError(f"SHA-256 mismatch: {member} is {got}")
     return str(path), archives.origin(found, member, listing), path

@@ -9,6 +9,29 @@
 - Two behaviours of malware the first benchmark missed are now scored, +45 each: running an AutoIt script the sample brought along (DarkGate), and contacting both Telegram and Steam, where stealers such as Vidar keep their server's address. No benign file in the benchmark did either.
 - Dependabot no longer edits the release builds' locked requirements, which it can't do without dropping most of them.
 
+The rest comes from reading through the whole app for code that did nothing, didn't work or was slow.
+
+Fixed:
+
+- Sigma: 73 of the 100 rules about registry values could never match, because the value a program wrote never reached them. "Disable Windows Defender Functionalities Via Registry Keys" is one of them.
+- PDF reports listed DNS and web requests as "Connect to unknown:unknown", and called alerts that count toward the score unscored.
+- On Windows guests, the files a sample changed were labelled as seen by strace. Process Monitor saw them.
+- Searching inside analyses now finds a renamed file by its old name too.
+- YARA rules page: the red or green of a validation result stayed when you opened another file.
+
+Faster:
+
+- Windows runs no longer wait 30 seconds for Process Monitor to report that it started, and make fewer trips into the guest.
+- The list of a Windows guest's files, made before and after each run, is made about three times as fast.
+- Process Monitor's log is read 1.5 to 1.9 times faster, and TLSH is worked out about twice as fast, while the VM runs.
+- Suricata, Sigma and the threat lists are checked while capa is still working.
+- YEMU notices sooner that a VM has started or stopped, and the `yemu` command starts faster.
+
+Removed:
+
+- The one-page PDF written to the reports folder after every run. Its list of indicators was always empty. **Export PDF** and `yemu export --format pdf` make the full report. The JSON file is still written.
+- The second copy of that JSON, in the database (`report_json` in `yemu report`), and unused functions, styles and images across the app.
+
 ## 0.9.76 (2026-12-22)
 
 - The README, threat model, roadmap and other documents are rewritten in plainer words.

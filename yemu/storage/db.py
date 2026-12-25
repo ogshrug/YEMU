@@ -194,7 +194,6 @@ class Database:
         threat_score=None,
         verdict=None,
         yara_matches=None,
-        report_json=None,
         status=None,
         error=None,
         scoring=None,
@@ -207,7 +206,6 @@ class Database:
                 "threat_score": threat_score,
                 "verdict": verdict,
                 "yara_matches": json.dumps(yara_matches) if yara_matches is not None else None,
-                "report_json": json.dumps(report_json) if report_json is not None else None,
                 "status": status,
                 "error": str(error)[:2000] if error is not None else None,
                 "scoring": json.dumps(scoring) if scoring is not None else None,
@@ -239,9 +237,6 @@ class Database:
         except Exception:
             await self.conn.rollback()
             raise
-
-    async def add_event(self, analysis_id, event_type, timestamp, severity, details):
-        await self.add_events(analysis_id, [(event_type, timestamp, severity, details)])
 
     async def add_events(self, analysis_id, rows):
         """Bulk insert [(event_type, timestamp, severity, details), ...] in one transaction."""

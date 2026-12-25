@@ -191,23 +191,7 @@ class YaraRuleSync:
             return None
         return os.path.join(*parts)
 
-    def _remove_other_managed_sets(self):
-        """Drop rule sets from earlier syncs of *other* sources; hand-written rules are never touched."""
-        removed = []
-        for entry in Path(self.rules_dir).iterdir():
-            if (
-                entry.is_dir()
-                and not entry.name.startswith(".")
-                and entry.name != self.set_name
-                and (entry / MANIFEST).is_file()
-            ):
-                shutil.rmtree(entry, ignore_errors=True)
-                removed.append(entry.name)
-        if removed:
-            self.logger.info(f"Removed previously synced rule sets: {', '.join(removed)}")
-        return removed
-
-    def sync(self, progress_callback=None, replace_other_sets=True):
+    def sync(self, progress_callback=None):
         """
         Synchronize YARA rules from the remote source.
         progress_callback: function(current, total, filename)
@@ -275,8 +259,6 @@ class YaraRuleSync:
                 os.replace(self.target_dir, old)
             os.replace(staging, self.target_dir)
             shutil.rmtree(old, ignore_errors=True)
-            if replace_other_sets:
-                manifest["replaced_sets"] = self._remove_other_managed_sets()
             self.logger.info(f"Sync complete at {version}: {synced} rule files, {len(skipped)} skipped.")
             return manifest
         except Exception:
@@ -351,7 +333,7 @@ def sync_sources(rules_cfg, rules_dir=None, progress_callback=None):
         if progress_callback:
             progress = functools.partial(_prefixed_progress, progress_callback, sync.set_name)
         try:
-            result["synced"].append(sync.sync(progress_callback=progress, replace_other_sets=False))
+            result["synced"].append(sync.sync(progress_callback=progress))
         except Exception as e:  # recorded and reported by the caller; one bad source must not block the rest
             logger.warning(f"Rule sync failed for {sync.set_name}: {e}")
             result["failed"].append({"set_name": sync.set_name, "error": str(e)})

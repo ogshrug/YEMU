@@ -390,6 +390,7 @@ class StageTracker(QWidget):
         super().__init__(parent)
         self.stages = stages
         self.rows = {}
+        self.states: dict[str, str] = {}
         lay = QGridLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setHorizontalSpacing(16)
@@ -423,11 +424,10 @@ class StageTracker(QWidget):
             if state == "active"
             else (f"color: {c['muted']};" if state in ("pending", "skipped") else "")
         )
-        self.states = getattr(self, "states", {})
         self.states[key] = state
 
     def state(self, key):
-        return getattr(self, "states", {}).get(key)
+        return self.states.get(key)
 
 
 class LogView(QPlainTextEdit):

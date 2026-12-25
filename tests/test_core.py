@@ -47,7 +47,7 @@ def test_yara_engine():
 
 def test_pcap_iocs(tmp_path):
     scapy_all = pytest.importorskip("scapy.all")
-    from yemu.core.network_capture import NetworkCapture
+    from yemu.core.isolate import run_inline
 
     pcap = tmp_path / "c.pcap"
     ip = scapy_all.IP(src="10.0.2.15", dst="203.0.113.7")
@@ -58,7 +58,10 @@ def test_pcap_iocs(tmp_path):
             ip / scapy_all.UDP(dport=53) / scapy_all.DNS(rd=1, qd=scapy_all.DNSQR(qname="evil.example")),
         ],
     )
-    assert sorted(NetworkCapture().analyze_pcap(str(pcap))) == [("domain", "evil.example"), ("ip", "203.0.113.7")]
+    assert sorted(map(tuple, run_inline("pcap", {"path": str(pcap)}))) == [
+        ("domain", "evil.example"),
+        ("ip", "203.0.113.7"),
+    ]
 
 
 import sys

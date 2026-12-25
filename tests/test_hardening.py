@@ -277,7 +277,7 @@ def test_delete_removes_one_analysis_and_its_files():
             one = await db.create_analysis(sample, datetime.now())
             two = await db.create_analysis(sample, datetime.now())
             for i in (one, two):
-                await db.add_event(i, "file", 0, "INFO", {"path": "/x"})
+                await db.add_events(i, [("file", 0, "INFO", {"path": "/x"})])
                 await db.set_features(i, [("domain", "x.example")])
             with pytest.raises(removal.RemovalError):
                 await removal.delete_analysis(db, one)  # still running

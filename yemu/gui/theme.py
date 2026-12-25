@@ -114,7 +114,6 @@ _ICONS = {
     "download": '<path d="M12 4v12M7 11l5 5 5-5"/><path d="M5 20h14"/>',
     "back": '<path d="M15 5l-7 7 7 7"/>',
     "folder": '<path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
-    "shield": '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
     "search": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
     "external": '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     "copy": '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
@@ -332,7 +331,7 @@ def stylesheet(c):
     * {{ font-family: "Inter", "Segoe UI", "Cantarell", "Noto Sans", "Ubuntu", "Helvetica Neue", Arial, sans-serif; font-size: 13px; }}
     QMainWindow, QWidget#Page, QDialog {{ background: {c['bg']}; color: {c['text']}; }}
     QWidget {{ color: {c['text']}; }}
-    QLabel#Muted, QLabel[muted="true"] {{ color: {c['muted']}; }}
+    QLabel#Muted {{ color: {c['muted']}; }}
     QLabel[mono="true"] {{ font-family: {MONO}; font-size: 12px; }}
     QLabel#PageTitle {{ font-size: 22px; font-weight: 600; letter-spacing: -0.3px; }}
     QLabel#PageSubtitle {{ color: {c['muted']}; font-size: 13px; }}
@@ -342,7 +341,6 @@ def stylesheet(c):
     QLabel#StatLabel {{ color: {c['muted']}; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }}
 
     QFrame#Card {{ background: {c['surface']}; border: 1px solid {c['border']}; border-radius: {r}px; }}
-    QFrame#Banner {{ background: {c['accent_soft']}; border-left: 3px solid {c['accent_line']}; border-radius: {r}px; }}
     QFrame#WarnBanner {{ background: {rgba(c['warn'], 0.10)}; border: 1px solid {rgba(c['warn'], 0.40)};
         border-left: 3px solid {c['warn']}; border-radius: {r}px; }}
     QFrame#DropZone {{ border: 2px dashed {rgba(c['muted'], 0.45)}; border-radius: {r}px; background: transparent; }}

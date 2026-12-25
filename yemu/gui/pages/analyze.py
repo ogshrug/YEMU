@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 import os
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -119,14 +118,6 @@ STAGES = [
     ("report", "Save report", ("Saving report",)),
     ("cleanup", "Power off VM", ("Cleaning up VM",)),
 ]
-
-
-def sha256_of(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 class AnalyzePage(QWidget):
@@ -487,7 +478,7 @@ class AnalyzePage(QWidget):
             self._open_archive(path)
         self.file_meta.setText(f"{human_size(size)}  ·  sha256: computing...")
         self.ctx.bridge.call_sync(
-            sha256_of,
+            archives.sha256_file,
             path,
             on_result=lambda h: self._set_hash(path, size, h),
             on_error=lambda e: self._hash_failed(path, size, e),

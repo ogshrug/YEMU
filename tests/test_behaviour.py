@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from yemu.core import heuristics
@@ -223,3 +225,9 @@ def test_going_from_telegram_to_steam_is_looking_for_a_server():
     for alone in ("t.me", "steamcommunity.com", "nott.me", "steamcommunity.com.example.net"):
         assert heuristics.analyse([], names={alone, "example.com"})["behaviour_chains"] == 0
     assert heuristics.analyse([], names={"nott.me", "steamcommunity.com"})["behaviour_chains"] == 0
+
+
+def test_files_changed_on_windows_are_procmons():
+    event = {"action": "write", "path": r"C:\Users\u\a.exe", "process_name": "s.exe", "pid": "5"}
+    rows = [{"event_type": "file", "details": json.dumps(event)}]
+    assert build_report({}, rows)["changed_files"][0]["source"] == "procmon"

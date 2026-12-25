@@ -1,6 +1,7 @@
 """Scoring: similar samples, threat intel, lookups, capa, and the final score and verdict."""
 
 import asyncio
+import json
 import os
 from typing import Any
 
@@ -95,6 +96,17 @@ class Findings(Stage):
             findings["reasons"].append({"kind": "intel", "text": text})
             self._notify_ui(f"Online hash lookup: {text}", "WARN")
 
+    async def _add_tlsh(self, run):
+        """The sample's similarity hash, for the report and for finding similar samples."""
+        try:
+            fuzzy = await run.tlsh_task
+        except (OSError, ValueError) as e:
+            self._notify_ui(f"Could not compute the TLSH: {e}", "WARN")
+            return
+        if fuzzy:
+            run.static_info["tlsh"] = fuzzy
+            await self.db.set_tlsh(run.sha256, fuzzy)
+
     async def _add_capa(self, run, findings):
         """capa's result for the report; not scored (ordinary programs have many of the same capabilities)."""
         if run.capa_task is None:
@@ -127,6 +139,7 @@ class Findings(Stage):
                 # requests don't say who made them: in an interactive session it may have been the analyst
                 names=() if any(e.get("manual") for e in run.events) else heuristics.contacted(run.fakenet_rows or []),
             )
+            await self._add_tlsh(run)
             static_info.add_findings(findings, run.static_info)
             online.add_findings(findings, run)
             if run.origin:
@@ -140,7 +153,6 @@ class Findings(Stage):
                     )
             if run.screens:
                 findings["screenshots"] = run.screens
-            await self._add_capa(run, findings)
             await self._add_memory(run, findings)
             if run.dumps.get("regions"):
                 findings["process_dumps"] = run.dumps["regions"]
@@ -161,6 +173,7 @@ class Findings(Stage):
                 self.config["sigma"], run.events, run.windows, run.fakenet_rows, self._parse, self._notify_ui
             ):
                 findings["sigma"] = found
+            await self._add_capa(run, findings)  # last of the slow ones: capa is still running while they do
             findings["reasons"] += signature_reasons(findings)
             if run.interaction and (
                 run.interaction.steps or run.interaction.plan["files"] or run.interaction.plan["links"]
@@ -198,12 +211,8 @@ class Findings(Stage):
                 "findings": findings.get("reasons", []),
                 "events_dropped": run.dropped_events,
             }
-            await self.db.update_analysis(run.analysis_id, report_json=report)
-            from yemu.storage.report_store import ReportStore
-
-            store = ReportStore()
-            store.save_json(run.analysis_id, report)
-            store.generate_pdf(run.analysis_id, report)
+            path = paths.reports_dir() / f"report_{run.analysis_id}.json"
+            path.write_text(json.dumps(report, indent=4), encoding="utf-8")
             self._notify_ui("Report saved successfully.", "INFO")
         except Exception as e:
             self._notify_ui(f"Failed to save report: {e}", "WARN")

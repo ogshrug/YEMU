@@ -332,16 +332,15 @@ class WindowsGuest:
 
     async def start_procmon(self, backing):
         procmon = q(PROCMON)
-        # /WaitForIdle can hang for good on some installs, so it gets 30 s; what matters is the driver being loaded
+        # not /WaitForIdle: it hangs on most installs. Capturing means the driver is loaded and the log is there
         capturing = await self.ps(
             # numeric addresses: the fake ones are the guest's own, which Procmon would show as its computer name
             "$k = 'HKCU:\\Software\\Sysinternals\\Process Monitor'; New-Item $k -Force | Out-Null; "
             "New-ItemProperty $k -Name ResolveAddresses -Value 0 -PropertyType DWord -Force | Out-Null; "
             f"Start-Process {procmon} -ArgumentList '/AcceptEula','/Quiet','/Minimized','/BackingFile',"
-            f"{q(backing)}; $w = Start-Process {procmon} -ArgumentList '/WaitForIdle' -PassThru; "
-            "if (-not $w.WaitForExit(30000)) { Stop-Process -Id $w.Id -Force }; "
-            "for ($n = 0; $n -lt 20 -and -not (fltmc filters | Select-String PROCMON); $n++) { Start-Sleep 1 }; "
-            "[bool](fltmc filters | Select-String PROCMON)",
+            f"{q(backing)}; $on = $false; for ($n = 0; $n -lt 120 -and -not $on; $n++) {{ "
+            f"Start-Sleep -Milliseconds 250; $on = (Test-Path {q(backing)}) -and "
+            "[bool](fltmc filters | Select-String PROCMON) }; $on",
             timeout=120,
         )
         if capturing.strip() != "True":

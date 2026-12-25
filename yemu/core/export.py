@@ -16,7 +16,7 @@ from pathlib import Path
 
 from yemu import __version__
 from yemu.core import attack, screenshots
-from yemu.core.report_model import static_rows
+from yemu.core.report_model import SIGMA_SCORED, SURICATA_SCORED, static_rows
 
 # STIX 2.1 namespace for deterministic SCO ids (section 2.9 of the spec)
 STIX_SCO_NAMESPACE = uuid.UUID("00abedb4-aa42-466c-9c01-fed23315a9b7")
@@ -533,7 +533,7 @@ def to_html(report):
         parts.append("</div><h2>Network signatures (Suricata)</h2><div class='card'>")
         rules = found.get("rules") or {}
         parts.append(
-            f"<p class='muted'>{rules.get('rules', 0):,} rules ({_e(rules.get('source', '?'))}). Shown, not scored. "
+            f"<p class='muted'>{rules.get('rules', 0):,} rules ({_e(rules.get('source', '?'))}). {SURICATA_SCORED} "
             "HTTPS is encrypted in the capture; the fake internet's decrypted requests are checked separately.</p>"
         )
         for key, title in (("alerts", "In the capture"), ("decrypted_alerts", "In decrypted HTTPS")):
@@ -553,7 +553,7 @@ def to_html(report):
         parts.append("</div><h2>Sigma rules</h2><div class='card'>")
         parts.append(
             f"<p class='muted'>{len(found.get('matches') or [])} of {rules.get('rules', 0):,} SigmaHQ rules "
-            f"({_e(rules.get('release', '?'))}, Detection Rule License 1.1) matched. Shown, not scored.</p>"
+            f"({_e(rules.get('release', '?'))}, Detection Rule License 1.1) matched. {SIGMA_SCORED}</p>"
         )
         parts.append(
             _table(

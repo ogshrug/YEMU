@@ -1,8 +1,8 @@
 import hashlib
 
 import pytest
+import requests
 
-from yemu.core import vm_provisioner
 from yemu.core.vm_provisioner import DownloadError, VMProvisioner
 
 URL = "https://example.invalid/tool.zip"
@@ -38,7 +38,7 @@ def served(monkeypatch, tmp_path):
         gets.append(url)
         return Response(body[0])
 
-    monkeypatch.setattr(vm_provisioner.requests, "get", get)
+    monkeypatch.setattr(requests, "get", get)
     monkeypatch.setitem(VMProvisioner.PINNED, URL, hashlib.sha256(GOOD).hexdigest())
     return VMProvisioner(tmp_path), body, gets
 
@@ -105,7 +105,7 @@ def test_download_windows_checks_the_pin_and_names_the_version(monkeypatch, tmp_
         gets.append(url)
         return Response(GOOD)
 
-    monkeypatch.setattr(vm_provisioner.requests, "get", get)
+    monkeypatch.setattr(requests, "get", get)
     good = WindowsIso("https://example.invalid/new.iso", hashlib.sha256(GOOD).hexdigest(), len(GOOD))
     bad = WindowsIso("https://example.invalid/old.iso", "0" * 64, len(GOOD))
     monkeypatch.setattr(VMProvisioner, "WINDOWS_ISOS", {"27H2": good, "26H2": bad})

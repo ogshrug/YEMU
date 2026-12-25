@@ -4,6 +4,7 @@ shared by the GUI, the CLI and the PDF export.
 """
 
 import json
+import re
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -91,7 +92,14 @@ def describe_event(event_type, det):
     return json.dumps(det)[:200]
 
 
+# what the report's Sigma and Suricata sections say about the score
+SIGMA_SCORED = "A rule rated high or critical adds to the score, once."
+SURICATA_SCORED = "A severity 1 alert adds to the score, once, unless it is one of ET's INFO, POLICY or HUNTING rules."
+
 CHANGING = {"write", "rename", "delete", "mkdir", "chmod", "link"}
+
+
+WINDOWS_PATH = re.compile(r"[A-Za-z]:\\|\\\\")
 
 
 def _changed_files(parsed):
@@ -101,8 +109,11 @@ def _changed_files(parsed):
         if e["type"] != "file" or det.get("result"):
             continue
         action = det.get("action")
-        source = det.get("source") if det.get("source") in ("fsdiff", "diskdiff") else "strace"
-        if (source == "strace" and action not in CHANGING) or (source, det.get("path")) in seen:
+        source = det.get("source")
+        traced = source not in ("fsdiff", "diskdiff")
+        if traced:
+            source = "procmon" if WINDOWS_PATH.match(det.get("path", "")) else "strace"
+        if (traced and action not in CHANGING) or (source, det.get("path")) in seen:
             continue
         seen.add((source, det.get("path")))
         out.append({"path": det.get("path", ""), "action": action, "process": e["process"], "source": source})

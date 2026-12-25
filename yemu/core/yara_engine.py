@@ -1,4 +1,3 @@
-import asyncio
 import hashlib
 import logging
 import os
@@ -187,35 +186,6 @@ class YaraEngine:
         except Exception as e:
             self.logger.error(f"Error scanning file {filepath}: {e}")
         return results
-
-    async def scan_file_async(self, filepath):
-        return await asyncio.to_thread(self.scan_file, filepath)
-
-    def scan_memory(self, dump_path):
-        results: list[dict] = []
-        if not self.rules:
-            self.logger.error("No YARA rules loaded for scan_memory")
-            return results
-        try:
-            self.logger.info(f"Scanning memory: {dump_path}")
-            matches = self.rules.match(dump_path)
-            results = [self._format_match(m) for m in matches]
-        except Exception as e:
-            self.logger.error(f"Error scanning memory dump {dump_path}: {e}")
-        return results
-
-    def compile_to_file(self, filepath):
-        """Saves the compiled rules to a binary file for use with YARA CLI."""
-        if not self.rules:
-            self.logger.error("No rules to save")
-            return False
-        try:
-            self.rules.save(filepath)
-            self.logger.info(f"Compiled YARA rules saved to {filepath}")
-            return True
-        except Exception as e:
-            self.logger.error(f"Failed to save compiled rules: {e}")
-            return False
 
     HEADER = re.compile(r'^(\w+)\s+(?:\[(.*?)\]\s+)?(\S+)$')
     # yara 4.x prints numeric meta as `score =25` (a space before the =), strings as `description="..."`

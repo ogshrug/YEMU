@@ -29,7 +29,7 @@ logging.getLogger("scapy").setLevel(logging.ERROR)
 from yemu import config as yemu_config  # noqa: E402
 from yemu import paths  # noqa: E402
 from yemu.core.orchestrator import Orchestrator  # noqa: E402
-from yemu.core.vm_manager import MockBackend  # noqa: E402
+from yemu.core.vm_manager import MockVMManager  # noqa: E402
 from yemu.core.yara_engine import YaraEngine  # noqa: E402
 from yemu.storage.db import Database  # noqa: E402
 
@@ -74,7 +74,7 @@ def write_pcap(path):
     wrpcap(path, packets)
 
 
-class BenchBackend(MockBackend):
+class BenchBackend(MockVMManager):
     MOCK_STRACE = {f"strace.{1000 + n}": strace_lines(n) for n in range(STRACE_LOGS)}
     PCAP_PATH = ""
 

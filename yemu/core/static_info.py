@@ -10,6 +10,8 @@ import math
 import re
 import struct
 
+from yemu.core.tlsh_hash import histogram
+
 MAX_SECTIONS = 96
 MAX_LIBRARIES = 128
 MAX_FUNCTIONS = 4096
@@ -258,11 +260,8 @@ def _packer_signs(data, info):
 def _entropy(chunk):
     if not chunk:
         return 0.0
-    counts = [0] * 256
-    for value in bytes(chunk):
-        counts[value] += 1
     total = len(chunk)
-    return round(abs(sum(c / total * math.log2(c / total) for c in counts if c)), 2)  # abs: no -0.0
+    return round(abs(sum(c / total * math.log2(c / total) for c in histogram(bytes(chunk)) if c)), 2)  # abs: no -0.0
 
 
 def _cstr(data, offset, limit=256):

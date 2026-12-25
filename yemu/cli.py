@@ -592,7 +592,7 @@ def cmd_sync_rules(args, cfg):
         if source is None:
             return _sync_all_rules(cfg)
         sync = syncs_from_config({**cfg["rules"], "sources": [source]})[0]
-        manifest = sync.sync(progress_callback=_progress, replace_other_sets=False)
+        manifest = sync.sync(progress_callback=_progress)
         print(file=sys.stderr)
         _print_synced(manifest)
         if sync.set_name not in {s.set_name for s in syncs_from_config(cfg["rules"])}:

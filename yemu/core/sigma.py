@@ -128,6 +128,17 @@ def _v(value):
     return None if value in (None, "") else str(value)[:MAX_VALUE]
 
 
+def _registry_value(event):
+    """A registry event's value the way Sysmon writes it, which the rules expect: Procmon has numbers in decimal and
+    binary data as bytes."""
+    data, kind = event.get("data", ""), event.get("reg_type")
+    if kind == "REG_DWORD" and data.isdecimal():
+        return f"DWORD (0x{int(data):08x})"
+    if kind == "REG_QWORD" and data.isdecimal():
+        return f"QWORD (0x{int(data) >> 32:08x}-0x{int(data) & 0xFFFFFFFF:08x})"
+    return "Binary Data" if kind == "REG_BINARY" else data
+
+
 def tables(events, windows, fakenet=()):
     """{(product, category): [row dicts with Sigma's field names]} for a run's behaviour events."""
     product = "windows" if windows else "linux"
@@ -154,24 +165,23 @@ def tables(events, windows, fakenet=()):
             add("process_creation", {
                 "Image": images[pid][0], "CommandLine": e.get("cmdline"), "ParentImage": parent[0],
                 "ParentCommandLine": parent[1], "ProcessId": pid, "ParentProcessId": e.get("ppid"),
-                "OriginalFileName": None, "User": e.get("user"), "CurrentDirectory": e.get("cwd"),
             })  # fmt: skip
         elif kind == "file" and action in ("write", "create", "created", "rename") and e.get("path"):
             if action == "write" and windows and not e.get("created"):
                 continue  # Sysmon's FileCreate: new files, not every write
-            add("file_event", {"TargetFilename": e.get("dest") or e["path"], "Image": image, "ProcessId": pid})
+            add("file_event", {"TargetFilename": e["path"], "Image": image, "ProcessId": pid})
         elif kind == "registry" and action in ("set", "create", "delete") and windows:
-            row = {"TargetObject": e.get("path"), "Details": e.get("detail") or e.get("value"), "Image": image}
+            row = {"TargetObject": e.get("path"), "Details": _registry_value(e), "Image": image}
             category = {"set": "registry_set", "create": "registry_add", "delete": "registry_delete"}[action]
             add(category, {**row, "EventType": {"set": "SetValue", "create": "CreateKey"}.get(action, "DeleteKey")})
             add("registry_event", row)
         elif kind == "network" and action == "connect" and e.get("dst_ip"):
             add("network_connection", {
                 "DestinationIp": e.get("dst_ip"), "DestinationPort": e.get("dst_port"), "Image": image,
-                "Initiated": "true", "Protocol": "tcp", "DestinationHostname": e.get("domain"),
+                "Initiated": "true", "Protocol": e.get("proto", "tcp"),
             })  # fmt: skip
         elif kind == "network" and action == "dns" and windows:
-            add("dns_query", {"QueryName": e.get("query") or e.get("domain"), "Image": image})
+            add("dns_query", {"QueryName": e.get("query"), "Image": image})
         elif kind == "module" and action == "load":
             add("image_load", {"ImageLoaded": e.get("path"), "Image": image, "Signed": "false"})
         elif kind == "process" and action in ("access", "inject"):

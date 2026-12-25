@@ -407,7 +407,7 @@ def test_analyze_page_rejects_bad_samples_visibly(gui, tmp_path, monkeypatch, pr
         def locked(path):
             raise PermissionError(13, "Permission denied", path)
 
-        monkeypatch.setattr(analyze, "sha256_of", locked)
+        monkeypatch.setattr(analyze.archives, "sha256_file", locked)
         page.set_sample(str(sample))
         assert pump(app, lambda: "unreadable" in page.file_meta.text())
         expected = "sha256: unreadable ("

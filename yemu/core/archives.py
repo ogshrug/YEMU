@@ -8,6 +8,7 @@ written, under a random folder in the data directory, with a sanitised name and 
 when the analysis ends.
 """
 
+import hashlib
 import os
 import re
 import secrets
@@ -67,20 +68,15 @@ def pick(listing, member=None):
 
 def origin(path, member, listing):
     """What the report shows about where the sample came from."""
-    import hashlib
+    return {"archive": os.path.basename(path), "sha256": sha256_file(path), "member": member, "kind": listing["kind"]}
 
+
+def sha256_file(path):
+    digest = hashlib.sha256()
     with open(path, "rb") as f:
-        sha256 = hashlib.file_digest(f, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else _sha256(f)
-    return {"archive": os.path.basename(path), "sha256": sha256, "member": member, "kind": listing["kind"]}
-
-
-def _sha256(f):
-    import hashlib
-
-    h = hashlib.sha256()
-    while chunk := f.read(1 << 20):
-        h.update(chunk)
-    return h.hexdigest()
+        while chunk := f.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def safe_name(member):

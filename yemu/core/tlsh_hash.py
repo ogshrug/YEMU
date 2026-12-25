@@ -8,6 +8,7 @@ when installed, since this pure-Python version takes about a second per MB.
 """
 
 from bisect import bisect_left
+from collections import Counter
 
 try:
     import tlsh as _native
@@ -50,14 +51,10 @@ TOP = (
     2384496256, 2622945920, 2885240448, 3173764736, 3491141248, 3840255616, 4224281216
 )  # fmt: skip
 
-_TABLES: dict[int, bytes] = {}
-
-
-def _pair(salt):
-    """V[V[salt ^ a] ^ b] for every byte pair (a, b): two of the three Pearson steps in one lookup."""
-    if salt not in _TABLES:
-        _TABLES[salt] = bytes(V[V[salt ^ a] ^ b] for a in range(256) for b in range(256))
-    return _TABLES[salt]
+BLOCK = 1 << 20
+# the triplets of each 5-byte window: a salt, then which two earlier bytes go with the newest (1 is the one before it)
+TRIPLETS = ((49, 1, 2), (12, 1, 3), (178, 2, 3), (166, 2, 4), (84, 1, 4), (230, 3, 4))
+_SALTED = {salt: bytes(V[salt ^ i] for i in range(256)) for salt in (1, *(t[0] for t in TRIPLETS))}
 
 
 def _diff_table():
@@ -71,25 +68,39 @@ def _diff_table():
 _BYTE_DIFF: list[list[int]] = []
 
 
+def histogram(data):
+    """How often each byte value occurs. Counted as byte pairs, which takes half as long as byte by byte."""
+    counts = [0] * 256
+    even = len(data) & ~1
+    for pair, n in Counter(memoryview(data)[:even].cast("H")).items():
+        counts[pair & 0xFF] += n
+        counts[pair >> 8] += n
+    if even != len(data):
+        counts[data[-1]] += 1
+    return counts
+
+
 def _pure(data):
     if len(data) < MIN_BYTES:
         return None
-    t1, t49, t12, t178, t166, t84, t230 = (_pair(s) for s in (1, 49, 12, 178, 166, 84, 230))
-    v = V
-    b = [0] * 256
-    checksum = 0
-    a4, a3, a2, a1 = data[0], data[1], data[2], data[3]
-    for c in memoryview(data)[4:]:  # c is the newest byte of the 5-byte window, a1 the one before it, ...
-        c8 = c << 8
-        checksum = v[t1[c8 | a1] ^ checksum]
-        b[v[t49[c8 | a1] ^ a2]] += 1
-        b[v[t12[c8 | a1] ^ a3]] += 1
-        b[v[t178[c8 | a2] ^ a3]] += 1
-        b[v[t166[c8 | a2] ^ a4]] += 1
-        b[v[t84[c8 | a1] ^ a4]] += 1
-        b[v[t230[c8 | a3] ^ a4]] += 1
-        a4, a3, a2, a1 = a3, a2, a1, c
-    buckets = b[:128]
+    buckets, checksum = [0] * 128, 0
+    # whole blocks at a time: bytes.translate() is Pearson's table lookup and XOR of two big integers is XOR of their
+    # bytes, both in C, where a loop over the bytes takes several times as long
+    for start in range(4, len(data), BLOCK):
+        end = min(start + BLOCK, len(data))
+        size = end - start
+        newest = data[start:end]
+        earlier = [0] + [int.from_bytes(data[start - n : end - n], "little") for n in (1, 2, 3, 4)]
+
+        def step(block, n, size=size, earlier=earlier):  # V[block ^ the bytes n earlier]
+            return (int.from_bytes(block, "little") ^ earlier[n]).to_bytes(size, "little").translate(V)
+
+        for x in step(newest.translate(_SALTED[1]), 1):
+            checksum = V[x ^ checksum]
+        for salt, first, second in TRIPLETS:
+            counts = histogram(step(step(newest.translate(_SALTED[salt]), first), second))
+            for i in range(128):
+                buckets[i] += counts[i]
     ordered = sorted(buckets)
     q1, q2, q3 = ordered[31], ordered[63], ordered[95]
     if q3 == 0 or sum(1 for x in buckets if x) <= 64:  # too little variety to say anything

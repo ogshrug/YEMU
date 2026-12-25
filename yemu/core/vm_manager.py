@@ -847,8 +847,3 @@ packer_match [packer] /proc/5678/mem
             with open(local_path, "w", encoding="utf-8") as f:
                 f.write(self.MOCK_DISK_DIFF)
         return True
-
-
-# Names used by the backend registry
-LibvirtBackend = VMManager
-MockBackend = MockVMManager
