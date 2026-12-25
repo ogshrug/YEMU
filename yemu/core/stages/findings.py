@@ -106,7 +106,9 @@ class Findings(Stage):
         except Exception as e:
             self._notify_ui(f"capa failed: {e}", "WARN")
             return
-        if result:
+        if result and result.get("error"):
+            findings["capa_error"] = result["error"]
+        elif result:
             findings["capa"] = {**result, "techniques": capa_scan.techniques(result)}
 
     async def _score_and_save(self, run, status):

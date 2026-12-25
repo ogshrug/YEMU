@@ -652,7 +652,7 @@ class ReportPage(QWidget):
         )
         self._fill_findings(r)
         self._fill_static(r["static"])
-        self._fill_capa(r["capa"])
+        self._fill_capa(r["capa"], r["capa_error"])
         self._fill_attack(r["attack"])
         self._fill_memory(r["memory"])
         self._fill_dumps(r["process_dumps"])
@@ -1027,8 +1027,11 @@ class ReportPage(QWidget):
             self.interaction_tree.addTopLevelItem(top)
             top.setExpanded(True)
 
-    def _fill_capa(self, capa):
+    def _fill_capa(self, capa, error=""):
         self.capa_tree.clear()
+        if error:
+            self.capa_tree.addTopLevelItem(QTreeWidgetItem([f"capa didn't finish, so nothing is listed: {error}"]))
+            return
         if not capa:
             self.capa_tree.addTopLevelItem(QTreeWidgetItem(["No capa results (only PE and ELF files are analysed)"]))
             return

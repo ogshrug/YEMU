@@ -30,6 +30,8 @@ from pathlib import Path
 from yemu.core import archives
 from yemu.core.calibration import VERDICTS
 
+DEFAULT_WAIT = 120  # seconds a sample runs when the manifest gives no wait; not the config's, which may be short
+MIN_WAIT = 60  # shorter runs end before many samples have done anything
 DONE = ("completed", "manual")  # statuses with a verdict; failed, timeout and interrupted runs are retried
 _HEX = set("0123456789abcdef")
 
@@ -43,6 +45,43 @@ def _expect(value, where):
     if not isinstance(got, list) or not got or any(v not in VERDICTS for v in got):
         raise ManifestError(f"{where}: expect must be one of {', '.join(VERDICTS)} or a list of them")
     return list(dict.fromkeys(got))
+
+
+def conditions(manifest, cfg):
+    """What the runs are measured with: {"version", "wait": [shortest, longest], "engines": {name: working?}}."""
+    from yemu import __version__
+    from yemu.core import capa_scan, memory_forensics, sigma, suricata
+
+    waits = [e["wait"] or DEFAULT_WAIT for e in manifest["samples"]]
+    scfg = cfg["suricata"]
+    return {
+        "version": __version__,
+        "wait": [min(waits), max(waits)],
+        "engines": {
+            "capa": bool(cfg["analysis"].get("capa", True) and capa_scan.version() and capa_scan.rules_ready()),
+            "memory forensics": bool(cfg["memory"]["enabled"] and memory_forensics.volatility_command(cfg["memory"])),
+            "Suricata": bool(scfg["enabled"] and suricata.binary(scfg) and suricata.rules_status(scfg)),
+            "Sigma": bool(cfg["sigma"]["enabled"] and sigma.status()),
+        },
+    }
+
+
+def warnings(cond):
+    """Why a benchmark run under these conditions would understate YEMU."""
+    out = []
+    if cond["wait"][0] < MIN_WAIT:
+        out.append(f"some samples run for only {cond['wait'][0]} s; many do nothing that soon (set wait to 120)")
+    if missing := [name for name, ok in cond["engines"].items() if not ok]:
+        out.append(f"off or not installed: {', '.join(missing)} (see `yemu doctor`)")
+    return out
+
+
+def _problems(details):
+    """The engines that failed during a finished run, from its stored findings."""
+    findings = _json(details.get("scoring"), {}).get("findings") or {}
+    out = ["capa"] if findings.get("capa_error") else []
+    out += ["memory forensics"] if (findings.get("memory") or {}).get("errors") else []
+    return out + (["Suricata"] if (findings.get("suricata") or {}).get("errors") else [])
 
 
 def load_manifest(path):
@@ -142,13 +181,22 @@ def load_results(out_dir):
     return [r for r in data.get("results", []) if isinstance(r, dict) and "sha256" in r]
 
 
-def save_results(out_dir, manifest, results):
+def load_conditions(out_dir):
+    try:
+        data = json.loads((Path(out_dir) / "results.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data.get("conditions")
+
+
+def save_results(out_dir, manifest, results, cond=None):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     tmp = out_dir / "results.json.tmp"
-    tmp.write_text(json.dumps({"manifest": manifest["name"], "results": results}, indent=2), encoding="utf-8")
+    data = {"manifest": manifest["name"], "conditions": cond, "results": results}
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
     os.replace(tmp, out_dir / "results.json")
-    (out_dir / "results.md").write_text(table(results, summarise(results)), encoding="utf-8")
+    (out_dir / "results.md").write_text(table(results, summarise(results), cond), encoding="utf-8")
 
 
 async def run(manifest, db, backend, cfg, out_dir, notify=print, fresh=False, orchestrator_factory=None):
@@ -159,11 +207,19 @@ async def run(manifest, db, backend, cfg, out_dir, notify=print, fresh=False, or
         def orchestrator_factory(db, backend, cfg):
             return Orchestrator(db, vm_manager=backend, ui_callback=lambda *_a: None, config=cfg)
 
+    cond = conditions(manifest, cfg)
+    for problem in warnings(cond):
+        notify(f"Warning: {problem}")
     old = [] if fresh else load_results(out_dir)
     wanted = {e["sha256"] for e in manifest["samples"]}
     kept = {r["sha256"]: r for r in old if r["sha256"] in wanted and r.get("status") in DONE}
     if kept:
         notify(f"{len(kept)} already done in {out_dir} (use --fresh to run them again)")
+        if load_conditions(out_dir) != cond:
+            notify(
+                "Warning: those ran with other settings, engines or an unknown YEMU version; use --fresh to redo them"
+            )
+            cond = {**cond, "mixed": True}
     results = [kept[e["sha256"]] for e in manifest["samples"] if e["sha256"] in kept]
     todo = [e for e in manifest["samples"] if e["sha256"] not in kept]
     for n, entry in enumerate(todo, 1):
@@ -182,7 +238,8 @@ async def run(manifest, db, backend, cfg, out_dir, notify=print, fresh=False, or
                 path,
                 guest_os=entry["vm"] or cfg["vm"]["default_vm"],
                 snapshot_name=entry["snapshot"] or cfg["vm"]["default_snapshot"],
-                execution_wait=entry["wait"],
+                execution_wait=entry["wait"] or DEFAULT_WAIT,
+                run_pcap=True,  # Suricata reads the capture
                 origin=origin,
             )
             details = await db.get_analysis_details(aid) if aid else None
@@ -194,6 +251,7 @@ async def run(manifest, db, backend, cfg, out_dir, notify=print, fresh=False, or
                 verdict=details.get("verdict"),
                 score=details.get("threat_score") or 0,
                 error=details.get("error"),
+                engine_errors=_problems(details),
             )
         except (OSError, ValueError, RuntimeError, archives.ArchiveError) as e:
             record["error"] = str(e)
@@ -205,7 +263,7 @@ async def run(manifest, db, backend, cfg, out_dir, notify=print, fresh=False, or
         shown = record["verdict"] or record["status"]
         notify(f"{label}: {shown} ({result.replace('_', ' ')})" + (f": {record['error']}" if record["error"] else ""))
         results.append(record)
-        save_results(out_dir, manifest, results)
+        save_results(out_dir, manifest, results, cond)
     return summarise(results)
 
 
@@ -236,7 +294,7 @@ async def rescore(manifest, db, cfg, out_dir, notify=print):
                 record["was"] = old["verdict"]
                 notify(f"{old['sha256'][:12]} ({old['family']}): {old['verdict']} -> {record['verdict']}")
         results.append(record)
-    save_results(Path(out_dir) / "rescored", manifest, results)
+    save_results(Path(out_dir) / "rescored", manifest, results, load_conditions(out_dir))
     return summarise(results)
 
 
@@ -270,7 +328,28 @@ def pct(value):
     return "n/a" if value is None else f"{value:.1%}"
 
 
-def table(results, summary):
+def _conditions_lines(cond, results):
+    if not cond:
+        return ["- Conditions: not recorded"]
+    low, high = cond["wait"]
+    off = [name for name, ok in cond["engines"].items() if not ok]
+    lines = [
+        f"- YEMU {cond['version']}; samples ran for up to {low if low == high else f'{low} to {high}'} s",
+        f"- Engines: {', '.join(name for name, ok in cond['engines'].items() if ok) or 'none'}"
+        + (f"; **not used: {', '.join(off)}**" if off else ""),
+    ]
+    failed: dict[str, int] = {}
+    for r in results:
+        for name in r.get("engine_errors") or []:
+            failed[name] = failed.get(name, 0) + 1
+    if failed:
+        lines.append(f"- Engines that failed: {', '.join(f'{name} in {n} run(s)' for name, n in failed.items())}")
+    if cond.get("mixed"):
+        lines.append("- **Some results are from an earlier run under other conditions**")
+    return lines
+
+
+def table(results, summary, cond=None):
     lines = [
         "# YEMU detection benchmark",
         "",
@@ -280,6 +359,7 @@ def table(results, summary):
         f"- Malware detected: {pct(summary['detection_rate'])}",
         f"- False-positive rate on benign files: {pct(summary['false_positive_rate'])}",
         f"- Average time to verdict: {summary['average_seconds'] or 'n/a'} s",
+        *_conditions_lines(cond, results),
         "",
         "| SHA-256 | Family | Expected | Verdict | Score | Status | Result | Seconds | Analysis |",
         "|---|---|---|---|---|---|---|---|---|",

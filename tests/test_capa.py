@@ -213,4 +213,5 @@ async def test_a_capa_failure_never_fails_the_analysis(tmp_path, monkeypatch):
 
     report, messages = await _analyse(tmp_path, monkeypatch, capa_run)
     assert report["status"] == "completed" and report["capa"] == {}
+    assert report["capa_error"] == "capa: timed out"  # the report says so, instead of "no results"
     assert any("capa could not analyse the file" in m for m in messages)

@@ -129,7 +129,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "disk_diff": True,  # compare the guest's files before and after the run; scan the programs it dropped
         # capa: what the sample's code can do, mapped to MITRE ATT&CK (PE and ELF; runs while the VM does)
         "capa": True,
-        "capa_timeout": 600,  # seconds; big programs take minutes to disassemble
+        "capa_timeout": 300,  # seconds; big programs take minutes to disassemble
         "capa_memory_mb": 4096,
         # Linux guests: how the sample's syscalls are followed. "ebpf" (bpftrace) is invisible to the sample, which
         # strace's ptrace is not (TracerPid); "auto" uses it when the guest has bpftrace 0.20 or newer
@@ -324,7 +324,7 @@ parser_timeout = 300
 parser_memory_mb = 2048
 disk_diff = true            # compare the guest's files before and after; copy out and scan dropped programs
 capa = true                 # capabilities of the sample's code, mapped to MITRE ATT&CK (PE and ELF files)
-capa_timeout = 600          # seconds; capa disassembles the sample, which takes minutes for big programs
+capa_timeout = 300          # seconds; capa disassembles the sample, which takes minutes for big programs
 capa_memory_mb = 4096
 tracer = "auto"             # auto, ebpf or strace: eBPF (bpftrace) is invisible to the sample, ptrace is not
 run_as_root = false         # true: run samples as root in the guest (they can then tamper with the monitoring)

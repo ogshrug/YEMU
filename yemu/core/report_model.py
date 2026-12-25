@@ -294,6 +294,7 @@ def build_report(details, events):
         "screenshots": screenshots.frames(details.get("id") or 0, (scoring.get("findings") or {}).get("screenshots")),
         # capa: {"capabilities": [{name, namespace, attack, mbc, matches}], "techniques": [...], "total", "version"}
         "capa": (scoring.get("findings") or {}).get("capa") or {},
+        "capa_error": (scoring.get("findings") or {}).get("capa_error") or "",
         # MITRE ATT&CK: [{id, name, tactic, observed (finding texts), possible (capa capabilities)}]
         "attack": attack.matrix(
             (scoring.get("findings") or {}).get("reasons", []),

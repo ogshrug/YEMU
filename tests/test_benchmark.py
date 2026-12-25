@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import shutil
@@ -148,3 +149,61 @@ def test_the_summary_sorts_misses_and_ignores_failed_runs():
     table = benchmark.table(results, s)
     for heading in ("## False positives", "## False negatives", "## Malware called suspicious", "## Failed or timed"):
         assert heading in table
+
+
+def test_a_run_captures_traffic_and_does_not_use_the_configs_short_wait(tmp_path):
+    from yemu import config as yemu_config
+
+    sample = tmp_path / "a.sh"
+    shutil.copy(CORPUS / "samples" / "benign-backup.sh", sample)
+    manifest = benchmark.load_manifest(
+        _manifest(tmp_path, [{"sha256": _sha(sample), "file": "a.sh", "expect": "clean"}])
+    )
+    cfg = yemu_config.load()
+    cfg["analysis"]["execution_wait"] = 5
+    asked = {}
+
+    class Orchestrator:
+        async def run_analysis(self, path, **kwargs):
+            asked.update(kwargs)
+            return 1
+
+    class Db:
+        async def get_analysis_details(self, _id):
+            findings = {"capa_error": "too slow", "memory": {"errors": {"processes": "no module"}}}
+            return {"status": "completed", "verdict": "clean", "threat_score": 0,
+                    "scoring": json.dumps({"findings": findings})}  # fmt: skip
+
+    asyncio.run(
+        benchmark.run(manifest, Db(), None, cfg, tmp_path / "out", orchestrator_factory=lambda *_a: Orchestrator())
+    )
+    assert asked["execution_wait"] == benchmark.DEFAULT_WAIT and asked["run_pcap"] is True
+    record = benchmark.load_results(tmp_path / "out")[0]
+    assert record["engine_errors"] == ["capa", "memory forensics"]
+    text = (tmp_path / "out" / "results.md").read_text(encoding="utf-8")
+    assert "samples ran for up to 120 s" in text and "memory forensics in 1 run(s)" in text
+
+
+def test_warnings_name_a_short_wait_and_missing_engines(monkeypatch):
+    from yemu import config as yemu_config
+    from yemu.core import suricata
+
+    monkeypatch.setattr(suricata, "binary", lambda _cfg: None)
+    cond = benchmark.conditions({"samples": [{"wait": 5}, {"wait": None}]}, yemu_config.load())
+    assert cond["wait"] == [5, 120] and cond["engines"]["Suricata"] is False
+    short, missing = benchmark.warnings(cond)
+    assert "only 5 s" in short and "Suricata" in missing
+    assert benchmark.warnings({"wait": [120, 120], "engines": {"Suricata": True}}) == []
+
+
+def test_resuming_under_other_conditions_is_said(capsys):
+    assert cli.main(["benchmark", str(FIXTURE), "--backend", "mock"]) == 0
+    folder = paths.data_dir() / "benchmark" / "mock-manifest"
+    data = json.loads((folder / "results.json").read_text(encoding="utf-8"))
+    data["conditions"]["version"] = "0.0.1"
+    data["results"].pop()
+    (folder / "results.json").write_text(json.dumps(data), encoding="utf-8")
+    capsys.readouterr()
+    assert cli.main(["benchmark", str(FIXTURE), "--backend", "mock"]) == 0
+    assert "those ran with other settings" in capsys.readouterr().out
+    assert "from an earlier run" in (folder / "results.md").read_text(encoding="utf-8")
