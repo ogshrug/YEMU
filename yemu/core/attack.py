@@ -110,6 +110,7 @@ CHAINS = {
     "survives_reboot": ["T1547.001"],
     "autoit": ["T1059.010"],
     "dead_drop": ["T1102.001"],
+    "self_copies": ["T1055.012"],
 }
 # a tool the sample ran (Linux names and Windows LOLBINs); one without a fitting technique maps to []
 TOOLS = {

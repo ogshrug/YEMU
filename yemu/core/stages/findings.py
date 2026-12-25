@@ -140,6 +140,10 @@ class Findings(Stage):
                 names=() if any(e.get("manual") for e in run.events) else heuristics.contacted(run.fakenet_rows or []),
             )
             await self._add_tlsh(run)
+            if run.signer:
+                findings["signer"] = run.signer
+                text = f"Validly signed by {run.signer}: what ordinary installers do counts for less."
+                findings["reasons"].append({"kind": "signed", "text": text})
             static_info.add_findings(findings, run.static_info)
             online.add_findings(findings, run)
             if run.origin:

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Far fewer false alarms on ordinary Windows apps. With samples running for two minutes, installers had time to open the app they installed, and YEMU flagged Discord, Firefox, VS Code and others for what they did next.
+  - A validly signed Windows file isn't flagged just for going online, setting up autostart and updating itself (`[scoring].signed_ordinary_max`). Everything else still counts in full, and the report says who signed the file.
+  - A browser using its own profile no longer counts as stealing browser data, and neither does Edge when a sample opens a web page.
+  - Windows' own `WalletService.dll` isn't a wallet, and Winsock's list of programs isn't an autostart.
+  - A folder named on a command line no longer counts as a downloaded file that was run.
+- New scored behaviour, +45: a sample that keeps starting copies of itself, as packed malware does to unpack.
+
 ## 0.9.77 (2026-12-25)
 
 - `yemu benchmark` measures YEMU properly. It ran files for as long as the config said, which could be a few seconds, and never captured the network, so Suricata had nothing to read. Files now run for up to 120 seconds unless the list says otherwise, and the network is captured.

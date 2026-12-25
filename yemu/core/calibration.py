@@ -17,7 +17,7 @@ VERDICTS = ("clean", "suspicious", "malicious")
 # only what heuristics.analyse reads, so a case stays small and holds no more of the guest than needed
 EVENT_FIELDS = (
     "type", "action", "path", "raw", "result", "source", "pid", "ppid", "process_name", "cmdline",
-    "dst_ip", "dst_port", "created", "mode", "query", "sni", "host",
+    "dst_ip", "dst_port", "exe_path", "created", "mode", "query", "sni", "host",
 )  # fmt: skip
 SCORED_TYPES = ("file", "process", "network", "registry")
 
@@ -85,6 +85,7 @@ def case_from_analysis(details, events, expect, name, note=""):
             "sample": bool(findings.get("intel_sample")),
             "signed": bool(findings.get("intel_signed")),
         },
+        **({"signer": findings["signer"]} if findings.get("signer") else {}),
         **{k: v for k, v in signatures.items() if v},  # only what matched, so other cases stay as they were
         "events": behaviour,
     }
@@ -123,6 +124,7 @@ def _findings(case):
     found["yara_scores"] = list(rule_scores(matches).values())
     found["intel_network"] = case["intel"]["network"]
     found["intel_sample"] = case["intel"]["sample"]
+    found["signer"] = case.get("signer", "")
     found["intel_signed"] = case["intel"].get("signed", False)
     # the Sigma rules and Suricata alerts recorded with the case (sigma.py and suricata.py need the run, not a trace)
     found["sigma"] = {"matches": case.get("sigma", [])}

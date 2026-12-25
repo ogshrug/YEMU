@@ -84,6 +84,7 @@ class ThreatScorer:
         "malware_config": 70,
         "sigma_match": 30,
         "suricata_alert": 15,
+        "signed_ordinary_max": 25,
         "suspicious_threshold": 30,
         "malicious_threshold": 70,
     }
@@ -105,17 +106,26 @@ class ThreatScorer:
             if sum(v >= STRONG_RULE_SCORE for v in yara) > w["yara_many_threshold"]:
                 score += w["yara_many_bonus"]
 
+        ordinary = 0  # what installers and updaters do too
         if findings.get("network_alerts", 0) > 0:
-            score += w["network_c2"]
+            ordinary += w["network_c2"]
 
         if findings.get("persistence_detected"):
-            score += w["file_persistence"]
+            ordinary += w["file_persistence"]
 
         if findings.get("syscall_alerts", 0) > 0:
-            score += min(w["suspicious_syscall"], findings["syscall_alerts"] * w["suspicious_syscall_each"])
+            ordinary += min(w["suspicious_syscall"], findings["syscall_alerts"] * w["suspicious_syscall_each"])
+        chains = findings.get("behaviour_chains", 0)
+        if findings.get("signer"):
+            # a validly signed file: going online, autostart and updating itself aren't enough to make it suspicious.
+            # Everything else (families, threat lists, injection, stolen data, other chains) counts in full
+            chains -= findings.get("installer_chains", 0)
+            most = w["signed_ordinary_max"]
+            ordinary = min(ordinary, most - score if score < most else most)  # a loose YARA rule doesn't tip it over
+        score += ordinary
 
         # combinations benign software rarely shows (downloaded and ran a file, a reverse shell, ...)
-        score += findings.get("behaviour_chains", 0) * w["behaviour_chain"]
+        score += chains * w["behaviour_chain"]
         score += findings.get("strong_chains", 0) * w["behaviour_chain_strong"]
 
         # abuse.ch lists: the sample contacted a known-bad indicator, or is itself known malware

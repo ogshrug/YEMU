@@ -6,6 +6,7 @@ from yemu.core import heuristics
 from yemu.core.behaviour_monitor import BehaviourMonitor, _unescape, dns_query_name
 from yemu.core.report_model import build_report
 from yemu.core.stages.common import sample_kind
+from yemu.core.threat_scorer import ThreatScorer
 
 # glibc's resolver as strace prints it: the 12-byte label length comes out as \f
 DNS_SEND = (
@@ -231,3 +232,64 @@ def test_files_changed_on_windows_are_procmons():
     event = {"action": "write", "path": r"C:\Users\u\a.exe", "process_name": "s.exe", "pid": "5"}
     rows = [{"event_type": "file", "details": json.dumps(event)}]
     assert build_report({}, rows)["changed_files"][0]["source"] == "procmon"
+
+
+EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+PROFILE = r"C:\Users\analyst\AppData\Local\Microsoft\Edge\User Data\Default\Login Data"
+
+
+def _file(path, exe, action="open", pid="9", **kw):
+    return {"type": "file", "action": action, "pid": pid, "path": path, "exe_path": exe, "source": "procmon", **kw}
+
+
+def _out(pid="9"):
+    return {"type": "network", "action": "connect", "pid": pid, "dst_ip": "203.0.113.1", "dst_port": 443}
+
+
+def _run(*events):
+    return heuristics.analyse([_win(r"C:\yemu-1\a.exe", r"C:\yemu-1\a.exe"), *events], kind="windows")
+
+
+def test_a_browser_reading_its_own_profile_is_not_a_stealer():
+    assert _run(_file(PROFILE, EDGE), _out())["strong_chains"] == 0
+    assert _run(_file(PROFILE, r"C:\yemu-1\a.exe"), _out())["strong_chains"] == 1
+    # a browser going through another one's data, and a sample that calls itself Edge
+    assert _run(_file(PROFILE.replace("Microsoft\\Edge", "Google\\Chrome"), EDGE), _out())["strong_chains"] == 1
+    assert _run(_file(PROFILE, r"C:\yemu-1\msedge.exe"), _out())["strong_chains"] == 1
+
+
+def test_windows_own_files_are_neither_wallets_nor_autostarts():
+    found = _run(
+        _file(r"C:\Windows\System32\WalletService.dll", r"C:\yemu-1\a.exe"),
+        {"type": "registry", "action": "set", "source": "procmon",
+         "path": r"HKLM\System\CurrentControlSet\Services\WinSock2\Parameters\AppId_Catalog\1F97E3EE"},
+        {"type": "file", "action": "modified", "source": "diskdiff", "path": PROFILE},
+    )  # fmt: skip
+    assert not found["reasons"]
+    assert _run(_file(r"C:\Windows\System32\config\SAM", r"C:\yemu-1\a.exe"))["syscall_alerts"] == 1
+
+
+def test_a_downloaded_folder_named_on_a_command_line_was_not_run():
+    def after(cmdline, made):
+        return _run(_out(), _file(made, r"C:\yemu-1\a.exe", "write", created=True), _win(r"C:\app\helper.exe", cmdline))
+
+    assert after(r'"C:\app\helper.exe" "C:\data\Crash Reports"', r"C:\data\Crash Reports")["behaviour_chains"] == 0
+    assert after(r'"C:\app\helper.exe" "C:\data\x.dll"', r"C:\data\x.dll")["behaviour_chains"] == 1
+
+
+def test_a_sample_that_keeps_starting_itself_is_unpacking():
+    again = _win(r"C:\yemu-1\a.exe", r"C:\yemu-1\a.exe")
+    assert _run(again)["behaviour_chains"] == 0  # once: an installer asking for administrator rights
+    assert _run(again, again, again)["behaviour_chains"] == 1
+    workers = [_win(r"C:\yemu-1\a.exe", rf"C:\yemu-1\a.exe --type={t}") for t in ("gpu", "renderer")]
+    assert _run(*workers)["behaviour_chains"] == 0
+
+
+def test_a_signed_installer_updating_itself_is_clean_and_a_signed_stealer_is_not():
+    installer = {"network_alerts": 2, "persistence_detected": True, "syscall_alerts": 4, "behaviour_chains": 1,
+                 "installer_chains": 1, "yara_scores": [30]}  # fmt: skip
+    scorer = ThreatScorer()
+    assert scorer.get_verdict(scorer.compute(installer)) == "malicious"
+    assert scorer.get_verdict(scorer.compute({**installer, "signer": "Example Ltd."})) == "clean"
+    for proof in ({"strong_chains": 1}, {"intel_network": 1}, {"malware_configs": 1}, {"behaviour_chains": 2}):
+        assert scorer.get_verdict(scorer.compute({**installer, "signer": "Example Ltd.", **proof})) != "clean"

@@ -103,6 +103,8 @@ STRONG_CHAINS = {
     "shell_network", "exfiltration", "ssh_key", "mass_delete", "encrypt_replace", "masquerade", "lsass",
     "survives_reboot",
 }  # fmt: skip
+# chains an ordinary installer makes too; they don't count for a validly signed file (threat_scorer.py)
+INSTALLER_CHAINS = {"download_exec", "download_persist"}
 HISTORY = ("/.bash_history", "/.zsh_history", "/.python_history", "/.lesshst", "/.viminfo", "/recently-used.xbel")
 STDIN_SHELLS = {"sh", "bash", "dash", "zsh", "sh -s", "bash -s", "/bin/sh", "/bin/bash", "sh -", "bash -"}
 MASS_DELETE = 5  # deleting this many of the user's files (not ones the sample made, not caches) is destruction
@@ -120,7 +122,11 @@ WIN_PERSISTENCE_KEYS = (
     r"\software\classes\clsid",
 )
 # written by Windows itself on behalf of whatever runs (Background/Desktop Activity Moderator), not autostarts
-WIN_OS_BOOKKEEPING = (r"\currentcontrolset\services\bam", r"\currentcontrolset\services\dam")
+# (nor is Winsock's list of programs that opened a socket, or the entry Edge makes for itself when anything opens it)
+WIN_OS_BOOKKEEPING = (
+    r"\currentcontrolset\services\bam", r"\currentcontrolset\services\dam",
+    r"\services\winsock2\parameters\appid_catalog", r"\currentversion\run\microsoftedgeautolaunch_",
+)  # fmt: skip
 WIN_PERSISTENCE_PATHS = (r"\start menu\programs\startup", r"\windows\system32\tasks", r"\windows\tasks")
 WIN_SENSITIVE = (
     r"\appdata\local\google\chrome\user data",
@@ -133,6 +139,15 @@ WIN_SENSITIVE = (
     r"\.ssh",
     r"\wallet",
 )
+# a browser reading its own profile is not a stealer: (the program, where its profiles are)
+WIN_BROWSERS = (
+    (r"\program files (x86)\microsoft\edge", r"\microsoft\edge\user data"),
+    (r"\program files\google\chrome\application" + "\\", r"\google\chrome\user data"),
+    (r"\program files\mozilla firefox" + "\\", r"\mozilla\firefox" + "\\"),
+)
+EDGE = WIN_BROWSERS[0][0]  # every Windows guest has it
+# files a loader (regsvr32, rundll32, wscript, ...) or a program can run; a folder on a command line isn't one
+RUNNABLE = re.compile(r"\.[a-z0-9]{1,5}$")
 WIN_DEFENSE_KEYS = (r"\policies\microsoft\windows defender", r"\currentversion\policies\system\enablelua")
 LOLBINS = {
     "powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe",
@@ -140,6 +155,8 @@ LOLBINS = {
     "reg.exe", "net.exe", "net1.exe", "whoami.exe", "msiexec.exe", "installutil.exe", "regasm.exe", "curl.exe",
     "wevtutil.exe", "sc.exe", "taskkill.exe", "netsh.exe", "attrib.exe", "icacls.exe", "takeown.exe",
 }  # fmt: skip
+# these run a file they are given, whatever it is called
+LOADERS = {"rundll32.exe", "regsvr32.exe", "wscript.exe", "cscript.exe", "mshta.exe", "powershell.exe", "pwsh.exe"}
 # scratch space a sample may freely clean up after itself
 # \windows\systemtemp: SYSTEM's temp folder since 24H2, where PowerShell drops and deletes __PSScriptPolicyTest_*
 WIN_PRIVATE = (r"\appdata\local\temp", r"\windows\temp", r"\windows\systemtemp", r"\windows\prefetch", r"c:\yemu-")
@@ -194,6 +211,7 @@ def analyse(events, kind="", fake_ips=(), names=()):
     hidden: set[str] = set()  # Windows: files made hidden or system
     packaging: set[str] = set()  # pids of apt and dpkg and everything they start
     persist_paths: set[str] = set()  # Windows: autostart files and keys the sample wrote
+    started, copies = "", 0  # Windows: the sample's command line, and how often it started itself with the same one
     sample = None  # the first program run is the sample itself
 
     def add(kind, text, techniques):
@@ -228,16 +246,31 @@ def analyse(events, kind="", fake_ips=(), names=()):
         if path and not windows and not path.startswith("/"):
             path = posixpath.normpath(path)  # ./.bot and .bot are one file (relative to an unknown cwd)
         if windows:
+            if ev.get("source") == "diskdiff":
+                continue  # the guest's own changes are in it too: shown, never scored (as below for Linux)
             low = path.lower()
             after = ev.get("after_reboot")
             if etype == "process" and ev.get("action") == "execute" and sample is None and not after:
-                sample = low  # YEMU's own launch of the sample (cmd.exe /c, powershell.exe -File, ...): not scored
+                sample, started = (
+                    low,
+                    ev.get("cmdline", ""),
+                )  # YEMU's own launch of the sample (cmd.exe /c, powershell.exe -File, ...): not scored
                 continue
             if after and etype == "process" and ev.get("action") == "execute" and not ev.get("result"):
                 what = ev.get("cmdline") or path
                 chain("survives_reboot", f"Started again after the reboot: {what[:160]}")
             cmdline = ev.get("cmdline", "")
             executes = etype == "process" and ev.get("action") == "execute" and not ev.get("result")
+            if (
+                executes
+                and cmdline
+                and cmdline == started
+                and (name := _program(low)) == _program(sample)
+                and name not in LOLBINS
+            ):
+                copies += 1
+                if copies == 2:
+                    chain("self_copies", "Started copies of itself again and again, as packed malware does to unpack")
             hides = etype == "file" and ev.get("action") == "hide" and not ev.get("result")
             if executes and low.endswith("\\attrib.exe") and HIDE_ATTR.search(cmdline):
                 hidden.update(WIN_PATH.findall(cmdline.lower()))
@@ -266,6 +299,8 @@ def analyse(events, kind="", fake_ips=(), names=()):
                 if what:
                     chain("logging", f"Event logging was {what} during the run ({ev.get('path', '')})")
                 continue
+            if etype in ("file", "registry") and _browsers_own(ev, low, created):
+                continue
             before = len(created)
             if _windows_event(ev, etype, low, add, created, tools):
                 persistence = True
@@ -274,7 +309,7 @@ def analyse(events, kind="", fake_ips=(), names=()):
                     chain("download_persist", f"Downloaded a file, then set up autostart ({path})")
                 if hid_file:
                     chain("hidden_persist", f"Hid a file, then set up autostart ({path})")
-            if etype == "file" and not ev.get("result") and _has(low, WIN_SENSITIVE):
+            if etype == "file" and not ev.get("result") and _sensitive(low):
                 took_secrets = True
             if len(created) > before:
                 created_by.setdefault(ev.get("pid"), set()).add(low)
@@ -282,7 +317,7 @@ def analyse(events, kind="", fake_ips=(), names=()):
                     downloaded.add(low)
             if executes:
                 # the program itself, or a file it was given (rundll32 x.dll,Entry; regsvr32 x.dll; wscript x.vbs)
-                named = WIN_PATH.findall(cmdline.lower())
+                named = [p for p in WIN_PATH.findall(cmdline.lower()) if RUNNABLE.search(p) or _program(low) in LOADERS]
                 ran = {low, *(named[:-1] if _fetches(low, cmdline) else named)}  # the last is where a download goes
                 if ran & downloaded:
                     chain("download_exec", f"Downloaded {min(ran & downloaded)} and ran it")
@@ -404,8 +439,28 @@ def analyse(events, kind="", fake_ips=(), names=()):
         "syscall_alerts": suspicious,
         "behaviour_chains": sum(k not in STRONG_CHAINS for k in chains),
         "strong_chains": sum(k in STRONG_CHAINS for k in chains),
+        "installer_chains": sum(k in INSTALLER_CHAINS for k in chains),  # of behaviour_chains
         "reasons": reasons,
     }
+
+
+def _program(low):
+    return low.rsplit("\\", 1)[-1]
+
+
+def _sensitive(low):
+    """Browser data, credentials and wallets; not Windows' own files that share a name (WalletService.dll)."""
+    if low.startswith("c:\\windows\\") and "\\system32\\config\\" not in low:
+        return False
+    return _has(low, WIN_SENSITIVE)
+
+
+def _browsers_own(ev, low, created):
+    """What an installed browser does to its own profile, or Edge to itself: opening a page starts all of that."""
+    exe = str(ev.get("exe_path") or "").lower()
+    if EDGE in exe and exe not in created:
+        return not _sensitive(low) or WIN_BROWSERS[0][1] in low
+    return any(program in exe and profile in low for program, profile in WIN_BROWSERS)
 
 
 def _sysmon_event(ev, low, chain):
@@ -422,7 +477,7 @@ def _sysmon_event(ev, low, chain):
 
 def _windows_event(ev, etype, low, add, created, tools):
     """Scores one Procmon event; True when it set up persistence."""
-    if ev.get("result") and not (etype == "file" and ev["result"] == "ACCESS DENIED" and _has(low, WIN_SENSITIVE)):
+    if ev.get("result") and not (etype == "file" and ev["result"] == "ACCESS DENIED" and _sensitive(low)):
         return False
     path = ev.get("path") or ""
     if etype == "registry" and ev.get("action") in ("set", "create"):
@@ -438,12 +493,12 @@ def _windows_event(ev, etype, low, add, created, tools):
         if action in ("write", "rename") and _has(low, WIN_PERSISTENCE_PATHS):
             add("persistence", f"Wrote to an autostart location: {path}", attack.for_path(low, attack.PERSISTENCE))
             return True
-        if _has(low, WIN_SENSITIVE):
+        if _sensitive(low):
             add("suspicious", f"Accessed browser or credential data: {path}", attack.for_path(low, attack.SENSITIVE))
         elif action == "delete" and low not in created and not _has(low, WIN_PRIVATE):
             add("suspicious", f"Deleted {path}", attack.DELETE)
     elif etype == "process" and ev.get("action") == "execute":
-        name = low.rsplit("\\", 1)[-1]
+        name = _program(low)
         cmdline = ev.get("cmdline", "")
         if _installs_autostart(name, cmdline):
             add("persistence", f"Set up autostart: {cmdline[:160]}", attack.AUTOSTART_TOOLS.get(name, []))

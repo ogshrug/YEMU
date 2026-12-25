@@ -172,6 +172,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "memory_rootkit": 60,  # a process hidden from the kernel's list, or a hooked system call
         "sigma_match": 30,  # once: a Sigma rule rated high or critical matched the sample's events
         "suricata_alert": 15,  # once: a Suricata alert of severity 1, outside ET's INFO, POLICY and HUNTING rules
+        # a validly signed sample: the most that going online, autostart and suspicious actions add together, since
+        # installers and updaters do all of those
+        "signed_ordinary_max": 25,
         "suspicious_threshold": 30,
         "malicious_threshold": 70,
     },
@@ -363,6 +366,7 @@ memory_injection = 35       # memory forensics: the sample's processes hold code
 memory_rootkit = 60         # memory forensics: a process hidden from the kernel's list, or a hooked system call
 sigma_match = 30            # once: a Sigma rule rated high or critical matched the sample's events
 suricata_alert = 15         # once: a Suricata alert of severity 1, outside ET's INFO, POLICY and HUNTING rules
+signed_ordinary_max = 25    # validly signed (Windows): the most that network, autostart and actions add together
 suspicious_threshold = 30
 malicious_threshold = 70
 
