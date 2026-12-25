@@ -15,7 +15,13 @@ WRITE_ACCESS = re.compile(r"Desired Access: [^,]*(?:Write|Generic All|Append)", 
 CHILD = re.compile(r"PID: (\d+), Command line: (.*)$")
 START = re.compile(r"Parent PID: (\d+), Command line: (.*?)(?:, Current directory: |$)")
 RENAMED = re.compile(r"FileName: (.*?)(?:, |$)")
-REG_DATA = re.compile(r"Data: (.*)$")
+REG_DATA = re.compile(r"Type: (REG_\w+).*?Data: (.*)$")
+# the operations that become events (the Set... ones have variants: SetRenameInformationEx, ...)
+RECORDED = {
+    "Process Create", "Process Exit", "CreateFile", "WriteFile", "SetBasicInformationFile", "RegSetValue",
+    "RegCreateKey", "RegDeleteValue", "RegDeleteKey", "TCP Connect", "UDP Send",
+}  # fmt: skip
+RECORDED_PREFIXES = ("SetDispositionInformation", "SetRenameInformation")
 HIDDEN_ATTR = re.compile(r"FileAttributes: ([A-Z]*[HS][A-Z]*)\b")
 
 
@@ -63,8 +69,20 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0, roots=(), after_re
         }
         add(base, "process", "execute", image, cmdline=proc["cmdline"])
 
-    for row in csv.DictReader(lines):
-        op, pid = row.get("Operation", ""), row.get("PID", "")
+    # a log has millions of rows, nearly all of them other processes': those go before anything is built from them
+    reader = csv.reader(lines)
+    header = next(reader, [])
+    if "Operation" not in header or "PID" not in header:
+        return []
+    op_column, pid_column = header.index("Operation"), header.index("PID")
+    needed = max(op_column, pid_column)
+    for cells in reader:
+        if len(cells) <= needed:
+            continue
+        op, pid = cells[op_column], cells[pid_column]
+        if op != "Process Start" and (pid not in procs or not (op in RECORDED or op.startswith(RECORDED_PREFIXES))):
+            continue
+        row = dict(zip(header, cells, strict=False))
         path, result, detail = row.get("Path", "") or "", row.get("Result", ""), row.get("Detail", "") or ""
         if op == "Process Start":
             m = START.search(detail)
@@ -79,8 +97,6 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0, roots=(), after_re
                     procs[pid]["exe_path"] = row["Image Path"]
             if root:
                 executed(pid, row, procs[pid].get("exe_path") or row.get("Process Name", ""))
-            continue
-        if pid not in procs:
             continue
         if op == "Process Exit":  # Windows hands the PID out again: whatever gets it next isn't the sample's
             del procs[pid]
@@ -122,7 +138,8 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0, roots=(), after_re
             add(base, "file", "rename", m.group(1) if m else path, src=path)
         elif op == "RegSetValue":
             m = REG_DATA.search(detail)
-            add(base, "registry", "set", path, data=(m.group(1) if m else "")[:200])
+            kind, data = m.groups() if m else ("", "")
+            add(base, "registry", "set", path, data=data[:200], reg_type=kind)
         elif op == "RegCreateKey" and "REG_CREATED_NEW_KEY" in detail:
             add(base, "registry", "create", path)
         elif op in ("RegDeleteValue", "RegDeleteKey"):

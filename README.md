@@ -34,7 +34,7 @@ The same docs are on [yemu.armaanguha.com](https://yemu.armaanguha.com/docs/), o
         ├─► disk diff (file list before vs after) ─► copy out dropped programs
         │                                           ─► YARA + intel hash lookup
         │
-        └─► threat score + verdict ─► SQLite + JSON/PDF report ─► stop VM
+        └─► threat score + verdict ─► SQLite + JSON report ─► stop VM
                                      (export: HTML, STIX 2.1, MISP)
 ```
 
@@ -83,7 +83,7 @@ Where each part lives in the code:
 | HTTPS decryption: a certificate authority made for each analysis, trusted only in its guest | `yemu/core/tls_ca.py` |
 | Scoring and verdict (weights set in config), behaviour heuristics and calibration corpus | `yemu/core/threat_scorer.py`, `yemu/core/heuristics.py`, `yemu/core/calibration.py` |
 | SQLite storage (`samples`, `analyses`, `events`, `iocs`) | `yemu/storage/db.py` |
-| JSON and PDF reports | `yemu/storage/report_store.py`, `yemu/core/report_generator.py` |
+| JSON and PDF reports | `yemu/core/export.py`, `yemu/core/report_generator.py` |
 | HTML, STIX 2.1 and MISP export | `yemu/core/export.py` |
 | Per-user paths and settings | `yemu/paths.py`, `yemu/config.py` |
 | CLI and desktop app | `yemu/cli.py`, `yemu/gui/` (PySide6) |

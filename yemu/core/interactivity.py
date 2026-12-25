@@ -10,7 +10,6 @@ the sample and joins its tree (Procmon's, Sysmon's and the live view's rule); th
 out of it. On Linux the opener itself runs under the tracer in place of the sample.
 """
 
-import asyncio
 import json
 import os
 import posixpath
@@ -232,14 +231,16 @@ async def start_windows(orch, run):
         if (await w.ps(WINDOWS_SETUP)).strip() != "ok":
             orch._notify_ui("The analyst's profile isn't loaded; Office's macro settings weren't changed.", "WARN")
         script = it.tools + r"\interact.ps1"
+        tasks = []
         for mode, level in (("click", "Highest"), ("open", "Limited")):
             name = f"yemu-{mode}-{secrets.token_hex(4)}"
             args = (
                 f'--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{script}" '
                 f'-Config "{it.config}" -Mode {mode}'
             )
-            await w.ps(TASK.format(args=q(args), level=level, name=q(name)))
+            tasks.append(TASK.format(args=q(args), level=level, name=q(name)))
             it.tasks.append(name)
+        await w.ps("; ".join(tasks))  # one call: each starts a PowerShell in the guest, which takes seconds
     finally:
         _cleanup(run)
     if not launches_sample(run):
@@ -272,16 +273,13 @@ async def stop_windows(orch, run):
             script += (
                 f"Stop-ScheduledTask -TaskName {q(t)}; Unregister-ScheduledTask -TaskName {q(t)} -Confirm:$false; "
             )
-        await run.windows.ps(script)
-        lines = []
         for mode in ("open", "click"):
             log = q(it.tools + "\\steps." + mode)
-            out = await run.windows.ps(
+            script += (
                 f"$f = {log}; if (Test-Path -LiteralPath $f) "
-                "{ Get-Content -LiteralPath $f -TotalCount 2000 -Encoding UTF8 }"
+                "{ Get-Content -LiteralPath $f -TotalCount 2000 -Encoding UTF8 }; "
             )
-            lines += out.splitlines()
-        it.steps = parse_steps(lines)
+        it.steps = parse_steps((await run.windows.ps(script)).splitlines())
     except Exception as e:  # noqa: BLE001
         orch._notify_ui(f"Could not read what the interactivity script did: {e}", "WARN")
     _announce(orch, run)
@@ -401,10 +399,3 @@ async def stop(orch, run):
         await stop_windows(orch, run)
     else:
         await collect_linux(orch, run)
-
-
-async def wait_stages(orch, run, until):
-    """Windows: wait for the opener to finish, up to the loop time until."""
-    loop = asyncio.get_running_loop()
-    while loop.time() < until and not await stages_done(orch, run):
-        await asyncio.sleep(3)

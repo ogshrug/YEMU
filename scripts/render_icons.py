@@ -44,6 +44,5 @@ def write_ico(path, sizes=(16, 24, 32, 48, 64, 128, 256)):
 if __name__ == "__main__":
     app = QGuiApplication(sys.argv)
     render(256).save(str(ASSETS / "yemu.png"))
-    render(512).save(str(ASSETS / "yemu-512.png"))
     write_ico(ASSETS / "yemu.ico")
     print("wrote", *sorted(p.name for p in ASSETS.iterdir()))

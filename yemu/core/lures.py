@@ -41,10 +41,6 @@ ODF_HREF = re.compile(rb"""xlink:href\s*=\s*["'](https?://[^"']{3,2000})["']""",
 BAD_NAME = re.compile(r"""[\x00-\x1f<>:"/\\|?*%^&!`';$]""")
 
 
-class LureError(Exception):
-    pass
-
-
 # ---------------------------------------------------------------- links
 def unwrap(url):
     """The address a rewritten link stands for; the link itself when it isn't one YEMU knows."""

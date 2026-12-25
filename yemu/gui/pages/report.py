@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from yemu.core import process_graph, similarity
-from yemu.core.report_model import archive_text, build_report, internet_text, static_rows, url_text
+from yemu.core.report_model import SIGMA_SCORED, archive_text, build_report, internet_text, static_rows, url_text
 from yemu.gui import theme
 from yemu.gui.graph_view import ProcessGraphView
 from yemu.gui.widgets import (
@@ -492,7 +492,7 @@ class ReportPage(QWidget):
         self.f_search.setClearButtonEnabled(True)
         self.f_source = QComboBox()
         self.f_source.addItem("All changes", "")
-        self.f_source.addItem("By the sample (strace)", "sample")
+        self.f_source.addItem("By the sample", "sample")
         self.f_source.addItem("On disk (includes guest OS activity)", "disk diff")
         bar.addWidget(self.f_search, 1)
         bar.addWidget(self.f_source)
@@ -688,7 +688,12 @@ class ReportPage(QWidget):
         self.n_model.set_rows([[ioc["type"], ioc["value"], ioc["source"], ioc["process"]] for ioc in r["iocs"]])
         self.f_model.set_rows(
             [
-                [f["action"], "sample" if f["source"] == "strace" else "disk diff", f["path"], f["process"]]
+                [
+                    f["action"],
+                    "disk diff" if f["source"] in ("fsdiff", "diskdiff") else "sample",
+                    f["path"],
+                    f["process"],
+                ]
                 for f in r["changed_files"]
             ]
         )
@@ -992,7 +997,7 @@ class ReportPage(QWidget):
             self.sigma_tree.addTopLevelItem(item)
         rules = found.get("rules") or {}
         note = f"{len(found.get('matches') or [])} of {rules.get('rules', 0):,} rules matched (SigmaHQ "
-        note += f"{rules.get('release', '?')}, Detection Rule License 1.1). Shown, not scored."
+        note += f"{rules.get('release', '?')}, Detection Rule License 1.1). {SIGMA_SCORED}"
         if found.get("error"):
             note += f" Failed: {found['error']}"
         item = QTreeWidgetItem([note, "", "", ""])

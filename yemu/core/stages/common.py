@@ -41,8 +41,6 @@ FAKENET = (
     "2>&1 | tail -n 3; "
     "nft list table ip yemu >/dev/null 2>&1 && echo ok"
 )
-# left out of the filesystem diff: virtual filesystems and YEMU's own work folder
-
 
 # samples (and a package's programs) run as the unprivileged analyst where the VM has one: root in the guest
 # could tamper with strace, yara and the logs. With a desktop logged in they also join that session (GUI apps

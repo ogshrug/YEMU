@@ -109,10 +109,10 @@ def terms(report):
             add("filename", det.get("process_name"))
         elif etype == "file":
             add("path", det.get("path"))
-            add("path", det.get("dest") or det.get("new_path"))
+            add("path", det.get("src"))
             add("hash", det.get("sha256"))
         elif etype == "registry":
-            add("registry", det.get("path") or det.get("key"))
+            add("registry", det.get("path"))
         elif etype == "network":
             add_network("ip", det.get("dst_ip"))
             add_network("domain", det.get("query") or det.get("sni") or det.get("host"))

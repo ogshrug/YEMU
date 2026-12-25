@@ -65,11 +65,11 @@ class _Run:
         self.source_url: dict | None = None  # the URL fetch it came from (url_fetch.summary)
         self.screens: list[dict] = []  # screenshots taken while it ran: {file, t}
         self.started_at = 0.0  # loop time the sample started, for the screenshots' timestamps
-        self.size = 0
         self.static_matches = []
         self.static_info: dict = {}  # static_info.analyse of the sample
         self.capa_task: asyncio.Task | None = None  # capa runs alongside the VM; awaited when scoring
         self.lookup_task: asyncio.Task | None = None  # [enrichment]'s online hash lookups, likewise
+        self.tlsh_task: asyncio.Task | None = None  # the similarity hash, likewise
         self.memory_matches = []
         self.scan_pids = []  # the sample's processes still alive at the end (the memory scan's)
         self.dumps = {}  # process_dumps.collect's result
@@ -117,7 +117,6 @@ class _Run:
         self.boot_id, self.rebooted, self.reboot_skew, self.reboot_now = "", False, 0.0, ""
         self.fakenet_start = None  # how the fake internet was started in a Windows guest, to start it again
         self.memory_task = None  # Volatility on the guest's memory dump, running while the run goes on
-        self.pipeline_started = 0.0  # loop time the pipeline began: [analysis].timeout counts from here
         self.live_task = None  # live.follow: the eBPF trace or the Sysmon log read while the run goes on
         self.sysmon_from = None  # Windows: the Sysmon record the run starts after (None: no Sysmon)
         self.sysmon_live_from = None  # ... and the one the live view starts after: the newest at the launch
@@ -260,7 +259,7 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
         try:
             return await self._run(run)
         finally:
-            for task in (run.capa_task, run.lookup_task):
+            for task in (run.capa_task, run.lookup_task, run.tlsh_task):
                 if task and not task.done():  # the run ended before scoring needed it
                     task.cancel()
             if clone:
@@ -278,7 +277,6 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
         status, error = "completed", None
         try:
             try:
-                run.pipeline_started = asyncio.get_running_loop().time()
                 if run.killed:  # Stop and kill before the VM was even started
                     raise asyncio.CancelledError
                 run.pipeline_task = asyncio.ensure_future(self._pipeline(run))
@@ -337,6 +335,10 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
 
     # ------------------------------------------------------------------ stages
     async def _static_scan(self, run):
+        # plain byte counting, no parsing, so no worker; seconds for a big file, so the VM doesn't wait for it
+        run.tlsh_task = asyncio.create_task(asyncio.to_thread(tlsh_hash.hash_file, run.sample_path))
+        # headers, sections, imports and strings: untrusted parsing, in a worker of its own beside YARA's
+        headers = asyncio.create_task(self._parse("static_info", {"target": run.sample_path}))
         try:
             from yemu.core.yara_engine import YaraEngine
 
@@ -354,18 +356,13 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
         except Exception as e:
             self.yara_engine = None  # type: ignore[assignment]
             self._notify_ui(f"Static analysis failed: {e}", "WARN")
-        try:  # headers, sections, imports and strings: also untrusted parsing, so also in the worker
-            run.static_info = await self._parse("static_info", {"target": run.sample_path})
+        try:
+            run.static_info = await headers
             self._notify_ui(f"File type: {run.static_info['type']}")
             for text in run.static_info.get("strong", []):
                 self._notify_ui(f"Static analysis: {text}", "WARN")
         except Exception as e:
             self._notify_ui(f"Static file analysis failed: {e}", "WARN")
-        try:  # the similarity hash: plain byte counting, no parsing
-            if fuzzy := await asyncio.to_thread(tlsh_hash.hash_file, run.sample_path):
-                run.static_info["tlsh"] = fuzzy
-        except (OSError, ValueError) as e:
-            self._notify_ui(f"Could not compute the TLSH: {e}", "WARN")
         if self.config["analysis"].get("capa", True) and str(run.static_info.get("type", "")).startswith(("PE", "ELF")):
             run.capa_task = asyncio.create_task(self._capa(run))
 
@@ -422,7 +419,6 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
             if not sample_id:
                 self._notify_ui("Failed to create sample record in database.", "CRITICAL")
                 return False
-            await self.db.set_tlsh(run.sha256, run.static_info.get("tlsh"))
             run.analysis_id = self.analysis_id = await self.db.create_analysis(
                 sample_id, datetime.now(), guest_os=run.base_vm, snapshot=run.snapshot
             )
@@ -637,10 +633,7 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
         await self._cmd(run, f"{drop}mkdir -p -m 700 {q(run.workdir)}")
         free = (await self._cmd(run, f"df -Pk {q(run.workdir)} | awk 'NR==2 {{print $4}}'")).strip()
         check_guest_space(run, int(free) * 1024 if free.isdigit() else None)
-        injected = False
-        if hasattr(vm, "inject_file_via_agent"):
-            injected = await vm.inject_file_via_agent(run.guest_os, run.sample_path, run.guest_sample)
-        if not injected:
+        if not await vm.inject_file_via_agent(run.guest_os, run.sample_path, run.guest_sample):
             self._notify_ui("Agent injection failed, trying offline injection...", "WARN")
             await vm.stop_vm(run.guest_os)
             if not await vm.inject_file(run.guest_os, run.sample_path, run.guest_sample):

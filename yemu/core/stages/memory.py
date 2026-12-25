@@ -1,8 +1,6 @@
 """Memory: the YARA scan of the sample's processes, dumps, memory forensics and config extraction."""
 
 import asyncio
-import os
-import tempfile
 import time
 
 from yemu import paths
@@ -22,19 +20,11 @@ class Memory(Stage):
         if not self.yara_engine:
             self._notify_ui("No YARA engine available; skipping memory scan.", "WARN")
             return False
-        fd, local_rules = tempfile.mkstemp(prefix="yemu-rules-", suffix=".yarc")
-        os.close(fd)
-        try:
-            if not self.yara_engine.compile_to_file(local_rules):
-                self._notify_ui("Failed to compile YARA rules for in-guest scan.", "WARN")
-                return False
-            self._notify_ui("YARA rules compiled for in-guest scan.")
-            return await self.vm_manager.inject_file_via_agent(run.guest_os, local_rules, run.guest_rules)
-        finally:
-            try:
-                os.remove(local_rules)
-            except OSError:
-                pass
+        local_rules = await asyncio.to_thread(self.yara_engine.compiled_rules_file)
+        if not local_rules:
+            self._notify_ui("No YARA rules are loaded; skipping memory scan.", "WARN")
+            return False
+        return await self.vm_manager.inject_file_via_agent(run.guest_os, local_rules, run.guest_rules)
 
     async def _dump_memory(self, run):
         """The guest's RAM to a host file before anything else runs in the guest; Volatility reads it in the

@@ -24,7 +24,6 @@ class Distro:
     agent: str  # installs and starts the guest agent first, so YEMU can follow the rest
     tools: str
     desktop: str
-    package_kinds: tuple[str, ...]  # samples the guest can install with its own package manager
 
 
 CATALOG = {
@@ -41,7 +40,6 @@ CATALOG = {
             desktop="DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "
             "xubuntu-desktop-minimal xserver-xorg-input-all xfce4-terminal dbus-x11 && "
             "echo /usr/sbin/lightdm >/etc/X11/default-display-manager",
-            package_kinds=("deb",),
         ),
         Distro(
             key="fedora",
@@ -52,7 +50,6 @@ CATALOG = {
             agent="dnf install -y qemu-guest-agent",
             tools=f"dnf install -y {TOOLS}",
             desktop="dnf install -y @xfce-desktop-environment lightdm",
-            package_kinds=("rpm",),
         ),
         Distro(
             key="arch",
@@ -64,7 +61,6 @@ CATALOG = {
             tools=f"pacman -S --noconfirm --needed {TOOLS}",
             desktop="pacman -S --noconfirm --needed xorg-server xfce4 lightdm lightdm-gtk-greeter && "
             f"groupadd -rf autologin && gpasswd -a {ANALYST} autologin",
-            package_kinds=("pkg",),
         ),
         Distro(
             key="opensuse",
@@ -77,7 +73,6 @@ CATALOG = {
             tools=f"zypper --non-interactive install {TOOLS}",
             desktop="zypper --non-interactive install -t pattern xfce && zypper --non-interactive install lightdm && "
             "update-alternatives --set default-displaymanager /usr/lib/X11/displaymanagers/lightdm",
-            package_kinds=("rpm",),
         ),
     )
 }

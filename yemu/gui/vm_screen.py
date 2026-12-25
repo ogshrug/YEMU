@@ -40,7 +40,6 @@ def keysym(event):
 class VmScreen(QWidget):
     changed = Signal(list)
     failed = Signal(str)
-    connected = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -75,7 +74,6 @@ class VmScreen(QWidget):
                 self.client = client
             opened = True
             self.changed.emit([("resize", client.width, client.height)])
-            self.connected.emit(client.name)
             while True:
                 changes = client.read_update()
                 if changes:

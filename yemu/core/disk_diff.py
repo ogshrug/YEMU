@@ -73,10 +73,17 @@ def _ps(value):
 
 def windows_manifest(out):
     roots = ", ".join(_ps(r) for r in WINDOWS_ROOTS)
+    # one .NET call per folder: Get-ChildItem -Recurse through a pipeline takes three times as long. Links aren't
+    # followed, and a folder that can't be read is left out.
     return (
-        f"Get-ChildItem -LiteralPath @({roots}) -Recurse -Force -File -ErrorAction SilentlyContinue | "
-        "ForEach-Object { \"$($_.LastWriteTimeUtc.Ticks)`t$($_.Length)`t$($_.FullName)\" } | "
-        f"Set-Content -Encoding UTF8 -LiteralPath {_ps(out)}"
+        f"$w = New-Object IO.StreamWriter({_ps(out)}, $false, (New-Object Text.UTF8Encoding($true))); "
+        f"$todo = New-Object Collections.Generic.Stack[string]; foreach ($r in @({roots})) {{ $todo.Push($r) }}; "
+        "while ($todo.Count) { "
+        "try { $items = (New-Object IO.DirectoryInfo($todo.Pop())).GetFileSystemInfos() } catch { continue }; "
+        "foreach ($i in $items) { if ($i -is [IO.FileInfo]) { "
+        "$w.WriteLine(\"$($i.LastWriteTimeUtc.Ticks)`t$($i.Length)`t$($i.FullName)\") } "
+        "elseif (-not ($i.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $todo.Push($i.FullName) } } }; "
+        "$w.Close()"
     )
 
 

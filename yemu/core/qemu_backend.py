@@ -49,6 +49,7 @@ from yemu.core.vm_backend import (
 )
 
 HOST = "127.0.0.1"
+POLL = 0.25  # seconds between looks at a QEMU that is starting, stopping or writing a dump
 # guest port the host-side internet relay connects into (yemu/core/relay.py); forwarded from 127.0.0.1 only
 RELAY_GUEST_PORT = 65000
 CLONE_SUFFIX = ".clone"  # <vm>.clone<n>: the throwaway copies parallel analyses run on
@@ -347,10 +348,11 @@ class QemuBackend(VMBackend):
             pass
 
     async def _wait_stopped(self, vm_name, timeout):
-        for _ in range(int(timeout)):
+        deadline = asyncio.get_running_loop().time() + timeout
+        while asyncio.get_running_loop().time() < deadline:
             if not await self.is_running(vm_name):
                 return True
-            await asyncio.sleep(1)
+            await asyncio.sleep(POLL)
         return False
 
     async def _graceful_stop(self, vm_name, timeout=120):
@@ -615,7 +617,8 @@ class QemuBackend(VMBackend):
         state["pid"] = proc.pid
         (vm_dir / "run.json").write_text(json.dumps(state), encoding="utf-8")
 
-        for _ in range(30):
+        deadline = asyncio.get_running_loop().time() + 30
+        while asyncio.get_running_loop().time() < deadline:
             if proc.poll() is not None:
                 tail = (vm_dir / "qemu.log").read_text(encoding="utf-8", errors="replace")[-800:]
                 self._clear_run(vm_name, state)
@@ -632,7 +635,7 @@ class QemuBackend(VMBackend):
                     self._resumed.add(vm_name)
                 return True
             except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError):
-                await asyncio.sleep(1)
+                await asyncio.sleep(POLL)
         self._notify_ui("QEMU did not open its QMP socket in time.", "CRITICAL")
         self._kill(proc.pid)
         self._clear_run(vm_name, state)
@@ -897,13 +900,14 @@ class QemuBackend(VMBackend):
                 raise MemoryDumpError(f"{free >> 20} MB free on the host; the guest's {size >> 20} MB need more")
             # QEMU writes the ELF core itself, on the host; detached, so QMP stays free to poll it
             await qmp.command("dump-guest-memory", {"paging": False, "protocol": f"file:{path}", "detach": True})
-            for _ in range(timeout):
+            deadline = asyncio.get_running_loop().time() + timeout
+            while asyncio.get_running_loop().time() < deadline:
                 status = await qmp.command("query-dump") or {}
                 if status.get("status") == "completed":
                     return True
                 if status.get("status") == "failed":
                     raise MemoryDumpError("QEMU could not write the dump")
-                await asyncio.sleep(1)
+                await asyncio.sleep(POLL)
         except (OSError, asyncio.TimeoutError, AgentError, KeyError, json.JSONDecodeError) as e:
             raise MemoryDumpError(f"QEMU: {str(e) or type(e).__name__}") from e
         raise MemoryDumpError(f"the dump took longer than {timeout} s")

@@ -6,25 +6,17 @@ import subprocess
 import tempfile
 from typing import NamedTuple
 
-import requests
 import yaml
 
 from yemu import paths
 from yemu.core import programs
+from yemu.core.archives import sha256_file
 from yemu.core.qemu_tools import NO_WINDOW
 from yemu.core.vm_catalog import ANALYST, CATALOG, provision_script
 
 
 class DownloadError(Exception):
     """A download that does not match its pinned SHA-256."""
-
-
-def _sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 class WindowsIso(NamedTuple):
@@ -41,11 +33,6 @@ class WindowsPreset(NamedTuple):
 
 
 class VMProvisioner:
-    DISTROS = {
-        "ubuntu": "https://releases.ubuntu.com/24.04/ubuntu-24.04.1-live-server-amd64.iso",
-        "mint": "https://mirrors.layeronline.com/linuxmint/stable/22/linuxmint-22-cinnamon-64bit.iso",
-        "alpine": "https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/x86_64/alpine-virt-3.20.3-x86_64.iso",
-    }
     # Windows 11 Enterprise 90-day evaluations (one edition, so no product key or image choice), newest first: the
     # first is what `--distro windows` installs. Microsoft's download host, pinned by SHA-256 and size; the
     # Evaluation Center refuses scripts, so a new version is added here (scripts/check_guest_pins.py checks the
@@ -147,7 +134,7 @@ class VMProvisioner:
         pinned = sha256 or self.PINNED.get(url)
 
         if os.path.exists(target_path):
-            if not pinned or _sha256(target_path) == pinned:
+            if not pinned or sha256_file(target_path) == pinned:
                 self.logger.info(f"File {filename} already exists.")
                 return target_path
             self.logger.info(f"The cached {filename} is not the pinned version; downloading it again.")
@@ -156,6 +143,8 @@ class VMProvisioner:
         part_path = target_path + ".part"
         self.logger.info(f"Downloading {url} to {target_path}...")
         try:
+            import requests  # here: it takes a third of the CLI's start-up time
+
             with requests.get(url, stream=True, timeout=30) as response:
                 response.raise_for_status()
                 total = int(response.headers.get("content-length", 0))
@@ -183,11 +172,6 @@ class VMProvisioner:
                 pass
             raise
         return target_path
-
-    def download_iso(self, distro_name):
-        if distro_name not in self.DISTROS:
-            raise ValueError(f"Unknown distro: {distro_name}")
-        return self.download_file(self.DISTROS[distro_name])
 
     def download_windows(self, version=None, progress_callback=None):
         """The Windows 11 evaluation ISO for version (24H2, 25H2...; None: the newest YEMU knows), SHA-256 checked."""

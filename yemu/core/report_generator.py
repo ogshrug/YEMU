@@ -13,6 +13,8 @@ try:
 except ImportError:
     letter = None
 
+from yemu.core.report_model import SIGMA_SCORED, SURICATA_SCORED, describe_event, static_rows
+
 MAX_EVENT_TEXT = 300
 
 
@@ -70,15 +72,14 @@ class PDFGenerator:
         # The file itself (static analysis)
         try:
             findings = json.loads(details.get('scoring') or "{}").get('findings') or {}
-            static, archive = findings.get('static') or {}, findings.get('archive') or {}
-            url, internet = findings.get('url') or {}, findings.get('internet') or {}
         except (json.JSONDecodeError, TypeError, AttributeError):
-            static, archive, url, internet = {}, {}, {}, {}
+            findings = {}
+        static = findings.get('static') or {}
         if static:
-            from yemu.core.report_model import static_rows
-
             elements.append(Paragraph("File", self.styles['Heading2']))
-            for name, value in static_rows(static, archive, url, internet):
+            for name, value in static_rows(
+                static, findings.get('archive'), findings.get('url'), findings.get('internet')
+            ):
                 elements.append(Paragraph(f"<b>{escape(name)}:</b> {escape(str(value))}", self.styles['Normal']))
             for text in static.get('signals', []):
                 scored = " (scored)" if text in static.get('strong', []) else ""
@@ -90,10 +91,7 @@ class PDFGenerator:
             elements.append(Spacer(1, 24))
 
         # capa: capabilities and MITRE ATT&CK techniques
-        try:
-            capa = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('capa') or {}
-        except (json.JSONDecodeError, TypeError, AttributeError):
-            capa = {}
+        capa = findings.get('capa') or {}
         if capa:
             elements.append(Paragraph("Capabilities (capa)", self.styles['Heading2']))
             for t in capa.get('techniques', []):
@@ -110,10 +108,7 @@ class PDFGenerator:
             elements.append(Spacer(1, 24))
 
         # memory forensics (Volatility)
-        try:
-            memory = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('memory') or {}
-        except (json.JSONDecodeError, TypeError, AttributeError):
-            memory = {}
+        memory = findings.get('memory') or {}
         if memory.get('checked'):
             elements.append(Paragraph("Memory (Volatility)", self.styles['Heading2']))
             elements.append(
@@ -141,16 +136,13 @@ class PDFGenerator:
             elements.append(Spacer(1, 24))
 
         # Suricata
-        try:
-            suricata = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('suricata') or {}
-        except (json.JSONDecodeError, TypeError, AttributeError):
-            suricata = {}
+        suricata = findings.get('suricata') or {}
         if suricata:
             rules = suricata.get('rules') or {}
             elements.append(Paragraph("Network signatures (Suricata)", self.styles['Heading2']))
             elements.append(
                 Paragraph(
-                    escape(f"{rules.get('rules', 0):,} rules ({rules.get('source', '?')}). Shown, not scored."),
+                    escape(f"{rules.get('rules', 0):,} rules ({rules.get('source', '?')}). {SURICATA_SCORED}"),
                     self.styles['Normal'],
                 )
             )
@@ -167,10 +159,7 @@ class PDFGenerator:
             elements.append(Spacer(1, 24))
 
         # Sigma
-        try:
-            sigma = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('sigma') or {}
-        except (json.JSONDecodeError, TypeError, AttributeError):
-            sigma = {}
+        sigma = findings.get('sigma') or {}
         if sigma:
             rules = sigma.get('rules') or {}
             elements.append(Paragraph("Sigma rules", self.styles['Heading2']))
@@ -178,7 +167,7 @@ class PDFGenerator:
                 Paragraph(
                     escape(
                         f"{len(sigma.get('matches') or [])} of {rules.get('rules', 0):,} SigmaHQ rules "
-                        f"({rules.get('release', '?')}, Detection Rule License 1.1) matched. Shown, not scored."
+                        f"({rules.get('release', '?')}, Detection Rule License 1.1) matched. {SIGMA_SCORED}"
                     ),
                     self.styles['Normal'],
                 )
@@ -193,10 +182,7 @@ class PDFGenerator:
             elements.append(Spacer(1, 24))
 
         # process dumps
-        try:
-            dumps = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('process_dumps') or []
-        except (json.JSONDecodeError, TypeError, AttributeError):
-            dumps = []
+        dumps = findings.get('process_dumps') or []
         if dumps:
             elements.append(Paragraph("Process dumps", self.styles['Heading2']))
             for d in dumps[:40]:
@@ -206,10 +192,7 @@ class PDFGenerator:
             elements.append(Spacer(1, 24))
 
         # malware configurations
-        try:
-            found = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('configs') or []
-        except (json.JSONDecodeError, TypeError, AttributeError):
-            found = []
+        found = findings.get('configs') or []
         for c in found[:10]:
             elements.append(
                 Paragraph(escape(f"Configuration: {c.get('family')} {c.get('version') or ''}"), self.styles['Heading2'])
@@ -225,10 +208,7 @@ class PDFGenerator:
             elements.append(Spacer(1, 24))
 
         # Interaction
-        try:
-            it = (json.loads(details.get('scoring') or "{}").get('findings') or {}).get('interaction') or {}
-        except (json.JSONDecodeError, TypeError, AttributeError):
-            it = {}
+        it = findings.get('interaction') or {}
         if it:
             elements.append(Paragraph("Interaction", self.styles['Heading2']))
             lines = []
@@ -305,15 +285,7 @@ class PDFGenerator:
             except (json.JSONDecodeError, TypeError):
                 det = {}
 
-            if ev_type == 'process':
-                desc = f"PID {det.get('pid', 'N/A')}: {det.get('action', 'unknown')} {det.get('path', '')}"
-            elif ev_type == 'network':
-                desc = f"Connect to {det.get('dst_ip', 'unknown')}:{det.get('dst_port', 'unknown')}"
-            elif ev_type == 'file':
-                desc = f"{det.get('action', 'unknown')} {det.get('path', 'unknown')}"
-            else:
-                desc = str(det)
-
+            desc = describe_event(ev_type, det)
             if len(desc) > MAX_EVENT_TEXT:  # a table row taller than a page stops the whole PDF
                 desc = desc[:MAX_EVENT_TEXT] + "..."
             event_data.append([str(ts), ev_type, Paragraph(escape(desc), self.styles['Normal'])])

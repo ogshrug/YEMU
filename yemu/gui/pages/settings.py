@@ -33,7 +33,7 @@ from yemu.core.updates import REPO_URL
 from yemu.core.vm_backend import BACKENDS
 from yemu.core.yara_sync import RuleSyncError, describe_source, syncs_from_config
 from yemu.gui import theme
-from yemu.gui.widgets import BrandLogo, MessageBox, PathLabel, button, card, label, page_header, show_status
+from yemu.gui.widgets import BrandLogo, MessageBox, PathLabel, button, card, human_size, label, page_header, show_status
 
 RULE_SOURCES = [
     ("YARA Forge core (recommended)", "forge:core"),
@@ -41,10 +41,6 @@ RULE_SOURCES = [
     ("YARA Forge full (most false positives)", "forge:full"),
     ("Custom GitHub repository", "repo"),
 ]
-
-
-def _size(n):
-    return f"{n / 2**30:.1f} GB" if n >= 2**30 else f"{max(1, round(n / 2**20))} MB"
 
 
 def _spin(lo, hi, suffix=""):
@@ -92,7 +88,7 @@ class SettingsPage(QWidget):
         self.default_vm = QLineEdit()
         self.default_snap = QLineEdit()
         self.agent_timeout = _spin(30, 3600, " s")
-        self.exec_wait = _spin(0, 3600, " s")
+        self.exec_wait = _spin(0, 86400, " s")
         self.timeout = _spin(60, 86400, " s")
         self.max_sample = _spin(0, 1 << 20, " MB")
         self.max_sample.setSpecialValueText("No limit")
@@ -558,7 +554,7 @@ class SettingsPage(QWidget):
         def done(result):
             count, size = result
             self.dump_usage.setText(
-                f"{count} dump{'s' * (count != 1)} on disk, {_size(size)}" if count else "No memory dumps on disk"
+                f"{count} dump{'s' * (count != 1)} on disk, {human_size(size)}" if count else "No memory dumps on disk"
             )
             self.dump_delete.setEnabled(bool(count))
 
@@ -574,7 +570,7 @@ class SettingsPage(QWidget):
             return
 
         def done(result):
-            show_status(self, f"Deleted {result[0]} memory dump(s), {_size(result[1])}")
+            show_status(self, f"Deleted {result[0]} memory dump(s), {human_size(result[1])}")
             self._show_dump_usage()
 
         self.ctx.bridge.call_sync(memory_forensics.cleanup, None, on_result=done)
