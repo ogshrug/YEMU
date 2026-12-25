@@ -166,6 +166,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "threat_intel_network": 60,  # the sample contacted an IP, domain or URL on an abuse.ch list
         "threat_intel_sample": 70,  # the sample's own hash is on an abuse.ch list
         "threat_intel_signed": 15,  # ... but the sample is validly signed (a real tool a campaign shipped)
+        "forged_signature": 35,  # a Windows file whose signature was made for another file
         "static_signal": 15,  # each (at most 2): signs in the file itself benign software rarely shows
         "malware_config": 70,  # a known family's configuration decoded from the sample, a dropped file or a dump
         "memory_injection": 35,  # the sample's processes hold code in memory no file backs (memory forensics)
@@ -360,6 +361,7 @@ behaviour_chain_strong = 60 # each decisive one: reverse shell, secrets read the
 threat_intel_network = 60   # contacted an IP, domain or URL on an abuse.ch list
 threat_intel_sample = 70    # the sample's own hash is on an abuse.ch list
 threat_intel_signed = 15    # listed, but validly signed (Windows): a real tool a campaign shipped
+forged_signature = 35       # a Windows file whose signature was made for another file
 static_signal = 15          # each (at most 2): injection imports, ELF without section headers, UPX-packed ELF, ...
 malware_config = 70         # a known malware family's configuration (C2s, keys) decoded and checked
 memory_injection = 35       # memory forensics: the sample's processes hold code no file backs (injected, unpacked)

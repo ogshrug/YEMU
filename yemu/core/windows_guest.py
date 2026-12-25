@@ -245,14 +245,18 @@ class WindowsGuest:
         digest = await self.ps(f"(Get-FileHash -Algorithm SHA256 -LiteralPath {q(run.guest_sample)}).Hash")
         if digest.strip().lower() != run.sha256:
             raise AnalysisAborted("The sample copied into the VM does not match the original (SHA-256 differs).")
-        run.signer = signer_name(
+        run.signer = await self.signed_by(run.guest_sample)
+        if run.signer:
+            self.orch._notify_ui(f"The sample is validly signed by {run.signer}")
+
+    async def signed_by(self, path):
+        """Who validly signed a file in the guest ('' when nobody did)."""
+        return signer_name(
             await self.ps(
-                f"$s = Get-AuthenticodeSignature -LiteralPath {q(run.guest_sample)}; "
+                f"$s = Get-AuthenticodeSignature -LiteralPath {q(path)}; "
                 "if ($s.Status -eq 'Valid') { $s.SignerCertificate.Subject }"
             )
         )
-        if run.signer:
-            self.orch._notify_ui(f"The sample is validly signed by {run.signer}")
 
     async def manual(self):
         """The VM stays up for hands-on analysis: give the analyst account a fresh password."""

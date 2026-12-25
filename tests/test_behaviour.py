@@ -6,7 +6,7 @@ from yemu.core import heuristics
 from yemu.core.behaviour_monitor import BehaviourMonitor, _unescape, dns_query_name
 from yemu.core.report_model import build_report
 from yemu.core.stages.common import sample_kind
-from yemu.core.threat_scorer import ThreatScorer
+from yemu.core.threat_scorer import ThreatScorer, rule_scores
 
 # glibc's resolver as strace prints it: the 12-byte label length comes out as \f
 DNS_SEND = (
@@ -293,3 +293,65 @@ def test_a_signed_installer_updating_itself_is_clean_and_a_signed_stealer_is_not
     assert scorer.get_verdict(scorer.compute({**installer, "signer": "Example Ltd."})) == "clean"
     for proof in ({"strong_chains": 1}, {"intel_network": 1}, {"malware_configs": 1}, {"behaviour_chains": 2}):
         assert scorer.get_verdict(scorer.compute({**installer, "signer": "Example Ltd.", **proof})) != "clean"
+
+
+def _dns(name):
+    return {"type": "network", "action": "dns", "query": name, "path": name, "pid": "9", "source": "sysmon"}
+
+
+def _chains(*events):
+    return [r["text"] for r in _run(*events)["reasons"] if r["kind"] == "chain"]
+
+
+def test_a_sample_deleting_itself_through_cmd_is_a_chain():
+    gone = r'cmd.exe /C choice /C Y /N /D Y /T 3 & Del "C:\yemu-1\a.exe"'
+    assert any("Deleted itself" in t for t in _chains(_win(r"C:\Windows\System32\cmd.exe", gone)))
+    other = r'cmd.exe /C Del "C:\yemu-1\data.exe"'
+    assert not _chains(_win(r"C:\Windows\System32\cmd.exe", other))
+
+
+def test_going_through_a_list_of_servers_counts_unless_signed():
+    names = [f"www.host{i}.xyz" for i in range(6)]
+    found = _run(*map(_dns, names))
+    assert any("a list of 6 servers" in r["text"] for r in found["reasons"])
+    assert ThreatScorer().compute(found) == 45 and ThreatScorer().compute({**found, "signer": "Mozilla"}) == 0
+    assert not _chains(*map(_dns, names[:5]), _dns("ocsp.digicert.com"), _dns("go.microsoft.com"))
+    assert not _chains(*[_dns(f"cdn{i}.example.com") for i in range(9)])  # one company's servers
+
+
+def test_asking_several_services_for_the_public_address_is_a_chain_and_one_is_not():
+    assert any("its own public address" in t for t in _chains(_dns("checkip.dyndns.org"), _dns("reallyfreegeoip.org")))
+    one = _run(_dns("ip-api.com"))
+    assert one["behaviour_chains"] == 0 and one["syscall_alerts"] == 1
+
+
+def _quit(*events, after=8.0, code=0, **static):
+    start = {**_win(r"C:\yemu-1\s.exe", r"C:\yemu-1\s.exe"), "pid": "9", "timestamp": 100.0}
+    end = {"type": "process", "action": "exit", "pid": "9", "code": code, "timestamp": 100.0 + after}
+    found = heuristics.analyse([start, *events, end], kind="windows")
+    found["static"] = {"type": "PE32 executable (GUI) x86 .NET", "authenticode": False, **static}
+    found["capa"] = {"capabilities": [{"name": "reference analysis tools strings", "namespace": "anti-analysis"}]}
+    heuristics.add_evasion(found)
+    return found["behaviour_chains"]
+
+
+def test_a_program_that_looks_for_a_sandbox_and_quits_is_evading():
+    opened = _file(r"C:\Windows\System32\a.dll", "s.exe")
+    background = {"type": "network", "action": "dns", "query": "go.microsoft.com", "source": "fakenet"}
+    assert _quit(opened, background) == 1
+    assert _quit(after=40.0) == _quit(code=0xC000042C) == 0  # stayed a while; needs administrator rights
+    assert _quit(_file(r"C:\Users\a\x.txt", "s.exe", "write", created=True)) == 0  # it did something
+    assert _quit(type="PE32 executable (console) x86") == _quit(authenticode=True) == 0
+
+
+def test_old_packages_in_the_package_cache_are_an_installers_to_delete():
+    gone = [_file(rf"C:\ProgramData\Package Cache\{{A}}v1\p{i}.msi", "setup.exe", "delete") for i in range(6)]
+    assert _run(*gone)["syscall_alerts"] == 0
+
+
+def test_yara_matches_in_the_publishers_own_program_are_loose_ones():
+    hit = {"rule": "SomeFamily", "meta": {"score": "75"}, "source": "dropped"}
+    tool = {"rule": "DITEKSHEN_INDICATOR_TOOL_UAC_NSISUAC", "meta": {"score": "75"}, "source": "dropped"}
+    assert rule_scores([hit, tool], "Figma") == {hit["rule"]: 75, tool["rule"]: 50}
+    assert rule_scores([{**hit, "signer": "Figma"}], "Figma") == {hit["rule"]: 50}
+    assert rule_scores([{**hit, "signer": "Figma"}, tool]) == {hit["rule"]: 75, tool["rule"]: 75}

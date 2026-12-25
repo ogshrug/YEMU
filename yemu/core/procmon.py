@@ -22,6 +22,7 @@ RECORDED = {
     "RegCreateKey", "RegDeleteValue", "RegDeleteKey", "TCP Connect", "UDP Send",
 }  # fmt: skip
 RECORDED_PREFIXES = ("SetDispositionInformation", "SetRenameInformation")
+EXIT = re.compile(r"Exit Status: (-?\d+)")
 HIDDEN_ATTR = re.compile(r"FileAttributes: ([A-Z]*[HS][A-Z]*)\b")
 
 
@@ -44,14 +45,18 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0, roots=(), after_re
     day = day or datetime.now()
     needles = [n for n in (sample_path.lower(), *(r.lower() for r in roots)) if n]
     procs: dict[str, dict] = {}  # pid -> process_name, exe_path, cmdline, ppid (sample tree only)
-    seen = set()  # (pid, action, path): one event per file or key per process, not per call
+    # (pid, action, path, worked) -> event: one event per file or key per process, not per call. An installer looks
+    # for a file (not there) and then makes it: both are kept, or cleaning up would look like deleting someone's file
+    seen: dict[tuple, dict] = {}
     events = []
 
     def add(base, etype, action, target, **extra):
-        key = (base["pid"], action, target)
+        key = (base["pid"], action, target, "result" in base)
         if key not in seen:
-            seen.add(key)
-            events.append({**base, "type": etype, "action": action, "path": target, **extra})
+            seen[key] = {**base, "type": etype, "action": action, "path": target, **extra}
+            events.append(seen[key])
+        elif extra.get("created"):
+            seen[key]["created"] = True
 
     def executed(pid, row, image):
         # like strace's execve, the event belongs to the new process, so the tree shows its own command line
@@ -99,6 +104,11 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0, roots=(), after_re
                 executed(pid, row, procs[pid].get("exe_path") or row.get("Process Name", ""))
             continue
         if op == "Process Exit":  # Windows hands the PID out again: whatever gets it next isn't the sample's
+            if m := EXIT.search(detail):
+                proc = procs[pid]
+                base = {"pid": pid, "ppid": proc["ppid"], "process_name": proc.get("process_name", ""),
+                        "timestamp": _epoch(row.get("Time of Day", ""), day, skew), "syscall": op}  # fmt: skip
+                add(base, "process", "exit", proc.get("exe_path") or "", code=int(m.group(1)) & 0xFFFFFFFF)
             del procs[pid]
             continue
         proc = procs[pid]

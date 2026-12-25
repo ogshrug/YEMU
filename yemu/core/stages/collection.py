@@ -214,8 +214,10 @@ class Collection(Stage):
                     )
                     if got and rules:
                         found = await self._parse("yara_scan", {"rules": rules, "target": str(local)})
+                        # a signed installer's own program, signed by the same publisher
+                        own = found and run.signer and await run.windows.signed_by(d["path"]) == run.signer
                         for m in found:
-                            m.update(source="dropped", path=d["path"])
+                            m.update(source="dropped", path=d["path"], **({"signer": run.signer} if own else {}))
                             self._notify_ui(f"YARA match in dropped file {d['path']}: {m['rule']}", "WARN")
                         run.dropped_matches += found
                         d["yara"] = sorted({m["rule"] for m in found})

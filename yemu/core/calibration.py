@@ -121,7 +121,7 @@ def _findings(case):
          "source": source}
         for rule, score, source in case["yara"]
     ]  # fmt: skip
-    found["yara_scores"] = list(rule_scores(matches).values())
+    found["yara_scores"] = list(rule_scores(matches, case.get("signer")).values())
     found["intel_network"] = case["intel"]["network"]
     found["intel_sample"] = case["intel"]["sample"]
     found["signer"] = case.get("signer", "")

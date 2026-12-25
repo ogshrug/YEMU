@@ -104,7 +104,7 @@ STRONG_CHAINS = {
     "survives_reboot",
 }  # fmt: skip
 # chains an ordinary installer makes too; they don't count for a validly signed file (threat_scorer.py)
-INSTALLER_CHAINS = {"download_exec", "download_persist"}
+INSTALLER_CHAINS = {"download_exec", "download_persist", "server_list"}
 HISTORY = ("/.bash_history", "/.zsh_history", "/.python_history", "/.lesshst", "/.viminfo", "/recently-used.xbel")
 STDIN_SHELLS = {"sh", "bash", "dash", "zsh", "sh -s", "bash -s", "/bin/sh", "/bin/bash", "sh -", "bash -"}
 MASS_DELETE = 5  # deleting this many of the user's files (not ones the sample made, not caches) is destruction
@@ -159,7 +159,12 @@ LOLBINS = {
 LOADERS = {"rundll32.exe", "regsvr32.exe", "wscript.exe", "cscript.exe", "mshta.exe", "powershell.exe", "pwsh.exe"}
 # scratch space a sample may freely clean up after itself
 # \windows\systemtemp: SYSTEM's temp folder since 24H2, where PowerShell drops and deletes __PSScriptPolicyTest_*
-WIN_PRIVATE = (r"\appdata\local\temp", r"\windows\temp", r"\windows\systemtemp", r"\windows\prefetch", r"c:\yemu-")
+# \package cache: where installers keep their packages, and drop the old ones after an update
+WIN_PRIVATE = (
+    r"\appdata\local\temp", r"\windows\temp", r"\windows\systemtemp", r"\windows\prefetch", r"c:\yemu-",
+    r"c:\programdata\package cache" + "\\",
+)  # fmt: skip
+WIN_DELETES = re.compile(r"(?i)\b(?:del|erase|remove-item)\b")
 
 
 # sites where stealers (Vidar, Lumma, ...) keep their server's address in a public profile. A program for one of them
@@ -168,6 +173,19 @@ DEAD_DROPS = {
     "Telegram": ("t.me", "telegram.me"),
     "Steam": ("steamcommunity.com",),
 }
+# services that tell a caller its public address: one is common enough, several in a run is how stealers do it
+IP_LOOKUPS = (
+    "ip-api.com", "ipify.org", "ipinfo.io", "checkip.dyndns.org", "checkip.amazonaws.com", "reallyfreegeoip.org",
+    "freegeoip.app", "icanhazip.com", "ifconfig.me", "ipwho.is", "ipwhois.app", "geoplugin.net", "api.myip.com",
+    "whatismyipaddress.com", "ipecho.net", "ident.me",
+)  # fmt: skip
+SERVER_LIST = 6  # unrelated names asked for by an unsigned sample: a list of servers, tried one after the other
+# asked for by Windows' own code inside any program: Microsoft's, and certificate checks
+OS_NAMES = (
+    "microsoft.com", "windows.com", "windowsupdate.com", "msftncsi.com", "msftconnecttest.com", "live.com",
+    "office.com", "digicert.com", "symcb.com", "symcd.com", "verisign.com", "sectigo.com", "globalsign.com", "arpa",
+)  # fmt: skip
+QUIET_EXIT = 15  # seconds: a program that ended by itself sooner than this, without doing anything
 AUTOIT_SCRIPT = re.compile(r"[^\s\"]+\.(?:a3x|au3)\b", re.I)
 
 
@@ -176,11 +194,12 @@ def contacted(rows):
     return {str(r[k]).lower().rstrip(".") for r in rows for k in ("query", "sni", "host") if r.get(k)}
 
 
+def _under(name, hosts):
+    return any(name == h or name.endswith("." + h) for h in hosts)
+
+
 def _dead_drops(names):
-    return [
-        site for site, hosts in DEAD_DROPS.items()
-        if any(n == h or n.endswith("." + h) for n in names for h in hosts)
-    ]  # fmt: skip
+    return [site for site, hosts in DEAD_DROPS.items() if any(_under(n, hosts) for n in names)]
 
 
 def analyse(events, kind="", fake_ips=(), names=()):
@@ -212,6 +231,8 @@ def analyse(events, kind="", fake_ips=(), names=()):
     packaging: set[str] = set()  # pids of apt and dpkg and everything they start
     persist_paths: set[str] = set()  # Windows: autostart files and keys the sample wrote
     started, copies = "", 0  # Windows: the sample's command line, and how often it started itself with the same one
+    asked: set[str] = set()  # Windows: names the sample's processes looked up
+    began, idle, quiet_exit = None, True, False  # Windows: when the sample started, and if it did anything at all
     sample = None  # the first program run is the sample itself
 
     def add(kind, text, techniques):
@@ -255,7 +276,18 @@ def analyse(events, kind="", fake_ips=(), names=()):
                     low,
                     ev.get("cmdline", ""),
                 )  # YEMU's own launch of the sample (cmd.exe /c, powershell.exe -File, ...): not scored
+                began = (ev.get("pid"), ev.get("timestamp"))
                 continue
+            if etype == "process" and ev.get("action") == "exit":
+                if began and ev.get("pid") == began[0] and began[1] and ev.get("timestamp"):
+                    quiet_exit = idle and not ev.get("code") and 0 <= ev["timestamp"] - began[1] < QUIET_EXIT
+                continue
+            if etype == "network" and ev.get("action") == "dns" and ev.get("source") == "sysmon":
+                asked.add(str(ev.get("query") or "").lower().rstrip("."))
+            # the fake internet's requests are the whole guest's; opening files and loading modules is just starting up
+            started_up = etype == "module" or ev.get("action") in ("open", None)
+            if not started_up and not ev.get("result") and ev.get("source") != "fakenet":
+                idle = False
             if after and etype == "process" and ev.get("action") == "execute" and not ev.get("result"):
                 what = ev.get("cmdline") or path
                 chain("survives_reboot", f"Started again after the reboot: {what[:160]}")
@@ -271,6 +303,8 @@ def analyse(events, kind="", fake_ips=(), names=()):
                 copies += 1
                 if copies == 2:
                     chain("self_copies", "Started copies of itself again and again, as packed malware does to unpack")
+            if executes and sample and WIN_DELETES.search(cmdline) and _names(cmdline.lower(), _program(sample)):
+                chain("self_delete", f"Deleted itself: {cmdline[:160]}")
             hides = etype == "file" and ev.get("action") == "hide" and not ev.get("result")
             if executes and low.endswith("\\attrib.exe") and HIDE_ATTR.search(cmdline):
                 hidden.update(WIN_PATH.findall(cmdline.lower()))
@@ -430,6 +464,14 @@ def analyse(events, kind="", fake_ips=(), names=()):
         chain("pipe_to_shell", f"Fed code from {how} straight into a shell")
     if len(sites := _dead_drops(names)) > 1:
         chain("dead_drop", f"Looked on {' and '.join(sites)}, where stealers hide their server's address")
+    if lookups := sorted(n for n in asked if _under(n, IP_LOOKUPS)):
+        if len(lookups) > 1:
+            chain("ip_lookup", f"Asked several services for its own public address ({', '.join(lookups)[:160]})")
+        else:
+            add("suspicious", f"Asked {lookups[0]} for its own public address", attack.CHAINS["ip_lookup"])
+    domains = {".".join(n.split(".")[-2:]) for n in asked if "." in n and not _under(n, OS_NAMES)}
+    if len(domains) >= SERVER_LIST:
+        chain("server_list", f"Went through a list of {len(domains)} servers ({', '.join(sorted(domains)[:4])}, ...)")
     deleted = [r for r in reasons if r["kind"] == "suspicious" and r["text"].startswith("Deleted ")]
     if len(deleted) >= MASS_DELETE:
         chain("mass_delete", f"Deleted {len(deleted)} of the user's files and folders")
@@ -440,12 +482,32 @@ def analyse(events, kind="", fake_ips=(), names=()):
         "behaviour_chains": sum(k not in STRONG_CHAINS for k in chains),
         "strong_chains": sum(k in STRONG_CHAINS for k in chains),
         "installer_chains": sum(k in INSTALLER_CHAINS for k in chains),  # of behaviour_chains
+        "quiet_exit": quiet_exit,
         "reasons": reasons,
     }
 
 
+def add_evasion(findings):
+    """A windowed program that names analysis tools or virtual machines (capa), and ended by itself within seconds
+    without doing anything: it saw the sandbox. Command-line tools do end at once, and signed ones are left alone."""
+    static = findings.get("static") or {}
+    looks = [
+        c["name"] for c in (findings.get("capa") or {}).get("capabilities", [])
+        if str(c.get("namespace", "")).startswith(("anti-analysis/anti-vm", "anti-analysis/anti-debugging"))
+        or c.get("name") == "reference analysis tools strings"
+    ]  # fmt: skip
+    if findings.get("quiet_exit") and looks and "(GUI)" in static.get("type", "") and not static.get("authenticode"):
+        text = f"Looked for a sandbox and quit without doing anything ({looks[0]})"
+        findings["behaviour_chains"] = findings.get("behaviour_chains", 0) + 1
+        findings["reasons"].append({"kind": "chain", "text": text, "attack": list(attack.CHAINS["evasion"])})
+
+
 def _program(low):
     return low.rsplit("\\", 1)[-1]
+
+
+def _names(cmdline, program):
+    return bool(re.search(rf"(?<![\w.-]){re.escape(program)}(?![\w.-])", cmdline))
 
 
 def _sensitive(low):

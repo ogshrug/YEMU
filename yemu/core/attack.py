@@ -12,7 +12,9 @@ TECHNIQUES = {
     "T1003.002": ("OS Credential Dumping: Security Account Manager", "Credential Access"),
     "T1003.008": ("OS Credential Dumping: /etc/passwd and /etc/shadow", "Credential Access"),
     "T1005": ("Data from Local System", "Collection"),
+    "T1008": ("Fallback Channels", "Command and Control"),
     "T1014": ("Rootkit", "Defense Evasion"),
+    "T1016": ("System Network Configuration Discovery", "Discovery"),
     "T1033": ("System Owner/User Discovery", "Discovery"),
     "T1036.004": ("Masquerading: Masquerade Task or Service", "Defense Evasion"),
     "T1037.001": ("Boot or Logon Initialization Scripts: Logon Script (Windows)", "Persistence"),
@@ -60,6 +62,7 @@ TECHNIQUES = {
     "T1486": ("Data Encrypted for Impact", "Impact"),
     "T1489": ("Service Stop", "Impact"),
     "T1490": ("Inhibit System Recovery", "Impact"),
+    "T1497.001": ("Virtualization/Sandbox Evasion: System Checks", "Defense Evasion"),
     "T1543.002": ("Create or Modify System Process: Systemd Service", "Persistence"),
     "T1543.003": ("Create or Modify System Process: Windows Service", "Persistence"),
     "T1546.004": ("Event Triggered Execution: Unix Shell Configuration Modification", "Persistence"),
@@ -111,6 +114,9 @@ CHAINS = {
     "autoit": ["T1059.010"],
     "dead_drop": ["T1102.001"],
     "self_copies": ["T1055.012"],
+    "server_list": ["T1008"],
+    "ip_lookup": ["T1016"],
+    "evasion": ["T1497.001"],
 }
 # a tool the sample ran (Linux names and Windows LOLBINs); one without a fitting technique maps to []
 TOOLS = {

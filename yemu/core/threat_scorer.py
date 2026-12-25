@@ -4,6 +4,7 @@ from pathlib import Path
 
 UNRATED_RULE_SCORE = 75  # rules without a `score` meta (YARA Forge rates its rules 0-100)
 STRONG_RULE_SCORE = 50  # only rules at least this sure count toward the many-matches bonus
+TOOL_RULE = "INDICATOR_TOOL"  # rules for tools that malware and ordinary software both use
 SIGMA_LEVELS = ("high", "critical")  # Sigma rules rated lower match ordinary admin and installer work
 # ET Open's informational, policy and hunting rules fire on ordinary traffic (an update check, a TLS version)
 SURICATA_IGNORED = ("ET INFO ", "ET POLICY ", "ET HUNTING ", "GPL INFO ", "SURICATA ")
@@ -43,10 +44,12 @@ def builtin_rules():
     return {m[1]: int(m[2]) for m in re.finditer(r"rule\s+(\w+)\s*\{.*?score\s*=\s*(\d+)", text, re.S)}
 
 
-def rule_scores(matches):
+def rule_scores(matches, signer=""):
     """{rule name: confidence 0-100} for YARA matches; a rule hit statically and in memory counts once.
     The built-in rules look for API names and words that every process has in memory (system DLLs are
-    mapped into all of them), so their memory matches are shown but not scored."""
+    mapped into all of them), so their memory matches are shown but not scored.
+    signer: who validly signed the sample. A match in a tool that malware uses too (NSIS's UAC plug-in), or in a
+    program the same publisher signed, counts as a loose one."""
     best: dict[str, int] = {}
     for m in matches:
         if m.get("source") == "memory" and m["rule"] in builtin_rules():
@@ -55,6 +58,8 @@ def rule_scores(matches):
             value = max(0, min(100, int((m.get("meta") or {}).get("score", UNRATED_RULE_SCORE))))
         except (TypeError, ValueError):
             value = UNRATED_RULE_SCORE
+        if signer and (TOOL_RULE in m["rule"] or m.get("signer") == signer):
+            value = min(value, STRONG_RULE_SCORE)
         best[m["rule"]] = max(best.get(m["rule"], 0), value)
     return best
 
@@ -79,6 +84,7 @@ class ThreatScorer:
         "threat_intel_sample": 70,
         "threat_intel_signed": 15,
         "static_signal": 15,
+        "forged_signature": 35,
         "memory_injection": 35,
         "memory_rootkit": 60,
         "malware_config": 70,
@@ -137,6 +143,8 @@ class ThreatScorer:
             score += w["threat_intel_signed"]
         # the file itself: code injection imports, an ELF without section headers, ... (at most two count)
         score += min(findings.get("static_signals", 0), 2) * w["static_signal"]
+        if findings.get("forged_signature"):
+            score += w["forged_signature"]
         # memory forensics: code no file backs in the sample's processes; a hidden process or hooked system call
         if findings.get("memory_injected", 0) > 0:
             score += w["memory_injection"]

@@ -178,6 +178,7 @@ class Findings(Stage):
             ):
                 findings["sigma"] = found
             await self._add_capa(run, findings)  # last of the slow ones: capa is still running while they do
+            heuristics.add_evasion(findings)
             findings["reasons"] += signature_reasons(findings)
             if run.interaction and (
                 run.interaction.steps or run.interaction.plan["files"] or run.interaction.plan["links"]
@@ -185,7 +186,7 @@ class Findings(Stage):
                 findings["interaction"] = run.interaction.report()
             await self._add_lookups(run, findings)
             scorer = ThreatScorer(self.config["scoring"])
-            score = scorer.compute({**findings, "yara_scores": list(rule_scores(yara_matches).values())})
+            score = scorer.compute({**findings, "yara_scores": list(rule_scores(yara_matches, run.signer).values())})
             verdict = scorer.get_verdict(score)
             if status != "completed":
                 self._notify_ui(f"Verdict is based on partial results (analysis {status}).", "WARN")

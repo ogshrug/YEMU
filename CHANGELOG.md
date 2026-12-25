@@ -6,6 +6,8 @@
   - A validly signed Windows file isn't flagged just for going online, setting up autostart and updating itself (`[scoring].signed_ordinary_max`). Everything else still counts in full, and the report says who signed the file.
   - A browser using its own profile no longer counts as stealing browser data, and neither does Edge when a sample opens a web page.
   - Windows' own `WalletService.dll` isn't a wallet, and Winsock's list of programs isn't an autostart.
+  - An installer that looks for a file, makes it and deletes it again no longer looks like it deleted someone else's file. YEMU kept only the first of those steps. Old packages cleared from Windows' package cache don't count either.
+  - A YARA match in a program that the sample's own publisher signed counts as a loose one, and so does a rule for tools that ordinary installers use too.
   - A folder named on a command line no longer counts as a downloaded file that was run.
 - Samples over 1 GB are refused by default (there was no limit). Change it in Settings under **Largest sample**, where 0 means no limit. A limit you already set stays as it is.
 - **Freesize**, a button on the Analyze page (`yemu analyze --freesize`), takes a sample of any size until you press it again.
@@ -13,7 +15,13 @@
 - **Create VM** has dropdowns for memory and CPUs, with **Custom** for any other value, and shows a recommended disk size. New Windows VMs get 6 GB and 4 CPUs unless you choose otherwise (they got 4 GB and 2).
 - A run whose behaviour trace could not be read out of the VM counts as failed. It used to count as completed, usually with the verdict clean.
 - YEMU tries a few times to reach a VM that stops answering for a moment, instead of failing the run.
-- New scored behaviour, +45: a sample that keeps starting copies of itself, as packed malware does to unpack.
+- New scored behaviour, +45 each:
+  - keeps starting copies of itself, as packed malware does to unpack
+  - deletes itself on Windows (`cmd /c del`), which was only scored on Linux
+  - goes through a list of six or more servers, unless it is validly signed
+  - asks several services for its own public address
+  - looks for a sandbox and quits within 15 seconds without doing anything (unsigned Windows programs with a window)
+- A Windows file whose signature was made for another file gets +35 (`[scoring].forged_signature`). Malware copies signatures to look trustworthy.
 
 ## 0.9.77 (2026-12-25)
 

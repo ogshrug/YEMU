@@ -493,3 +493,23 @@ def test_a_download_is_not_taken_for_running_it():
     opened = run("C:\\Windows\\System32\\wscript.exe", "wscript C:\\Users\\Public\\x.txt")
     chains = [r["text"] for r in analyse([start, fetch, opened], kind="windows")["reasons"] if r["kind"] == "chain"]
     assert chains == ["Downloaded c:\\users\\public\\x.txt and ran it"]
+
+
+def test_a_file_looked_for_then_made_keeps_both_and_the_exit_code_is_read():
+    row = '"10:00:0{}.0 AM","s.exe","9","{}","{}","{}","{}"\n'
+    made = r"C:\Users\a\AppData\Local\SquirrelTemp\x.gif"
+    write = "Desired Access: Generic Write, Disposition: OverwriteIf, OpenResult: {}"
+    csv = HEADER + "".join([
+        row.format(1, "Process Start", "", "SUCCESS", f"Parent PID: 1, Command line: {SAMPLE}"),
+        row.format(2, "CreateFile", made, "NAME NOT FOUND", write.format("")),
+        row.format(3, "CreateFile", made, "SUCCESS", write.format("Created")),
+        row.format(4, "CreateFile", made, "SUCCESS", write.format("Created")),
+        row.format(5, "SetDispositionInformationFile", made, "SUCCESS", "Delete: True"),
+        row.format(6, "Process Exit", "", "SUCCESS", "Exit Status: -1073740756, User Time: 0.1 seconds"),
+    ])  # fmt: skip
+    events = parse_procmon_csv(io.StringIO(csv), SAMPLE)
+    assert [(e["action"], "result" in e) for e in events] == [
+        ("execute", False), ("write", True), ("write", False), ("delete", False), ("exit", False),
+    ]  # fmt: skip
+    assert events[-1]["code"] == 0xC000042C
+    assert analyse(events, kind="windows")["syscall_alerts"] == 0  # it deleted its own file
