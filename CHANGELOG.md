@@ -6,6 +6,7 @@
 - The benchmark's results say which YEMU version, running time and engines they were measured with, and which engines failed. It warns before it starts if an engine is missing or files run for under a minute.
 - Fixed: `yemu update suricata` never worked on Windows.
 - capa stops after 5 minutes instead of 10 (`[analysis].capa_timeout`), and the report says when it was stopped. Before, the Capabilities tab said that only PE and ELF files are analysed.
+- Two behaviours of malware the first benchmark missed are now scored, +45 each: running an AutoIt script the sample brought along (DarkGate), and contacting both Telegram and Steam, where stealers such as Vidar keep their server's address. No benign file in the benchmark did either.
 - Dependabot no longer edits the release builds' locked requirements, which it can't do without dropping most of them.
 
 ## 0.9.76 (2026-12-22)

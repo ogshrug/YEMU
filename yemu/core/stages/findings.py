@@ -124,6 +124,8 @@ class Findings(Stage):
                 interactive.scored(run.events),
                 kind=run.kind,
                 fake_ips=fake_ips(self.config["fakenet"]),
+                # requests don't say who made them: in an interactive session it may have been the analyst
+                names=() if any(e.get("manual") for e in run.events) else heuristics.contacted(run.fakenet_rows or []),
             )
             static_info.add_findings(findings, run.static_info)
             online.add_findings(findings, run)

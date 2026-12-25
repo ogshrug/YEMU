@@ -201,3 +201,25 @@ def test_epoch_and_time_of_day_stamps_both_parse():
     (new,) = BehaviourMonitor().parse_strace([f"1796329845.250000 {line}"], pid="7")
     (old,) = BehaviourMonitor().parse_strace([f"23:59:59.500000 {line}"], pid="7")
     assert new["timestamp"] == 1796329845.25 and old["timestamp"] == 86399.5
+
+
+def _win(path, cmdline):
+    return {"type": "process", "action": "execute", "source": "procmon", "pid": "9", "path": path, "cmdline": cmdline}
+
+
+def test_an_autoit_script_run_from_outside_program_files_is_a_chain():
+    launch = _win(r"C:\yemu-1\a.exe", r"C:\yemu-1\a.exe")
+    run = _win(r"c:\temp\test\Autoit3.exe", r'"c:\temp\test\Autoit3.exe" c:\temp\test\script.a3x')
+    found = heuristics.analyse([launch, run], kind="windows")
+    assert found["behaviour_chains"] == 1 and "script.a3x" in found["reasons"][0]["text"]
+    installed = _win(r"C:\Program Files (x86)\AutoIt3\AutoIt3.exe", r"AutoIt3.exe C:\work\job.au3")
+    assert heuristics.analyse([launch, installed], kind="windows")["behaviour_chains"] == 0
+
+
+def test_going_from_telegram_to_steam_is_looking_for_a_server():
+    rows = [{"kind": "dns", "query": "Telegram.me."}, {"kind": "tls", "sni": "steamcommunity.com"}]
+    found = heuristics.analyse([], kind="windows", names=heuristics.contacted(rows))
+    assert found["behaviour_chains"] == 1 and found["reasons"][0]["attack"] == ["T1102.001"]
+    for alone in ("t.me", "steamcommunity.com", "nott.me", "steamcommunity.com.example.net"):
+        assert heuristics.analyse([], names={alone, "example.com"})["behaviour_chains"] == 0
+    assert heuristics.analyse([], names={"nott.me", "steamcommunity.com"})["behaviour_chains"] == 0

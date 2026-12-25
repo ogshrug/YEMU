@@ -17,7 +17,7 @@ VERDICTS = ("clean", "suspicious", "malicious")
 # only what heuristics.analyse reads, so a case stays small and holds no more of the guest than needed
 EVENT_FIELDS = (
     "type", "action", "path", "raw", "result", "source", "pid", "ppid", "process_name", "cmdline",
-    "dst_ip", "dst_port", "created", "mode",
+    "dst_ip", "dst_port", "created", "mode", "query", "sni", "host",
 )  # fmt: skip
 SCORED_TYPES = ("file", "process", "network", "registry")
 
@@ -111,7 +111,8 @@ def load_corpus(directory):
 
 
 def _findings(case):
-    found = heuristics.analyse(case["events"], kind=case.get("kind", ""))
+    names = heuristics.contacted(e for e in case["events"] if e.get("source") == "fakenet")
+    found = heuristics.analyse(case["events"], kind=case.get("kind", ""), names=names)
     # YEMU's own rules are rated as they are now, as a new scan of the sample would rate them
     current = builtin_rules()
     matches = [

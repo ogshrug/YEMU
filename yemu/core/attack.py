@@ -31,6 +31,7 @@ TECHNIQUES = {
     "T1059.004": ("Command and Scripting Interpreter: Unix Shell", "Execution"),
     "T1059.005": ("Command and Scripting Interpreter: Visual Basic", "Execution"),
     "T1059.006": ("Command and Scripting Interpreter: Python", "Execution"),
+    "T1059.010": ("Command and Scripting Interpreter: AutoHotKey & AutoIT", "Execution"),
     "T1070.001": ("Indicator Removal: Clear Windows Event Logs", "Defense Evasion"),
     "T1070.003": ("Indicator Removal: Clear Command History", "Defense Evasion"),
     "T1070.004": ("Indicator Removal: File Deletion", "Defense Evasion"),
@@ -40,6 +41,7 @@ TECHNIQUES = {
     "T1095": ("Non-Application Layer Protocol", "Command and Control"),
     "T1098": ("Account Manipulation", "Persistence"),
     "T1098.004": ("Account Manipulation: SSH Authorized Keys", "Persistence"),
+    "T1102.001": ("Web Service: Dead Drop Resolver", "Command and Control"),
     "T1105": ("Ingress Tool Transfer", "Command and Control"),
     "T1112": ("Modify Registry", "Defense Evasion"),
     "T1136.001": ("Create Account: Local Account", "Persistence"),
@@ -106,6 +108,8 @@ CHAINS = {
     "injection": ["T1055"],
     "tamper": ["T1055.012"],
     "survives_reboot": ["T1547.001"],
+    "autoit": ["T1059.010"],
+    "dead_drop": ["T1102.001"],
 }
 # a tool the sample ran (Linux names and Windows LOLBINs); one without a fitting technique maps to []
 TOOLS = {
