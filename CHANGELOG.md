@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.77 (2026-12-25)
 
 - `yemu benchmark` measures YEMU properly. It ran files for as long as the config said, which could be a few seconds, and never captured the network, so Suricata had nothing to read. Files now run for up to 120 seconds unless the list says otherwise, and the network is captured.
 - The benchmark's results say which YEMU version, running time and engines they were measured with, and which engines failed. It warns before it starts if an engine is missing or files run for under a minute.
