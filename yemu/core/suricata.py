@@ -83,6 +83,15 @@ logging:
 """
 
 
+# suricata-update copies its download from a temporary file that is still open, which Windows only allows when the
+# file isn't delete-on-close
+UPDATE = (
+    "import functools, tempfile; "
+    "tempfile.NamedTemporaryFile = functools.partial(tempfile.NamedTemporaryFile, delete=False); "
+    "from suricata.update.main import main; main()"
+)
+
+
 class SuricataError(RuntimeError):
     pass
 
@@ -129,12 +138,20 @@ def _manifest(folder, source):
     }  # fmt: skip
 
 
+def _update_command():
+    if sys.platform != "win32" and (tool := programs.which("suricata-update")):
+        return [tool]
+    python = programs.which("python") if getattr(sys, "frozen", False) else sys.executable
+    if not python:
+        raise SuricataError("suricata-update needs Python on the PATH (then: python -m pip install suricata-update)")
+    return [python, "-c", UPDATE]
+
+
 def update_rules(cfg, suricata=None):
     """Fetch ET Open with suricata-update (the user asks for it: it goes online) into rules_dir; the manifest records
     the result's SHA-256. ET Open has no versioned releases; suricata-update checks each download against the
     checksum the source publishes. Returns the manifest."""
-    tool = programs.which("suricata-update")
-    command = [tool] if tool else [sys.executable, "-m", "suricata.update"]
+    command = _update_command()
     folder = rules_dir(cfg)
     state = paths.data_dir() / "suricata" / "state"
     folder.mkdir(parents=True, exist_ok=True)
@@ -143,8 +160,9 @@ def update_rules(cfg, suricata=None):
     if suricata := suricata or binary(cfg):
         argv += ["--suricata", suricata]  # rules for the installed version
     try:
-        with tempfile.TemporaryDirectory(prefix="yemu-rules-") as empty:  # `python -m` imports from the working folder
-            proc = subprocess.run(argv, cwd=empty, capture_output=True, text=True, timeout=900, **NO_WINDOW)
+        with tempfile.TemporaryDirectory(prefix="yemu-rules-") as empty:  # `python -c` imports from the working folder
+            env = {**os.environ, "TMP": empty, "TEMP": empty, "TMPDIR": empty}  # what UPDATE leaves goes with it
+            proc = subprocess.run(argv, cwd=empty, env=env, capture_output=True, text=True, timeout=900, **NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise SuricataError(f"suricata-update could not run: {e} (pip install suricata-update)") from None
     if proc.returncode != 0 or not (folder / RULES_FILE).is_file():
