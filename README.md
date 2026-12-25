@@ -573,6 +573,8 @@ You can pick from these. Windows has [its own section](#windows-11-guests).
 
 They all come with an XFCE desktop that signs in as `analyst`, so programs with windows can open them. `--no-desktop` leaves it out, and the VM builds and boots faster.
 
+Memory, CPUs and disk start at the recommended size: 3 GB, 2 CPUs and 20 GB for Linux, and 6 GB, 4 CPUs and 128 GB for Windows. In the app, pick another size from the list, or **Custom** to type your own. The disk only takes up the space the VM really uses.
+
 In the app, **Create VM** does the same as `yemu vm create`:
 
 1. Downloads the distro's cloud image. The next VM reuses it.

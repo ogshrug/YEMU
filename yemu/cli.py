@@ -1110,9 +1110,9 @@ def build_parser():
         help=f"Windows only: the evaluation to install (default {VMProvisioner.WINDOWS_LATEST}, the newest)",
     )
     _preset_args(p)
-    p.add_argument("--ram", type=int, default=3072, help="MiB")
-    p.add_argument("--cpus", type=int, default=2)
-    p.add_argument("--disk", type=int, default=20, help="GiB")
+    p.add_argument("--ram", type=int, help="MiB (default 3072, Windows 6144)")
+    p.add_argument("--cpus", type=int, help="default 2, Windows 4")
+    p.add_argument("--disk", type=int, help="GiB (default 20, Windows 128)")
     p.add_argument("--backend", choices=BACKENDS)
     p.set_defaults(func=cmd_vm_create)
     p = vm_sub.add_parser(

@@ -56,6 +56,7 @@ class _Run:
         self.run_gui = run_gui
         self.run_pcap = run_pcap
         self.analysis_id = None
+        self.trace_error = None  # why the behaviour trace couldn't be collected: the run doesn't count as completed
         self.session = None  # an interactive session's clock (Add time, Stop and report)
         self.interaction = self.interaction_blob = self.interaction_folder = None  # automated interactivity
         self.kind = sample_kind(sample_path) if os.path.isfile(sample_path) else "unknown"
@@ -283,6 +284,8 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
                 await asyncio.wait_for(run.pipeline_task, timeout=self._time_limit(run))
                 if run.keep_vm:
                     status = "manual"
+                elif run.trace_error:
+                    status, error = "failed", f"The sample's behaviour could not be recorded: {run.trace_error}"
             except asyncio.TimeoutError:
                 status, error = "timeout", f"Analysis exceeded {self._time_limit(run)}s ([analysis].timeout)"
                 self._notify_ui(error, "CRITICAL")
@@ -512,6 +515,7 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
                          for r in run.relay.records],
                     )  # fmt: skip
             except Exception as e:
+                run.trace_error = str(e)
                 self._notify_ui(f"Procmon collection failed: {e}", "WARN")
             if not run.events:
                 self._notify_ui("Procmon saw nothing from the sample; it may not have started.", "WARN")

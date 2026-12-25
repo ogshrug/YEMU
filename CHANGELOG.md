@@ -10,6 +10,8 @@
 - Samples over 1 GB are refused by default (there was no limit). Change it in Settings under **Largest sample**, where 0 means no limit. A limit you already set stays as it is.
 - **Freesize**, a button on the Analyze page (`yemu analyze --freesize`), takes a sample of any size until you press it again.
 - A file inside a zip or 7z can be as big as any other sample. It was limited to 256 MB.
+- **Create VM** has dropdowns for memory and CPUs, with **Custom** for any other value, and shows a recommended disk size. New Windows VMs get 6 GB and 4 CPUs unless you choose otherwise (they got 4 GB and 2).
+- A run whose behaviour trace could not be read out of the VM counts as failed. It used to count as completed, usually with the verdict clean.
 - New scored behaviour, +45: a sample that keeps starting copies of itself, as packed malware does to unpack.
 
 ## 0.9.77 (2026-12-25)

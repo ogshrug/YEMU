@@ -120,6 +120,7 @@ class Collection(Stage):
                 interactive.attribute(run.events, run.guest_sample)
             await self._store_events(run, parsed["logs"])
         except Exception as e:
+            run.trace_error = str(e)
             self._notify_ui(f"{'eBPF trace' if run.tracer == 'ebpf' else 'Strace'} collection failed: {e}", "WARN")
         await self._disk_diff(run)
 

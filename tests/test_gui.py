@@ -1048,3 +1048,22 @@ def test_freesize_takes_the_file_the_limit_refused(gui, tmp_path):
     assert "Verdict" in page.log.toPlainText() and ctx.config["analysis"]["max_sample_mb"] == 1
     page.freesize.click()
     assert not page.start_btn.isEnabled()
+
+
+def test_create_vm_sizes_come_from_a_list_or_your_own_value(gui):
+    app, ctx, win = gui
+    from yemu.core.provisioning import recommended
+    from yemu.gui.pages.vms import CreateVMDialog
+
+    dialog = CreateVMDialog(ctx, win)
+    assert (dialog.ram.value(), dialog.cpus.value(), dialog.disk.value()) == recommended("ubuntu")
+    assert dialog.ram.combo.currentText() == "3 GB (recommended)" and dialog.ram.box.isHidden()
+    dialog.ram.combo.setCurrentIndex(dialog.ram.combo.count() - 1)
+    assert dialog.ram.combo.currentText() == "Custom" and not dialog.ram.box.isHidden()
+    assert dialog.ram.value() == 3072  # starts from the last pick
+    dialog.ram.box.setValue(5000)
+    assert dialog.ram.value() == 5000
+    dialog.distro.setCurrentIndex(dialog.distro.findData("windows"))
+    assert (dialog.ram.value(), dialog.cpus.value(), dialog.disk.value()) == recommended("windows")
+    assert "128 GB" in dialog.disk_note.text() and dialog.ram.box.isHidden()
+    dialog.deleteLater()

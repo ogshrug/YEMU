@@ -54,6 +54,12 @@ if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'DEFENDER_STILL_ON' }
 """
 
 
+def recommended(distro):
+    """(memory in MB, CPUs, disk in GB) for a new VM."""
+    ram, cpus, disk = (6144, 4, WINDOWS_DISK_GB) if distro == "windows" else (3072, 2, 20)
+    return ram, min(cpus, max(2, os.cpu_count() or 2)), disk
+
+
 class ProvisioningError(RuntimeError):
     pass
 
@@ -108,9 +114,9 @@ async def provision_vm(
     vm_name,
     distro="ubuntu",
     desktop=True,
-    ram_mb=3072,
-    cpus=2,
-    disk_gb=20,
+    ram_mb=None,
+    cpus=None,
+    disk_gb=None,
     analysis_network="malware-analysis",
     snapshot_name="clean-baseline",
     agent_timeout=900,
@@ -125,6 +131,7 @@ async def provision_vm(
     """
     Create a ready-to-analyse VM. progress(message, fraction) is called as it goes
     (fraction is None for pure log lines). Returns the guest console password.
+    ram_mb, cpus, disk_gb: None takes the recommended() size.
     windows_iso: a local Windows 11 ISO to install from instead of downloading the evaluation.
     windows_version: which evaluation to download (VMProvisioner.WINDOWS_ISOS); None installs the newest.
     debloat: Windows only; run yemu/guest/windows-debloat.ps1 before the snapshot (on by default).
@@ -132,6 +139,8 @@ async def provision_vm(
     """
     presets = lived_in.presets(presets)
     provisioner = provisioner or VMProvisioner()
+    sizes = zip((ram_mb, cpus, disk_gb), recommended(distro), strict=True)
+    ram_mb, cpus, disk_gb = (best if given is None else given for given, best in sizes)
 
     def report(msg, fraction=None):
         if progress:

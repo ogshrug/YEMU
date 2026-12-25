@@ -310,3 +310,15 @@ def test_yara_scans_empty_and_mapped_files(tmp_path):
     for target in (empty, big):
         result, _ = isolate.run("yara_scan", {"rules": str(rules), "target": str(target)}, memory_mb=64 + 8)
         assert [m["rule"] for m in result] == ["t"]
+
+
+@pytest.mark.asyncio
+async def test_a_run_with_a_lost_trace_is_not_completed(db, tmp_path):
+    class Unreachable(RecordingMock):
+        async def pull_file(self, vm_name, guest_path, local_path, max_bytes=None):
+            return False
+
+    orch = Orchestrator(db, vm_manager=Unreachable(), config=_cfg())
+    aid = await orch.run_analysis(_sample(tmp_path, b"#!/bin/sh\necho hi\n"))
+    details = await db.get_analysis_details(aid)
+    assert details["status"] == "failed" and "could not be recorded" in details["error"]
