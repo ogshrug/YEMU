@@ -172,3 +172,19 @@ def test_real_suricata_raises_the_known_alert_and_nothing_on_a_benign_capture(tm
     eve_path = suricata.run_once(suricata.binary(cfg), pcap, cfg["rules"], work, 120, 3072, confine=True)
     with open(eve_path, encoding="utf-8") as f:
         assert [a["sid"] for a in suricata.parse_eve(f)] == alerts
+
+
+def test_the_rule_updater_starts_on_every_platform(monkeypatch):
+    """suricata-update has no .exe on Windows, and its package can't be run with -m."""
+    import sys
+
+    monkeypatch.setattr(suricata.programs, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert suricata._update_command() == ["/usr/bin/suricata-update"]
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert suricata._update_command() == [sys.executable, "-c", suricata.UPDATE]
+    monkeypatch.setattr(sys, "frozen", True, raising=False)  # the bundle's own executable isn't a Python
+    assert suricata._update_command()[0] == "/usr/bin/python"
+    monkeypatch.setattr(suricata.programs, "which", lambda _name: None)
+    with pytest.raises(suricata.SuricataError, match="needs Python"):
+        suricata._update_command()

@@ -145,11 +145,33 @@ LOLBINS = {
 WIN_PRIVATE = (r"\appdata\local\temp", r"\windows\temp", r"\windows\systemtemp", r"\windows\prefetch", r"c:\yemu-")
 
 
-def analyse(events, kind="", fake_ips=()):
+# sites where stealers (Vidar, Lumma, ...) keep their server's address in a public profile. A program for one of them
+# contacts that one; going from one to another is looking for a server
+DEAD_DROPS = {
+    "Telegram": ("t.me", "telegram.me"),
+    "Steam": ("steamcommunity.com",),
+}
+AUTOIT_SCRIPT = re.compile(r"[^\s\"]+\.(?:a3x|au3)\b", re.I)
+
+
+def contacted(rows):
+    """The host names in the fake internet's requests (log rows, or stored events)."""
+    return {str(r[k]).lower().rstrip(".") for r in rows for k in ("query", "sni", "host") if r.get(k)}
+
+
+def _dead_drops(names):
+    return [
+        site for site, hosts in DEAD_DROPS.items()
+        if any(n == h or n.endswith("." + h) for n in names for h in hosts)
+    ]  # fmt: skip
+
+
+def analyse(events, kind="", fake_ips=(), names=()):
     """
     events: parsed behaviour events (dicts from BehaviourMonitor), in time order. kind: the sample type
     ("deb" for a package, whose install scripts and launchers are shell by design; "windows" for Procmon
-    events). fake_ips: addresses the fake internet answered with, which count as reaching out.
+    events). fake_ips: addresses the fake internet answered with, which count as reaching out. names: the host names
+    asked for during the run.
     Returns {"network_alerts", "persistence_detected", "syscall_alerts", "behaviour_chains", "reasons": [...]}.
     Chains are combinations benign software rarely shows (downloaded and ran a file, a shell talking to the
     internet, ...); each counts once.
@@ -230,6 +252,8 @@ def analyse(events, kind="", fake_ips=()):
                 # bitsadmin /transfer, certutil -urlcache, curl -o: the file named is a download, though the
                 # transfer itself (BITS runs in a service) may not be in the sample's process tree
                 downloaded.update(WIN_PATH.findall(cmdline.lower())[-1:])
+            if executes and "\\program files" not in low and (m := AUTOIT_SCRIPT.search(cmdline)):
+                chain("autoit", f"Ran an AutoIt script it brought along: {m.group(0)[:120]}")
             if executes and (m := REMOTE_SCRIPT.search(cmdline)):
                 chain("remote_script", f"Ran a script straight from the internet with {m.group(1)}: {cmdline[:120]}")
             if etype == "process" and ev.get("action") in ("inject", "access", "tamper"):
@@ -369,6 +393,8 @@ def analyse(events, kind="", fake_ips=()):
     if stdin_shell and tools & {"curl", "wget", "base64"}:
         how = " and ".join(sorted(tools & {"curl", "wget", "base64"}))
         chain("pipe_to_shell", f"Fed code from {how} straight into a shell")
+    if len(sites := _dead_drops(names)) > 1:
+        chain("dead_drop", f"Looked on {' and '.join(sites)}, where stealers hide their server's address")
     deleted = [r for r in reasons if r["kind"] == "suspicious" and r["text"].startswith("Deleted ")]
     if len(deleted) >= MASS_DELETE:
         chain("mass_delete", f"Deleted {len(deleted)} of the user's files and folders")

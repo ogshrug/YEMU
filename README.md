@@ -111,7 +111,7 @@ Only the sample and what it started are scored. The guest's own background traff
 | It connected to a public IP address | +15 |
 | It did something suspicious: read sensitive files (`/etc/shadow`, SSH keys, browser logins), used a downloader, interpreter or system tool (`curl`, `wget`, `nc`, `python`, `bitsadmin`, `rundll32` and others, once per tool), opened a shell, or deleted files it didn't make | +5 each, max +20 |
 | It set itself to start again: cron, systemd, init scripts, shell profiles, `ld.so.preload`, `authorized_keys`, Run keys, the Startup folder, scheduled tasks or services | +20 |
-| It did two things that normal programs rarely combine: downloaded a file and ran it, dropped a hidden file and ran it, downloaded or hid a file and set up autostart, piped a download into a shell, or collected data in a hidden file and uploaded it. Deleting itself, wiping the shell history and running a script straight from a URL (`regsvr32 /i:http`, `mshta http`) count here too | +45 each |
+| It did two things that normal programs rarely combine: downloaded a file and ran it, dropped a hidden file and ran it, downloaded or hid a file and set up autostart, piped a download into a shell, or collected data in a hidden file and uploaded it. Deleting itself, wiping the shell history and running a script straight from a URL (`regsvr32 /i:http`, `mshta http`), running an AutoIt script it brought along, and looking for a server on both Telegram and Steam count here too | +45 each |
 | It did something that's enough on its own: opened a reverse shell, read credentials or browser data and then connected out, planted an SSH key, deleted many of the user's files, replaced files with encrypted copies, or ran under a kernel thread's name (`[kworker/0:2]`) | +60 each |
 | It contacted an address on an abuse.ch list ([Threat intelligence](#threat-intelligence-abusech)) | +60 |
 | Its SHA-256 is on an abuse.ch list | +70 |
@@ -162,7 +162,7 @@ yemu benchmark set.json --rescore       # score the finished runs again with the
 
 The list is a JSON file like the one below. For each file it has the SHA-256, the verdict you expect (one or several of `clean`, `suspicious` and `malicious`) and the family. YEMU looks in `samples_dir` for `<sha256>.zip`, `<sha256>.7z` or `<sha256>`, which is how MalwareBazaar names its downloads, or for the name in `file`. The file that runs must have the SHA-256 you listed.
 
-You can set `vm`, `snapshot`, `wait`, `password` and `member` for one file or for the whole list.
+You can set `vm`, `snapshot` and `wait` for one file or for the whole list, and `password` and `member` for one file. Without `wait`, each file runs for up to 120 seconds, whatever your config says.
 
 ```json
 {"samples_dir": "samples", "wait": 120,
@@ -171,6 +171,8 @@ You can set `vm`, `snapshot`, `wait`, `password` and `member` for one file or fo
 ```
 
 The results show how much malware was caught, how many benign files were wrongly flagged, which files YEMU got wrong and how long a verdict took on average. Runs that failed or timed out are left out, and tried again next time.
+
+The results also say what they were measured with: the YEMU version, how long files ran, and which of capa, memory forensics, Suricata and Sigma were used or failed. YEMU warns you before it starts if files run for under a minute or one of those is missing, because the numbers would come out too low.
 
 Results are saved after each file, so you can stop a long benchmark and carry on later. After you change `[scoring]`, `--rescore` scores the finished runs again in seconds and marks each verdict that changed.
 
@@ -190,7 +192,7 @@ For Windows and Linux programs, YEMU runs Mandiant's [capa](https://github.com/m
 
 This isn't scored. It says what the code *can* do, and ordinary programs can do many of the same things.
 
-capa needs its [rules](https://github.com/mandiant/capa-rules), which YEMU downloads the first time or when you run `yemu sync-rules`. `yemu doctor` shows whether they're ready. Big programs take minutes, so capa stops after `[analysis].capa_timeout` (600 seconds), and files over 64 MB are skipped. Turn it off with `[analysis].capa = false`.
+capa needs its [rules](https://github.com/mandiant/capa-rules), which YEMU downloads the first time or when you run `yemu sync-rules`. `yemu doctor` shows whether they're ready. Big programs take minutes, so capa stops after `[analysis].capa_timeout` (300 seconds), and files over 64 MB are skipped. If it was stopped, the **Capabilities** tab says so. Turn it off with `[analysis].capa = false`.
 
 #### Memory forensics (Volatility)
 

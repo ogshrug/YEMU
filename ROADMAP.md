@@ -52,7 +52,7 @@ What's planned, and what's done. Sections 1 to 4 were planned at 0.6.0, and sect
 - [x] **Analyze a URL.** YEMU follows the link, redirects and downloads, and runs what's at the end. Private addresses are refused.
 - [x] **Memory forensics.** YEMU saves the guest's memory at the end of the run and reads it with Volatility 3.
 - [x] **Dump cleanup.** Old memory dumps are deleted after a few days, or when you say so. (0.9.50, `yemu cleanup`)
-- [x] **Detection benchmark on real samples.** `yemu benchmark` runs a list of files and says how often YEMU was right. The first run, on 2026-12-21, had 67 samples from MalwareBazaar and 55 benign programs. 87.5% of the verdicts were right, 80.3% of the malware was detected and 3.7% of the benign files were wrongly flagged. Most misses were Vidar, DarkGate and Formbook, so we'll work on those next.
+- [x] **Detection benchmark on real samples.** `yemu benchmark` runs a list of files and says how often YEMU was right. The first run, on 2026-12-21, had 67 samples from MalwareBazaar and 55 benign programs. 87.5% of the verdicts were right, 80.3% of the malware was detected and 3.7% of the benign files were wrongly flagged. Those numbers are too low to go by: files only ran for about 5 seconds, and memory forensics and Suricata weren't working. We'll run it again for 2 minutes per file with everything on.
 - [x] **Process dumps.** Suspicious parts of the sample's memory are copied out of Linux guests and scanned with YARA. (`yemu/core/process_dumps.py`)
 
 ## 6. Live and interactive

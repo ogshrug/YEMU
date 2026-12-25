@@ -387,12 +387,12 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
                 result = await asyncio.to_thread(isolate.run_inline, "capa", args)
             else:
                 result, _ = await asyncio.to_thread(
-                    isolate.run, "capa", args, timeout=acfg.get("capa_timeout", 600),
+                    isolate.run, "capa", args, timeout=acfg.get("capa_timeout", 300),
                     memory_mb=acfg.get("capa_memory_mb", 4096) + (os.path.getsize(run.sample_path) >> 20),
                 )  # fmt: skip
         except Exception as e:
             self._notify_ui(f"capa could not analyse the file: {e}", "WARN")
-            return None
+            return {"error": str(e)[:300]}
         if result.get("skipped"):
             self._notify_ui(f"capa skipped the file: {result['skipped']}")
             return None
