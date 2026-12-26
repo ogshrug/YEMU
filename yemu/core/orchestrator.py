@@ -463,7 +463,14 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
             await interactivity.plan(self, run)
             online.open_up(run)
             await run.windows.execute(start_sample=not run.run_gui and interactivity.launches_sample(run))
-            await interactivity.start_windows(self, run)
+            try:
+                await interactivity.start_windows(self, run)
+            except (GuestCommandError, OSError) as e:
+                if not interactivity.launches_sample(run):
+                    raise  # nothing would open the attachments
+                # the sample is already running, and may be why (it blocks programs, or restarts Windows)
+                run.interaction.tasks = []
+                self._notify_ui(f"Automated interactivity could not be started: {e}", "WARN")
             live.start(self, run)
             watcher = asyncio.create_task(self._watch_connections(run)) if run.fakenet else None
             # no mouse moved for them while the analyst uses the VM
@@ -508,7 +515,13 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
             if run.host_pcap:
                 await self._collect_pcap(run, self.config["analysis"]["max_pcap_mb"])
             try:
-                await run.windows.collect()
+                try:
+                    await run.windows.collect()
+                except (GuestCommandError, OSError) as e:
+                    self._notify_ui(f"The VM stopped answering ({e}); waiting to see if Windows restarted...", "WARN")
+                    if not await reboot.came_back(self, run, timeout=reboot.COLLECT_TIMEOUT):
+                        raise
+                    await run.windows.collect()  # Procmon's log and Sysmon's are on the disk
                 # connection attempts the firewall saw, including the failed ones Procmon never logs
                 run.events.extend(run.attempts)
                 await self._store_events(run, len({e["pid"] for e in run.events}))

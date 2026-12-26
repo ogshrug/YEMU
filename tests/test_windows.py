@@ -242,6 +242,30 @@ async def test_windows_pipeline_end_to_end(db, tmp_path):
     assert any(e["event_type"] == "registry" for e in events)
 
 
+@pytest.mark.asyncio
+async def test_a_restart_while_collecting_does_not_lose_the_run(db, tmp_path, monkeypatch):
+    class VM(FakeWindows):
+        async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+            first = not any("/OpenLog" in s for s in self.scripts)
+            out = await super().run_command(vm_name, command, shell, timeout)
+            if ("/OpenLog" in command and first) or "ConsentPromptBehaviorAdmin" in command:
+                raise GuestCommandError("the agent went away")
+            return out
+
+    async def back(orch, run, timeout=None):
+        return True
+
+    monkeypatch.setattr("yemu.core.reboot.came_back", back)
+    sample = tmp_path / "a.exe"
+    sample.write_bytes(b"MZ" + bytes(510))
+    cfg = yemu_config.load()
+    cfg["analysis"].update(execution_wait=0)
+    aid = await Orchestrator(db, vm_manager=VM(), config=cfg).run_analysis(str(sample), guest_os="win11")
+    details = await db.get_analysis_details(aid)
+    assert details["status"] == "completed", details["error"]
+    assert any(e["event_type"] == "registry" for e in await db.get_analysis_events(aid))
+
+
 @pytest.mark.parametrize("refusals,status", [(1, "completed"), (9, "failed")])
 @pytest.mark.asyncio
 async def test_a_sample_that_needs_administrator_rights_gets_them(db, tmp_path, refusals, status):
