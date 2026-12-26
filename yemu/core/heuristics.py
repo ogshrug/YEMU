@@ -96,6 +96,8 @@ REMOTE_SCRIPT = re.compile(r"(?i)\b(regsvr32|mshta)(?:\.exe)?\b.*?\bhttps?://")
 UPLOAD = re.compile(
     r"(?:--data(?:-binary|-raw|-urlencode)?|-d|-F|--form)\s+(?:[^\s=]*=)?@(\S+)|(?:-T|--upload-file|--post-file=?)\s*(\S+)"
 )
+# the Windows Installer service: it hides its own folder and checks certificates online, whatever it installs
+INSTALLER_SERVICE = re.compile(r"^\"?[a-z]:\\windows\\system32\\msiexec\.exe\"?\s+/V\s*$", re.I)
 PACKAGE_MANAGERS = {"apt", "apt-get", "dpkg", "unattended-upgrade"}
 VOLATILE = ("/dev/shm/", "/run/shm/")
 # chains that are decisive on their own; the rest need company to make a sample malicious
@@ -255,6 +257,8 @@ def analyse(events, kind="", fake_ips=(), names=(), irc=()):
     stdin_shell = False  # a shell reading its commands from a pipe (`... | sh`)
     hid_file = False  # Windows: attrib +h / +s
     hidden: set[str] = set()  # Windows: files made hidden or system
+    pids: set[str] = set()  # Windows: every process of the sample's seen so far
+    installer: set[str] = set()  # Windows: the Installer service, started by Windows and not by the sample
     packaging: set[str] = set()  # pids of apt and dpkg and everything they start
     persist_paths: set[str] = set()  # Windows: autostart files and keys the sample wrote
     started, copies = "", 0  # Windows: the sample's command line, and how often it started itself with the same one
@@ -299,6 +303,13 @@ def analyse(events, kind="", fake_ips=(), names=(), irc=()):
                 continue  # the guest's own changes are in it too: shown, never scored (as below for Linux)
             low = path.lower()
             after = ev.get("after_reboot")
+            pid = str(ev.get("pid") or "")
+            if pid not in pids:
+                pids.add(pid)
+                if INSTALLER_SERVICE.search(ev.get("cmdline") or "") and str(ev.get("ppid") or "") not in pids:
+                    installer.add(pid)
+            if pid in installer and (etype in ("network", "process") or ev.get("action") == "hide"):
+                continue
             if etype == "process" and ev.get("action") == "execute" and sample is None and not after:
                 sample, started = (
                     low,

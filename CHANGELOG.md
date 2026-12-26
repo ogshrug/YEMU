@@ -9,6 +9,8 @@
   - An installer that looks for a file, makes it and deletes it again no longer looks like it deleted someone else's file. YEMU kept only the first of those steps. Old packages cleared from Windows' package cache don't count either.
   - A YARA match in a program that the sample's own publisher signed counts as a loose one, and so does a rule for tools that ordinary installers use too.
   - A folder named on a command line no longer counts as a downloaded file that was run.
+  - Apps signed under a newer root certificate count as signed. Windows downloads such certificates when it needs them, which the VM can't, so YEMU brings the common ones.
+  - What the Windows Installer service does by itself (hiding its folder, checking certificates online, listing the installed files in the registry) isn't counted against the sample.
   - A validly signed installer that runs a helper script from its temporary folder no longer matches as a Sigma hit.
 - Samples over 1 GB are refused by default (there was no limit). Change it in Settings under **Largest sample**, where 0 means no limit. A limit you already set stays as it is.
 - **Freesize**, a button on the Analyze page (`yemu analyze --freesize`), takes a sample of any size until you press it again.

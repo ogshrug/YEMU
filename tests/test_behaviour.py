@@ -447,3 +447,31 @@ def test_a_signed_installer_may_run_scripts_from_its_temporary_folder():
     findings = {"sigma": {"matches": [{"title": title, "level": "high"}]}}
     assert ThreatScorer().compute(findings) == 30
     assert ThreatScorer().compute({**findings, "signer": "DBeaver Corp"}) == 0
+
+
+def test_the_installer_services_own_work_is_not_the_samples():
+    service = r"C:\WINDOWS\system32\msiexec.exe /V"
+
+    def run(parent):
+        def ev(pid, ppid, cmdline, **e):
+            return {"source": "procmon", "pid": pid, "ppid": ppid, "cmdline": cmdline, "process_name": "m.exe", **e}
+
+        exe = r"C:\Windows\System32\msiexec.exe"
+        key = r"HKU\S-1\Software\Microsoft\Windows\CurrentVersion\Run\App"
+        return heuristics.analyse(
+            [
+                ev("9", "1", "msiexec /i a.msi", type="process", action="execute", path=exe),
+                ev("20", parent, service, type="process", action="execute", path=exe),
+                ev("20", parent, service, type="file", action="hide", path=r"C:\Windows\Installer"),
+                ev("20", parent, service, type="network", action="connect", dst_ip="93.184.216.34", dst_port=80),
+                ev("20", parent, service, type="registry", action="set", path=key),
+            ],
+            kind="windows",
+        )
+
+    by_windows, by_sample = run("800"), run("9")
+    assert by_windows["behaviour_chains"] == 0 and by_windows["network_alerts"] == 0
+    assert by_windows["syscall_alerts"] == 0
+    assert by_windows["persistence_detected"]  # what the package sets up still counts
+    # a sample that starts something under that name itself doesn't get away with it
+    assert by_sample["behaviour_chains"] and by_sample["network_alerts"]

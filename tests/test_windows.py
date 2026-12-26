@@ -589,3 +589,49 @@ def test_a_file_looked_for_then_made_keeps_both_and_the_exit_code_is_read():
     ]  # fmt: skip
     assert events[-1]["code"] == 0xC000042C
     assert analyse(events, kind="windows")["syscall_alerts"] == 0  # it deleted its own file
+
+
+@pytest.mark.parametrize(
+    "first,then,signer,trusted",
+    [
+        ("Valid|CN=Example Ltd", "", "Example Ltd", False),
+        ("UnknownError|CN=Example Ltd", "Valid|CN=Example Ltd", "Example Ltd", True),  # its root was missing
+        ("UnknownError|CN=Fake", "UnknownError|CN=Fake", "", True),  # signed by itself
+        ("HashMismatch|CN=Example Ltd", "", "", False),
+        ("NotSigned|", "", "", False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_signature_whose_root_the_vm_lacks(first, then, signer, trusted):
+    from types import SimpleNamespace
+
+    from yemu.core.windows_guest import WindowsGuest
+
+    answers, scripts, copied = [first, then], [], []
+
+    class VM:
+        async def run_command(self, vm, command, **kwargs):
+            scripts.append(command)
+            return answers.pop(0) if "Get-AuthenticodeSignature" in command else ""
+
+        async def inject_file_via_agent(self, vm, local, guest):
+            copied.append(local)
+            return True
+
+    guest = WindowsGuest(SimpleNamespace(vm_manager=VM()), SimpleNamespace(guest_os="win11"))
+    assert await guest.signed_by(r"C:\yemu-1\a.msi") == signer
+    assert bool(copied) == trusted == any("'Root', 'LocalMachine'" in s for s in scripts)
+
+
+def test_the_signing_roots_are_the_certificates_they_say():
+    import base64
+    import hashlib
+    import re
+
+    from yemu.core.windows_guest import SIGNING_ROOTS
+
+    text = SIGNING_ROOTS.read_text(encoding="utf-8")
+    found = re.findall(r"# SHA-1 (\w{40})\n-----BEGIN CERTIFICATE-----\n(.+?)\n-----END CERTIFICATE-----", text, re.S)
+    assert len(found) == text.count("BEGIN CERTIFICATE") > 20
+    for sha1, body in found:
+        assert hashlib.sha1(base64.b64decode(body)).hexdigest().upper() == sha1

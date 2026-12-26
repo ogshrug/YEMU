@@ -25,6 +25,17 @@ YARA = TOOLS + r"\yara64.exe"
 SYSMON = TOOLS + r"\Sysmon64.exe"
 SYSMON_CONFIG = TOOLS + r"\sysmon.xml"
 # Installs Sysmon (VMs provisioned before YEMU had it) or loads YEMU's configuration into it; then the newest record
+SIGNING_ROOTS = paths.PACKAGE_DIR / "guest" / "signing-roots.pem"
+# trusts the certificates in SIGNING_ROOTS, then deletes the file; the VM is reverted after the run
+TRUST_ROOTS = r"""
+$store = New-Object Security.Cryptography.X509Certificates.X509Store 'Root', 'LocalMachine'
+$store.Open('ReadWrite')
+foreach ($m in [regex]::Matches([IO.File]::ReadAllText({file}), '(?s)-----BEGIN CERTIFICATE-----(.+?)-----END')) {
+    $raw = [Convert]::FromBase64String(($m.Groups[1].Value -replace '\s', ''))
+    $store.Add((New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, $raw)))
+}
+$store.Close(); Remove-Item -LiteralPath {file}
+"""
 SYSMON_START = r"""
 if (Get-Service Sysmon64 -ErrorAction SilentlyContinue) { & "$env:windir\Sysmon64.exe" -c {config} 2>&1 | Out-Null }
 else { & {exe} -accepteula -i {config} 2>&1 | Out-Null }
@@ -275,12 +286,17 @@ class WindowsGuest:
 
     async def signed_by(self, path):
         """Who validly signed a file in the guest ('' when nobody did)."""
-        return signer_name(
-            await self.ps(
-                f"$s = Get-AuthenticodeSignature -LiteralPath {q(path)}; "
-                "if ($s.Status -eq 'Valid') { $s.SignerCertificate.Subject }"
-            )
+        check = (
+            f"$s = Get-AuthenticodeSignature -LiteralPath {q(path)}; \"$($s.Status)|$($s.SignerCertificate.Subject)\""
         )
+        status, _, subject = (await self.ps(check)).strip().partition("|")
+        if subject and status not in ("Valid", "HashMismatch"):
+            # maybe only its root certificate is missing: Windows would download that, and the VM is offline
+            pem = TOOLS + r"\signing-roots.pem"
+            if await self.orch.vm_manager.inject_file_via_agent(self.run.guest_os, str(SIGNING_ROOTS), pem):
+                await self.ps(TRUST_ROOTS.replace("{file}", q(pem)))
+                status, _, subject = (await self.ps(check)).strip().partition("|")
+        return signer_name(subject) if status == "Valid" else ""
 
     async def manual(self):
         """The VM stays up for hands-on analysis: give the analyst account a fresh password."""
