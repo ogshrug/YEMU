@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.78 (2026-12-26)
 
 - Far fewer false alarms on ordinary Windows apps. With samples running for two minutes, installers had time to open the app they installed, and YEMU flagged Discord, Firefox, VS Code and others for what they did next.
   - A validly signed Windows file isn't flagged just for going online, setting up autostart and updating itself (`[scoring].signed_ordinary_max`). Everything else still counts in full, and the report says who signed the file.
