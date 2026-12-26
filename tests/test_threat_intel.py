@@ -245,7 +245,7 @@ def test_a_signature_excuses_a_dropped_file_only_when_it_has_the_same_one():
     assert hf([itself], "Simon Tatham") == {"intel_sample": False, "intel_signed": True}
     assert hf([dropped], "Simon Tatham") == {"intel_sample": True, "intel_signed": False}
     mine, other = {**dropped, "indicator": "ab"}, {**dropped, "indicator": "cd"}
-    assert hf([mine], "voidtools", {"ab"}) == {"intel_sample": False, "intel_signed": True}
+    assert hf([mine], "voidtools", {"ab"}) == {"intel_sample": False, "intel_signed": False}
     assert hf([mine, other], "voidtools", {"ab"}) == {"intel_sample": True, "intel_signed": False}
     match = {**mine, "malware": "ClearFake", "threat": "", "source": "ThreatFox"}
     assert "a file it installed as ClearFake, but it is validly signed" in threat_intel.describe(match, "v", {"ab"})

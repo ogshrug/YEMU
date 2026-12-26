@@ -393,10 +393,10 @@ def hash_findings(matches, signer="", own=()):
     """Scoring flags for listed hashes. A validly signed sample is listed when a campaign ships a real tool with
     its payload (ClickFix ships the real PuTTY): reported, scored as intel_signed rather than as known malware. The
     signature covers the sample only, so a listed file it dropped counts as known malware, unless the same publisher
-    signed that file too (own)."""
+    signed that file too (own): then it is only reported."""
     hashes = [m for m in matches if m["kind"] in ("sha256", "md5")]
     dropped = any(_dropped(m, own) for m in hashes)
-    itself = any(not _dropped(m, own) for m in hashes)
+    itself = any(not m.get("seen_as", "").startswith("dropped ") for m in hashes)
     return {
         "intel_sample": dropped or (itself and not signer),
         "intel_signed": itself and bool(signer) and not dropped,

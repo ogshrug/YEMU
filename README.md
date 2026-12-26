@@ -116,7 +116,7 @@ Only the sample and what it started are scored. The guest's own background traff
 | It did something that's enough on its own: opened a reverse shell, read credentials or browser data and then connected out, planted an SSH key, deleted many of the user's files, replaced files with encrypted copies, or ran under the name of a kernel thread or system program (`[kworker/0:2]`, `/usr/sbin/sshd`) | +60 each |
 | It contacted an address on an abuse.ch list ([Threat intelligence](#threat-intelligence-abusech)) | +60 |
 | Its SHA-256 is on an abuse.ch list | +70 |
-| Its SHA-256 is on a list, but the file is validly signed (checked on Windows guests). Criminals sometimes ship real tools like PuTTY next to their malware, so this alone doesn't make it malware. The same goes for a listed file it installs, if the same publisher signed that too | +15 instead |
+| Its SHA-256 is on a list, but the file is validly signed (checked on Windows guests). Criminals sometimes ship real tools like PuTTY next to their malware, so this alone doesn't make it malware. A listed file it installs isn't counted at all if the same publisher signed that too | +15 instead |
 | The file itself looks odd: an ELF without section headers or packed with UPX, a PE that starts outside its sections, or imports for running code in another process | +15 each, max +30 |
 | It carries a signature that was made for another file: copied from it, or the file was changed after signing | +35 |
 | It has injected or unpacked code in memory ([Memory forensics](#memory-forensics-volatility)). On Windows only a whole PE file counts, because .NET and others keep such memory too | +35 |
