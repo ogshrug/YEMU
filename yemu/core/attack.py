@@ -115,6 +115,7 @@ CHAINS = {
     "dead_drop": ["T1102.001"],
     "self_copies": ["T1055.012"],
     "server_list": ["T1008"],
+    "irc": ["T1071"],
     "ip_lookup": ["T1016"],
     "evasion": ["T1497.001"],
 }

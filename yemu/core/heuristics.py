@@ -186,12 +186,30 @@ OS_NAMES = (
     "office.com", "digicert.com", "symcb.com", "symcd.com", "verisign.com", "sectigo.com", "globalsign.com", "arpa",
 )  # fmt: skip
 QUIET_EXIT = 15  # seconds: a program that ended by itself sooner than this, without doing anything
+# how every IRC client starts, bots like Tsunami among them
+IRC_LOGIN = re.compile(r"(?:PASS [^\r\n]*\r?\n)?(?:NICK \S+\r?\n|USER \S+ \S+ \S+ :)")
+# folders anyone can write to; the system's own programs never run from them
+WRITABLE = ("/tmp/", "/var/tmp/", "/dev/shm/", "/run/user/", "/home/")
+SYSTEM_PROGRAM = re.compile(r"/(?:usr/)?(?:s?bin|lib(?:64|exec)?)/")
 AUTOIT_SCRIPT = re.compile(r"[^\s\"]+\.(?:a3x|au3)\b", re.I)
 
 
 def contacted(rows):
     """The host names in the fake internet's requests (log rows, or stored events)."""
     return {str(r[k]).lower().rstrip(".") for r in rows for k in ("query", "sni", "host") if r.get(k)}
+
+
+def irc_logins(rows):
+    """The servers the run logged in to with the IRC protocol, by the first bytes the fake internet got."""
+    out = set()
+    for r in rows:
+        try:
+            first = bytes.fromhex(str(r.get("first_bytes") or "").replace(" ", "")).decode("latin-1")
+        except ValueError:
+            continue
+        if IRC_LOGIN.match(first):
+            out.add(f"{r.get('dst_ip', '?')}:{r.get('dst_port', '?')}")
+    return sorted(out)
 
 
 def _under(name, hosts):
@@ -202,12 +220,12 @@ def _dead_drops(names):
     return [site for site, hosts in DEAD_DROPS.items() if any(_under(n, hosts) for n in names)]
 
 
-def analyse(events, kind="", fake_ips=(), names=()):
+def analyse(events, kind="", fake_ips=(), names=(), irc=()):
     """
     events: parsed behaviour events (dicts from BehaviourMonitor), in time order. kind: the sample type
     ("deb" for a package, whose install scripts and launchers are shell by design; "windows" for Procmon
     events). fake_ips: addresses the fake internet answered with, which count as reaching out. names: the host names
-    asked for during the run.
+    asked for during the run. irc: the servers it logged in to as an IRC client (irc_logins).
     Returns {"network_alerts", "persistence_detected", "syscall_alerts", "behaviour_chains", "reasons": [...]}.
     Chains are combinations benign software rarely shows (downloaded and ran a file, a shell talking to the
     internet, ...); each counts once.
@@ -464,6 +482,8 @@ def analyse(events, kind="", fake_ips=(), names=()):
         chain("pipe_to_shell", f"Fed code from {how} straight into a shell")
     if len(sites := _dead_drops(names)) > 1:
         chain("dead_drop", f"Looked on {' and '.join(sites)}, where stealers hide their server's address")
+    if irc:
+        chain("irc", f"Logged in to an IRC server, as bots do to get their orders ({', '.join(irc)[:160]})")
     if lookups := sorted(n for n in asked if _under(n, IP_LOOKUPS)):
         if len(lookups) > 1:
             chain("ip_lookup", f"Asked several services for its own public address ({', '.join(lookups)[:160]})")
@@ -500,6 +520,20 @@ def add_evasion(findings):
         text = f"Looked for a sandbox and quit without doing anything ({looks[0]})"
         findings["behaviour_chains"] = findings.get("behaviour_chains", 0) + 1
         findings["reasons"].append({"kind": "chain", "text": text, "attack": list(attack.CHAINS["evasion"])})
+
+
+def add_disguise(findings, processes):
+    """processes: (exe, command line) of the sample's live Linux processes. A program in a folder anyone can write to
+    that calls itself /usr/sbin/sshd or [kworker/0:2] hides from whoever looks at the process list."""
+    if any("T1036.004" in (r.get("attack") or ()) for r in findings["reasons"]):
+        return  # it was started under such a name: already counted
+    for exe, cmdline in processes:
+        claimed = cmdline.split(" ", 1)[0]
+        if exe.startswith(WRITABLE) and (KERNEL_THREAD.match(cmdline) or SYSTEM_PROGRAM.match(claimed)):
+            text = f"Ran {exe} disguised as a system program ({cmdline[:60]})"
+            findings["strong_chains"] = findings.get("strong_chains", 0) + 1
+            findings["reasons"].append({"kind": "chain", "text": text, "attack": list(attack.CHAINS["masquerade"])})
+            return
 
 
 def _program(low):

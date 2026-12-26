@@ -22,7 +22,9 @@
   - deletes itself on Windows (`cmd /c del`), which was only scored on Linux
   - goes through a list of six or more servers, unless it is validly signed
   - asks several services for its own public address
+  - logs in to an IRC server, as bots such as Tsunami do for their orders
   - looks for a sandbox and quits within 15 seconds without doing anything (unsigned Windows programs with a window)
+- A Linux program in a temporary or home folder that calls itself `/usr/sbin/sshd` or another system program while it runs gets +60, as one posing as a kernel thread already did.
 - A Windows file whose signature was made for another file gets +35 (`[scoring].forged_signature`). Malware copies signatures to look trustworthy.
 
 ## 0.9.77 (2026-12-25)

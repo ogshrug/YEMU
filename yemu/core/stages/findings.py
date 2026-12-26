@@ -131,14 +131,17 @@ class Findings(Stage):
         findings: dict[str, Any] = {"reasons": []}
         try:
             self._notify_ui("Computing threat score...")
+            # requests don't say who made them: in an interactive session it may have been the analyst
+            rows = [] if any(e.get("manual") for e in run.events) else run.fakenet_rows or []
             findings = await asyncio.to_thread(
                 heuristics.analyse,
                 interactive.scored(run.events),
                 kind=run.kind,
                 fake_ips=fake_ips(self.config["fakenet"]),
-                # requests don't say who made them: in an interactive session it may have been the analyst
-                names=() if any(e.get("manual") for e in run.events) else heuristics.contacted(run.fakenet_rows or []),
+                names=heuristics.contacted(rows),
+                irc=heuristics.irc_logins(rows),
             )
+            heuristics.add_disguise(findings, run.processes)
             await self._add_tlsh(run)
             if run.signer:
                 findings["signer"] = run.signer

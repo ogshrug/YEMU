@@ -72,6 +72,7 @@ class _Run:
         self.lookup_task: asyncio.Task | None = None  # [enrichment]'s online hash lookups, likewise
         self.tlsh_task: asyncio.Task | None = None  # the similarity hash, likewise
         self.memory_matches = []
+        self.processes = []  # Linux: (program, command line) of those, as they call themselves
         self.scan_pids = []  # the sample's processes still alive at the end (the memory scan's)
         self.dumps = {}  # process_dumps.collect's result
         self.dropped_matches = []  # YARA matches in files the run dropped (disk diff)

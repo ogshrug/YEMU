@@ -325,6 +325,33 @@ def test_asking_several_services_for_the_public_address_is_a_chain_and_one_is_no
     assert one["behaviour_chains"] == 0 and one["syscall_alerts"] == 1
 
 
+def test_logging_in_to_an_irc_server_is_a_chain():
+    def rows(*texts):
+        return [{"dst_ip": "45.33.32.156", "dst_port": 6667, "first_bytes": t.encode().hex()} for t in texts]
+
+    for login in ("PASS x\nNICK ABCD\nUSER a b c :d", "NICK bot1\r\n", "USER a localhost localhost :bot\n"):
+        irc = heuristics.irc_logins(rows(login, login))
+        assert irc == ["45.33.32.156:6667"]
+        assert heuristics.analyse([], irc=irc)["behaviour_chains"] == 1
+    assert heuristics.irc_logins([*rows("USER alice\r\n", "HELLO NICK x\n", ""), {"first_bytes": "zz"}, {}]) == []
+
+
+def test_a_program_that_calls_itself_a_system_one_is_disguised():
+    def disguised(exe, cmdline):
+        found = heuristics.analyse([])
+        heuristics.add_disguise(found, [("/usr/bin/bash", "bash"), (exe, cmdline)])
+        return found["strong_chains"]
+
+    assert disguised("/tmp/yemu-1/x", "/usr/bin/sshd") == disguised("/home/a/.x (deleted)", "[kworker/0:2]") == 1
+    for exe, cmdline in (
+        ("/tmp/yemu-1/x", "/tmp/yemu-1/x -d"),
+        ("/tmp/yemu-1/x", "nginx: master process /usr/sbin/nginx"),
+        ("/usr/sbin/sshd", "/usr/bin/sshd"),
+        ("/opt/app/app", "/usr/bin/app"),
+    ):
+        assert disguised(exe, cmdline) == 0
+
+
 def _quit(*events, after=8.0, code=0, **static):
     start = {**_win(r"C:\yemu-1\s.exe", r"C:\yemu-1\s.exe"), "pid": "9", "timestamp": 100.0}
     end = {"type": "process", "action": "exit", "pid": "9", "code": code, "timestamp": 100.0 + after}
