@@ -58,11 +58,12 @@ class Findings(Stage):
         except Exception as e:  # a broken list must never cost the verdict
             self._notify_ui(f"Threat intelligence check failed: {e}", "WARN")
             return
+        own = {d["sha256"] for d in run.dropped if d.get("signer")}  # the same publisher signed these
         findings["intel_matches"] = matches
         findings["intel_network"] = sum(m["kind"] not in ("sha256", "md5") for m in matches)
-        findings.update(threat_intel.hash_findings(matches, run.signer))
+        findings.update(threat_intel.hash_findings(matches, run.signer, own))
         for m in matches:
-            text = threat_intel.describe(m, run.signer)
+            text = threat_intel.describe(m, run.signer, own)
             findings["reasons"].append({"kind": "intel", "text": text})
             self._notify_ui(f"Threat intelligence: {text}", "WARN")
 
@@ -89,10 +90,11 @@ class Findings(Stage):
                 self._notify_ui(f"Online hash lookup: {text}")
         if not matches:
             return
+        own = {d["sha256"] for d in run.dropped if d.get("signer")}  # the same publisher signed these
         findings["intel_matches"] = findings.get("intel_matches", []) + matches
-        findings.update(threat_intel.hash_findings(findings["intel_matches"], run.signer))
+        findings.update(threat_intel.hash_findings(findings["intel_matches"], run.signer, own))
         for m in matches:
-            text = threat_intel.describe(m, run.signer)
+            text = threat_intel.describe(m, run.signer, own)
             findings["reasons"].append({"kind": "intel", "text": text})
             self._notify_ui(f"Online hash lookup: {text}", "WARN")
 
@@ -142,6 +144,10 @@ class Findings(Stage):
                 irc=heuristics.irc_logins(rows),
             )
             heuristics.add_disguise(findings, run.processes)
+            if code := heuristics.install_failed(run.events, run.guest_sample):
+                text = f"Windows Installer gave up on the package (error {code}), so little of it could be observed."
+                findings["reasons"].append({"kind": "note", "text": text})
+                self._notify_ui(text, "WARN")
             await self._add_tlsh(run)
             if run.signer:
                 findings["signer"] = run.signer

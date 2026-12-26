@@ -10,6 +10,7 @@
   - A YARA match in a program that the sample's own publisher signed counts as a loose one, and so does a rule for tools that ordinary installers use too.
   - A folder named on a command line no longer counts as a downloaded file that was run.
   - Apps signed under a newer root certificate count as signed. Windows downloads such certificates when it needs them, which the VM can't, so YEMU brings the common ones.
+  - A program on a malware list doesn't make its installer malware when the same publisher validly signed both. Criminals ship real tools too.
   - What the Windows Installer service does by itself (hiding its folder, checking certificates online, listing the installed files in the registry) isn't counted against the sample.
   - A validly signed installer that runs a helper script from its temporary folder no longer matches as a Sigma hit.
 - Samples over 1 GB are refused by default (there was no limit). Change it in Settings under **Largest sample**, where 0 means no limit. A limit you already set stays as it is.
@@ -20,6 +21,7 @@
 - A Windows program that asks for administrator rights now gets them, as if the person had clicked Yes. Windows refused to start such samples, so YEMU called them clean without having run them.
 - Administrator prompts are approved from the moment a sample starts. A sample that asked within the first seconds was left waiting for an answer that never came.
 - `.msi` packages really install now. Windows gave up on most of them without administrator rights, and YEMU called them clean. What the Windows Installer service does for a sample is recorded too.
+- The report says when Windows Installer gave up on an `.msi` package, because a clean verdict means little then.
 - A program the sample drops is followed when Explorer, a scheduled task or a service starts it, not only when the sample does.
 - A Linux sample that shuts down or breaks the VM no longer makes the run fail: YEMU uses what it recorded until then.
 - A sample Windows can't start (damaged, or made for another processor) counts as failed instead of clean.

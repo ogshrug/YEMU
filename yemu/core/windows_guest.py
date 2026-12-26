@@ -298,6 +298,19 @@ class WindowsGuest:
                 status, _, subject = (await self.ps(check)).strip().partition("|")
         return signer_name(subject) if status == "Valid" else ""
 
+    async def signed_alike(self, files):
+        """Which of these files the sample's own publisher validly signed too: what an installer puts down."""
+        if not self.run.signer or not files:
+            return set()
+        listed = ", ".join(q(f) for f in files)
+        answer = await self.ps(
+            f"foreach ($f in {listed}) {{ $s = Get-AuthenticodeSignature -LiteralPath $f; "
+            "if ($s.Status -eq 'Valid') { \"$f|$($s.SignerCertificate.Subject)\" } }",
+            timeout=120,
+        )
+        rows = (line.partition("|") for line in answer.splitlines())
+        return {f for f, _, subject in rows if signer_name(subject) == self.run.signer}
+
     async def manual(self):
         """The VM stays up for hands-on analysis: give the analyst account a fresh password."""
         password = secrets.token_urlsafe(9)

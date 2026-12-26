@@ -635,3 +635,23 @@ def test_the_signing_roots_are_the_certificates_they_say():
     assert len(found) == text.count("BEGIN CERTIFICATE") > 20
     for sha1, body in found:
         assert hashlib.sha1(base64.b64decode(body)).hexdigest().upper() == sha1
+
+
+@pytest.mark.asyncio
+async def test_which_dropped_files_the_same_publisher_signed():
+    from types import SimpleNamespace
+
+    from yemu.core.windows_guest import WindowsGuest
+
+    a, b = r"C:\Program Files\E\E.exe", r"C:\Temp\x.exe"
+
+    class VM:
+        async def run_command(self, vm, command, **kwargs):
+            assert a in command and b in command
+            return f"{a}|CN=voidtools, C=AU\r\n{b}|CN=Somebody Else\r\n"
+
+    run = SimpleNamespace(guest_os="win11", signer="voidtools")
+    guest = WindowsGuest(SimpleNamespace(vm_manager=VM()), run)
+    assert await guest.signed_alike([a, b]) == {a}
+    run.signer = ""
+    assert await guest.signed_alike([a, b]) == set()

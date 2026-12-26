@@ -225,8 +225,16 @@ class Collection(Stage):
     async def _dropped_files(self, run, dropped):
         rules = await asyncio.to_thread(self.yara_engine.compiled_rules_file) if self.yara_engine else None
         folder = paths.captures_dir() / f"{run.analysis_id}-dropped"
+        own = set()  # what a signed installer put down that the same publisher signed
+        if run.signer and run.windows:
+            try:
+                own = await run.windows.signed_alike([d["path"] for d in dropped])
+            except Exception as e:
+                self._notify_ui(f"Could not check the dropped files' signatures: {e}", "WARN")
         for d in dropped:
             d["yara"] = []
+            if d["path"] in own:
+                d["signer"] = run.signer
             if d["size"] <= disk_diff.MAX_DROPPED_MB << 20:
                 folder.mkdir(parents=True, exist_ok=True)
                 local = folder / d["sha256"]  # named by content: no guest-chosen names on the host
@@ -236,10 +244,10 @@ class Collection(Stage):
                     )
                     if got and rules:
                         found = await self._parse("yara_scan", {"rules": rules, "target": str(local)})
-                        # a signed installer's own program, signed by the same publisher
-                        own = found and run.signer and await run.windows.signed_by(d["path"]) == run.signer
                         for m in found:
-                            m.update(source="dropped", path=d["path"], **({"signer": run.signer} if own else {}))
+                            m.update(
+                                source="dropped", path=d["path"], **({"signer": run.signer} if "signer" in d else {})
+                            )
                             self._notify_ui(f"YARA match in dropped file {d['path']}: {m['rule']}", "WARN")
                         run.dropped_matches += found
                         d["yara"] = sorted({m["rule"] for m in found})

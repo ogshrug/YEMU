@@ -565,6 +565,20 @@ def _add_chain(findings, key, text):
     findings["reasons"].append({"kind": "chain", "text": text, "attack": list(attack.CHAINS[key])})
 
 
+def install_failed(events, sample):
+    """The error code an .msi sample's installation ended with (0: it isn't one, it worked, or it wants a restart)."""
+    if not str(sample or "").lower().endswith(".msi"):
+        return 0
+    first: dict = next((e for e in events if e.get("type") == "process" and e.get("action") == "execute"), {})
+    codes = [
+        e.get("code")
+        for e in events
+        if e.get("type") == "process" and e.get("action") == "exit" and e.get("pid") == first.get("pid")
+    ]
+    code = int(codes[0] or 0) if codes else 0
+    return code if code not in (1641, 3010) else 0
+
+
 def add_self_copy(findings, dropped, sha256, sample):
     """dropped: the programs the run left on the disk. A copy of the sample somewhere else, under another name, is
     how malware moves in. A program that installs itself goes to a folder with its own name."""

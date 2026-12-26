@@ -475,3 +475,14 @@ def test_the_installer_services_own_work_is_not_the_samples():
     assert by_windows["persistence_detected"]  # what the package sets up still counts
     # a sample that starts something under that name itself doesn't get away with it
     assert by_sample["behaviour_chains"] and by_sample["network_alerts"]
+
+
+def test_a_package_that_did_not_install_is_noticed():
+    def failed(code, sample=r"C:\\yemu-1\\a.msi"):
+        start = {"type": "process", "action": "execute", "pid": "9"}
+        other = {"type": "process", "action": "exit", "pid": "8", "code": 5}
+        return heuristics.install_failed([start, other, {**other, "pid": "9", "code": code}], sample)
+
+    assert failed(1603) == 1603
+    assert failed(0) == failed(3010) == failed(1603, r"C:\\yemu-1\\a.exe") == 0
+    assert heuristics.install_failed([], "a.msi") == 0
