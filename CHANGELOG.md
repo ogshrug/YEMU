@@ -15,6 +15,8 @@
 - **Create VM** has dropdowns for memory and CPUs, with **Custom** for any other value, and shows a recommended disk size. New Windows VMs get 6 GB and 4 CPUs unless you choose otherwise (they got 4 GB and 2).
 - A run whose behaviour trace could not be read out of the VM counts as failed. It used to count as completed, usually with the verdict clean.
 - YEMU tries a few times to reach a VM that stops answering for a moment, instead of failing the run.
+- A sample that asks for the same missing files millions of times, as Mirai does, no longer makes the run fail with a trace too big to read. If a trace is still too big, the report says how many events are missing.
+- A new built-in YARA rule recognises cryptocurrency mining programs, also when they have no pool to mine for and quit at once. A miner you run on purpose is rated suspicious too.
 - New scored behaviour, +45 each:
   - keeps starting copies of itself, as packed malware does to unpack
   - deletes itself on Windows (`cmd /c del`), which was only scored on Linux

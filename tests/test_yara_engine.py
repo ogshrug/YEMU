@@ -61,3 +61,16 @@ def test_compiled_rules_are_cached_until_a_rule_file_changes(tmp_path):
     engine = YaraEngine(rules_dir=rules, builtin_rules=None)
     assert [m["rule"] for m in engine.scan_file(str(target))] == ["b"]
     assert len(list(paths.cache_dir().glob("rules-*.yarc"))) == 1  # the stale entry was replaced
+
+
+def test_the_built_in_rules_know_a_mining_program(tmp_path):
+    words = b"\0stratum+tcp://\0RandomX\0hashrate\0mining.submit\0"
+    found = {}
+    for name, data in (
+        ("miner", b"\x7fELF" + words),
+        ("notes.txt", words),
+        ("wallet", b"\x7fELF\0RandomX\0hashrate\0"),
+    ):
+        (tmp_path / name).write_bytes(data)
+        found[name] = "Crypto_Miner" in {m["rule"] for m in YaraEngine(rules_dir=None).scan_file(str(tmp_path / name))}
+    assert found == {"miner": True, "notes.txt": False, "wallet": False}

@@ -12,7 +12,9 @@ from collections import defaultdict
 from yemu import paths
 
 MAX_ARGS = 24
-MAX_LINES = 2_000_000
+MAX_LINES = 1_000_000  # what a parser worker's memory holds; the rest is counted as lost
+MAX_REPEATS = 20  # the same file asked for in vain by the same thread: more of them say nothing new
+MAX_SEEN = 100_000
 
 # x86-64 syscall numbers of the syscalls trace.bt follows
 SYSCALLS = {
@@ -22,6 +24,7 @@ SYSCALLS = {
     266: "symlinkat", 268: "fchmodat", 307: "sendmmsg", 316: "renameat2", 322: "execveat", 437: "openat2",
     452: "fchmodat2",
 }  # fmt: skip
+LOOKUPS = {nr for nr, name in SYSCALLS.items() if name in ("open", "openat", "openat2")}
 # Linux errno names (the host may be Windows, whose errno numbers differ)
 ERRNO = {
     1: "EPERM", 2: "ENOENT", 3: "ESRCH", 4: "EINTR", 5: "EIO", 7: "E2BIG", 8: "ENOEXEC", 9: "EBADF", 11: "EAGAIN",
@@ -139,9 +142,17 @@ def _result(ret):
 
 
 def records(lines):
-    """(kind, pid, tid, ns, nr, n1, n2, n3, text) for each well-formed record; and how many events bpftrace lost."""
-    out, lost = [], 0
+    """(kind, pid, tid, ns, nr, n1, n2, n3, text) for each well-formed record; and how many events are missing, lost
+    by bpftrace or past MAX_LINES. A sample can look for the same missing files millions of times (Mirai polls /proc
+    without a pause): each thread's failed opens of one path are kept MAX_REPEATS times."""
+    out: list[tuple] = []
+    lost = 0
+    opening: dict[int, tuple] = {}  # tid -> its open that hasn't returned yet
+    failed: dict[tuple, int] = {}  # (tid, syscall, folder, path) -> times it failed
     for line in lines:
+        if len(out) >= MAX_LINES:
+            lost += 1
+            continue
         try:
             rec = json.loads(line)
         except ValueError:
@@ -162,9 +173,24 @@ def records(lines):
             continue
         kind, *nums = fields
         pid, tid, ns, nr, n1, n2, n3 = map(int, nums)
-        out.append((kind, pid, tid, ns, nr, n1, n2, n3, text[:-1] if text.endswith("\n") else text))
-        if len(out) >= MAX_LINES:
-            break
+        rec = (kind, pid, tid, ns, nr, n1, n2, n3, text[:-1] if text.endswith("\n") else text)
+        if kind == "E":
+            if tid in opening:
+                out.append(opening.pop(tid))
+            if nr in LOOKUPS:
+                opening[tid] = rec
+                continue
+        elif kind in "RX" and tid in opening:
+            call = opening.pop(tid)
+            if kind == "R" and n1 < 0 and ns >= call[3]:
+                key = (tid, call[4], call[7], call[8])
+                if key in failed or len(failed) < MAX_SEEN:
+                    failed[key] = failed.get(key, 0) + 1
+                    if failed[key] > MAX_REPEATS:
+                        continue
+            out.append(call)
+        out.append(rec)
+    out.extend(opening.values())
     return out, lost
 
 

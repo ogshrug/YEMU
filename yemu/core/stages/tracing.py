@@ -42,8 +42,8 @@ def _read_strace_archive(path):
 
 
 def _read_trace_archive(path):
-    """The lines of trace.json in the guest-made tar.gz of the eBPF tracer (a path or an open binary file); only
-    that member is read, up to MAX_STRACE_MB."""
+    """Yields the lines of trace.json in the guest-made tar.gz of the eBPF tracer (a path or an open binary file):
+    one at a time, as a busy sample's trace is over 1 GB. Only that member is read, up to MAX_STRACE_MB."""
     import tarfile
 
     opened = tarfile.open(path, "r:gz") if isinstance(path, str) else tarfile.open(fileobj=path, mode="r:gz")
@@ -53,9 +53,11 @@ def _read_trace_archive(path):
                 continue
             f = tar.extractfile(member)
             if f:
-                data = f.read(MAX_STRACE_MB << 20)
-                return data.decode("utf-8", "surrogateescape").splitlines()
-    return []
+                left = MAX_STRACE_MB << 20
+                while left > 0 and (line := f.readline(left)):
+                    left -= len(line)
+                    yield line.decode("utf-8", "surrogateescape").rstrip("\r\n")
+                return
 
 
 class Tracing(Stage):

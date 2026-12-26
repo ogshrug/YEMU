@@ -1,3 +1,4 @@
+import collections
 import io
 import json
 import re
@@ -143,7 +144,21 @@ def test_the_trace_archive_gives_only_trace_json(tmp_path):
             info = tarfile.TarInfo(name)
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
-    assert _read_trace_archive(str(path)) == TRACE
+    assert list(_read_trace_archive(str(path))) == TRACE
+
+
+def test_a_flood_of_failed_opens_is_thinned_out(monkeypatch):
+    lines, ns = [rec("T", 0, 0, n1=0, text="1700000000.0"), rec("P", 100, 1)], 2
+    for _ in range(500):
+        for path, ret in (("/proc/7/cmdline", -2), ("/tmp/there", 3)):
+            lines += [rec("E", 100, ns, 2, n1=1, text=path), rec("R", 100, ns + 1, n1=ret)]
+            ns += 2
+    events, summary = events_of(lines)
+    count = collections.Counter(e["path"] for e in events)
+    assert count == {"/proc/7/cmdline": ebpf_trace.MAX_REPEATS, "/tmp/there": 500}  # only failures are repeats
+    assert summary["lost"] == 0
+    monkeypatch.setattr(ebpf_trace, "MAX_LINES", 11)
+    assert events_of(lines)[1]["lost"] > 0  # what doesn't fit is reported, not dropped in silence
 
 
 def test_the_tracer_choice_is_validated():

@@ -112,8 +112,7 @@ def _ebpf(args):
 
     def run():
         with f:
-            lines = _read_trace_archive(f)
-        logs, summary = to_strace(lines)
+            logs, summary = to_strace(_read_trace_archive(f))
         return {"logs": len(logs), "events": _parse_strace_logs(logs), "lost": summary["lost"]}
 
     return run

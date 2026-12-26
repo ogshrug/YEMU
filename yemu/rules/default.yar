@@ -38,6 +38,28 @@ rule Suspicious_API {
         all of them
 }
 
+rule Crypto_Miner {
+    meta:
+        description = "A cryptocurrency mining program (some are run on purpose, many are planted)"
+        score = 65
+    strings:
+        $p1 = "stratum+tcp://" nocase
+        $p2 = "stratum+ssl://" nocase
+        $p3 = "daemon+http://" nocase
+        $a1 = "randomx" nocase
+        $a2 = "cryptonight" nocase
+        $a3 = "ethash" nocase
+        $a4 = "kawpow" nocase
+        $m1 = "hashrate" nocase
+        $m2 = "mining.subscribe"
+        $m3 = "mining.submit"
+        $m4 = "donate-level"
+        $m5 = "nicehash" nocase
+    condition:
+        (uint32(0) == 0x464c457f or uint16(0) == 0x5a4d) and filesize < 64MB
+        and any of ($p*) and any of ($a*) and 2 of ($m*)
+}
+
 rule Packed_Executable {
     meta:
         description = "Detects common packers"
