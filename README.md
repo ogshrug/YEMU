@@ -872,7 +872,7 @@ On Windows, YEMU also clicks through dialogs. It presses buttons like **Next**, 
 
 A few Windows settings change for the run, and go back when the snapshot is reverted:
 
-- Administrator prompts are approved without asking, since YEMU can't click them.
+- Administrator prompts are approved without asking, since YEMU can't click them. A sample that needs administrator rights to start gets them, also with interactivity off.
 - Office runs macros, also in files from the internet.
 - SmartScreen is off. It can't reach its service from the isolated network and would hold up each program for over a minute. The **Open File - Security Warning** still appears and gets clicked.
 

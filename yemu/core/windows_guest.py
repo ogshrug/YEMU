@@ -213,6 +213,22 @@ async def run_script_file(backend, vm_name, script, name, timeout=60):
     return await backend.run_command(vm_name, command, shell=POWERSHELL, timeout=timeout)
 
 
+# How the task that starts the sample ended: 0x41301 while it runs, 0x41303 before it starts. A program that starts and
+# stays up is seen as running twice in a row
+TASK_RESULT = (
+    "$up = 0; for ($n = 0; $n -lt 20 -and $up -lt 4; $n++) { Start-Sleep -Milliseconds 250; "
+    "$r = (Get-ScheduledTaskInfo -TaskName {task}).LastTaskResult; "
+    "if ($r -eq 0x41301) { $up++ } elseif ($r -ne 0x41303) { break } }; $r"
+)
+NEEDS_ELEVATION = 0x800702E4
+NOT_STARTED = {
+    NEEDS_ELEVATION: "it needs administrator rights",
+    0x800700C1: "it isn't a valid program for this Windows",
+    0x800700D8: "it is made for another kind of processor or Windows",
+    0x800700E1: "the antivirus in the VM blocked it",
+}
+
+
 class WindowsGuest:
     def __init__(self, orch, run):
         self.orch, self.run = orch, run
@@ -308,18 +324,32 @@ class WindowsGuest:
         else:
             program, arguments = launch(run.guest_sample)
         task = q(f"yemu-{secrets.token_hex(4)}")
-        out = await self.ps(
-            (head if run.sysmon_from is not None else "")
-            + f"$a = New-ScheduledTaskAction -Execute {q(program)} -WorkingDirectory {q(run.workdir)}"
+        start = (
+            f"$a = New-ScheduledTaskAction -Execute {q(program)} -WorkingDirectory {q(run.workdir)}"
             + (f" -Argument {q(arguments)}; " if arguments else "; ")
-            + "$p = New-ScheduledTaskPrincipal -UserId 'analyst' -LogonType Interactive -RunLevel Limited; "
+            + "$p = New-ScheduledTaskPrincipal -UserId 'analyst' -LogonType Interactive -RunLevel {level}; "
             "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
             "-ExecutionTimeLimit ([TimeSpan]::Zero); "
             f"Register-ScheduledTask -TaskName {task} -Action $a -Principal $p -Settings $s -Force | Out-Null; "
             f"Start-ScheduledTask -TaskName {task}"
         )
+        out = await self.ps((head if run.sysmon_from is not None else "") + start.replace("{level}", "Limited"))
         self.orch._launched(run)
         self._live_from(out)
+        # a program that asks for administrator rights is refused by the scheduler; opened by hand, it would show a
+        # prompt, and the person it is aimed at clicks Yes
+        if (result := await self._task_result(task)) == NEEDS_ELEVATION:
+            self.orch._notify_ui("The sample asks for administrator rights; starting it again with them.")
+            await self.ps(start.replace("{level}", "Highest"))
+            run.launched = asyncio.get_running_loop().time()
+            result = await self._task_result(task)
+        if why := NOT_STARTED.get(result):
+            run.not_started = why
+            self.orch._notify_ui(f"Windows did not start the sample: {why}.", "WARN")
+
+    async def _task_result(self, task):
+        out = (await self.ps(TASK_RESULT.replace("{task}", task))).strip()
+        return int(out) if out.isdigit() else None
 
     def _live_from(self, out):
         words = out.split()

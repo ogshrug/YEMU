@@ -57,6 +57,7 @@ class _Run:
         self.run_pcap = run_pcap
         self.analysis_id = None
         self.trace_error = None  # why the behaviour trace couldn't be collected: the run doesn't count as completed
+        self.not_started = None  # why Windows refused to start the sample: nothing was observed, so no verdict either
         self.session = None  # an interactive session's clock (Add time, Stop and report)
         self.interaction = self.interaction_blob = self.interaction_folder = None  # automated interactivity
         self.kind = sample_kind(sample_path) if os.path.isfile(sample_path) else "unknown"
@@ -285,6 +286,8 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
                 await asyncio.wait_for(run.pipeline_task, timeout=self._time_limit(run))
                 if run.keep_vm:
                     status = "manual"
+                elif run.not_started:
+                    status, error = "failed", f"Windows did not start the sample: {run.not_started}"
                 elif run.trace_error:
                     status, error = "failed", f"The sample's behaviour could not be recorded: {run.trace_error}"
             except asyncio.TimeoutError:

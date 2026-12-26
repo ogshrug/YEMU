@@ -242,6 +242,35 @@ async def test_windows_pipeline_end_to_end(db, tmp_path):
     assert any(e["event_type"] == "registry" for e in events)
 
 
+@pytest.mark.parametrize("refusals,status", [(1, "completed"), (9, "failed")])
+@pytest.mark.asyncio
+async def test_a_sample_that_needs_administrator_rights_gets_them(db, tmp_path, refusals, status):
+    class VM(FakeWindows):
+        async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+            out = await super().run_command(vm_name, command, shell, timeout)
+            if "LastTaskResult" in command:
+                asked = sum("LastTaskResult" in s for s in self.scripts)
+                return str(0x800702E4 if asked <= refusals else 0x41301)
+            return out
+
+    sample = tmp_path / "setup.exe"
+    sample.write_bytes(b"MZ" + bytes(510))
+    cfg = yemu_config.load()
+    cfg["analysis"].update(execution_wait=0)
+    vm = VM()
+    aid = await Orchestrator(db, vm_manager=vm, config=cfg).run_analysis(str(sample), guest_os="win11")
+    levels = [
+        "Highest" if "-RunLevel Highest" in s else "Limited"
+        for s in vm.scripts
+        if "Start-ScheduledTask" in s and "setup.exe" in s
+    ]
+    assert levels == ["Limited", "Highest"]
+    details = await db.get_analysis_details(aid)
+    assert details["status"] == status, details["error"]
+    if status == "failed":
+        assert "administrator rights" in details["error"]
+
+
 @pytest.mark.asyncio
 async def test_a_capture_over_the_limit_is_deleted_once_the_vm_is_off(db, tmp_path, monkeypatch):
     sample = tmp_path / "a.exe"

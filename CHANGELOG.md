@@ -14,6 +14,8 @@
 - A file inside a zip or 7z can be as big as any other sample. It was limited to 256 MB.
 - **Create VM** has dropdowns for memory and CPUs, with **Custom** for any other value, and shows a recommended disk size. New Windows VMs get 6 GB and 4 CPUs unless you choose otherwise (they got 4 GB and 2).
 - A run whose behaviour trace could not be read out of the VM counts as failed. It used to count as completed, usually with the verdict clean.
+- A Windows program that asks for administrator rights now gets them, as if the person had clicked Yes. Windows refused to start such samples, so YEMU called them clean without having run them.
+- A sample Windows can't start (damaged, or made for another processor) counts as failed instead of clean.
 - YEMU tries a few times to reach a VM that stops answering for a moment, instead of failing the run.
 - A sample that asks for the same missing files millions of times, as Mirai does, no longer makes the run fail with a trace too big to read. If a trace is still too big, the report says how many events are missing.
 - A new built-in YARA rule recognises cryptocurrency mining programs, also when they have no pool to mine for and quit at once. A miner you run on purpose is rated suspicious too.

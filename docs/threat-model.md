@@ -177,7 +177,7 @@ A sample can notice the VM, the tracer or the fake internet, and then do nothing
 
 ### Windows guests
 
-The sample runs with limited rights, and only SYSTEM and administrators can write to the work folder and Procmon's log. But `analyst` is an administrator, since Windows needs that to sign in by itself. If the sample gets around UAC, it has full rights and can stop Procmon or Sysmon. That leaves gaps in the record.
+The sample starts with limited rights, and only SYSTEM and administrators can write to the work folder and Procmon's log. But a program that asks for administrator rights gets them, as if the person had clicked Yes, and `analyst` is an administrator, since Windows needs that to sign in by itself. A sample that asks for full rights, or gets around UAC, can write there and can stop Procmon or Sysmon. That leaves gaps in the record.
 
 At the end YEMU checks whether Sysmon still runs and whether an event log was cleared, and reports either. A sample that only stops Procmon leaves a shorter log and nothing else.
 
