@@ -1,4 +1,5 @@
 import html
+import os
 
 from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
@@ -21,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from yemu.core import vm_records
-from yemu.core.provisioning import provision_vm
+from yemu.core.provisioning import provision_vm, recommended
 from yemu.core.vm_backend import VM_NAME_RULE, valid_vm_name
 from yemu.core.vm_catalog import CATALOG
 from yemu.core.vm_provisioner import VMProvisioner
@@ -56,13 +57,56 @@ class ScreenDialog(QDialog):
         self.screen_view.setFocus()
 
 
+class SizePicker(QWidget):
+    """A dropdown of usual sizes; its last entry, Custom, shows a box for any other value."""
+
+    def __init__(self, values, text, low, high, suffix="", parent=None):
+        super().__init__(parent)
+        self.text = text
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.combo = QComboBox()
+        for v in values:
+            self.combo.addItem(text(v), v)
+        self.combo.addItem("Custom", None)
+        self.box = QSpinBox()
+        self.box.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.box.setRange(low, high)
+        self.box.setSuffix(suffix)
+        self.box.hide()
+        row.addWidget(self.combo, 1)
+        row.addWidget(self.box, 1)
+        self.combo.currentIndexChanged.connect(self._changed)
+        self.last = values[0]
+
+    def _changed(self):
+        custom = self.combo.currentData() is None
+        if custom:
+            self.box.setValue(self.last)  # start from what was picked before
+        else:
+            self.last = self.combo.currentData()
+        self.box.setVisible(custom)
+        self.setMinimumHeight(self.box.sizeHint().height() if custom else 0)
+
+    def recommend(self, value):
+        """Marks one entry as recommended and picks it."""
+        for i in range(self.combo.count() - 1):
+            v = self.combo.itemData(i)
+            self.combo.setItemText(i, self.text(v) + (" (recommended)" if v == value else ""))
+        self.combo.setCurrentIndex(self.combo.findData(value))
+
+    def value(self):
+        v = self.combo.currentData()
+        return self.box.value() if v is None else v
+
+
 class CreateVMDialog(QDialog):
     def __init__(self, ctx, parent=None):
         super().__init__(parent)
         self.ctx = ctx
         self.running = False
         self.setWindowTitle("Create analysis VM")
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(660)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 20, 20, 20)
         lay.setSpacing(14)
@@ -112,21 +156,16 @@ class CreateVMDialog(QDialog):
         software.addStretch(1)
         self.lived_in = QCheckBox("Make it look used: an owner, documents, recent files and browser history")
         self.lived_in.setChecked(bool(ctx.config["vm"]["furnish"]))
-        self.ram = QSpinBox()
-        self.ram.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.ram.setRange(1024, 65536)
-        self.ram.setSingleStep(1024)
-        self.ram.setValue(3072)
-        self.ram.setSuffix(" MiB")
-        self.cpus = QSpinBox()
-        self.cpus.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.cpus.setRange(1, 32)
-        self.cpus.setValue(2)
+        self.ram = SizePicker(
+            [gb * 1024 for gb in (2, 3, 4, 6, 8, 12, 16)], lambda mb: f"{mb // 1024} GB", 1024, 1 << 20, " MB"
+        )
+        have = os.cpu_count() or 2
+        self.cpus = SizePicker([n for n in (1, 2, 4, 6, 8, 12, 16) if n <= max(have, 2)], str, 1, 64)
         self.disk = QSpinBox()
         self.disk.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.disk.setRange(10, 500)
-        self.disk.setValue(20)
-        self.disk.setSuffix(" GiB")
+        self.disk.setRange(10, 2000)
+        self.disk.setSuffix(" GB")
+        self.disk_note = label("", "Muted", wrap=True)
         for text, w in (
             ("Name", self.name),
             ("Distribution", self.distro),
@@ -138,9 +177,9 @@ class CreateVMDialog(QDialog):
             ("Memory", self.ram),
             ("CPUs", self.cpus),
             ("Disk", self.disk),
+            ("", self.disk_note),
         ):
             form.addRow(text, w)
-        self._distro_changed()  # hides the Windows rows' labels too
         lay.addLayout(form)
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
@@ -162,8 +201,16 @@ class CreateVMDialog(QDialog):
         row.addWidget(self.close_btn)
         row.addWidget(self.create_btn)
         lay.addLayout(row)
+        self._distro_changed()  # the sizes, and which rows show
 
     def _distro_changed(self):
+        ram, cpus, disk = recommended(self.distro.currentData())
+        self.ram.recommend(ram)
+        self.cpus.recommend(cpus)
+        self.disk.setMinimum(disk if self.distro.currentData() == "windows" else 10)
+        self.disk.setValue(disk)
+        self.disk_note.setText(f"Recommended: {disk} GB. It only takes up the space the VM really uses.")
+        self.adjustSize()  # Windows has more rows
         windows = self.distro.currentData() == "windows"
         self.desktop.setVisible(not windows)
         self.debloat.setVisible(windows)

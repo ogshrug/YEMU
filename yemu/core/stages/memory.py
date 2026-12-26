@@ -159,6 +159,13 @@ class Memory(Stage):
             traced = " ".join(sorted(found, key=int))
             alive = (await self._cmd(run, f"for p in {traced}; do [ -d /proc/$p ] && echo $p; done")).split()
             pids = run.scan_pids = [p for p in alive if p.isdigit()][:MAX_SCAN_PIDS]
+            listing = await self._cmd(
+                run,
+                f"for p in {' '.join(pids)}; do echo \"$(readlink /proc/$p/exe)|"
+                "$(head -c 300 /proc/$p/cmdline | tr '\\0\\n' '  ')\"; done",
+            )
+            run.processes = [(exe, cmdline.strip()) for exe, sep, cmdline in
+                             (line.partition("|") for line in listing.splitlines()) if sep]  # fmt: skip
             errors = f"{run.workdir}/yara.err"
             output = []
             for pid in pids:

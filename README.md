@@ -111,12 +111,14 @@ Only the sample and what it started are scored. The guest's own background traff
 | It connected to a public IP address | +15 |
 | It did something suspicious: read sensitive files (`/etc/shadow`, SSH keys, browser logins), used a downloader, interpreter or system tool (`curl`, `wget`, `nc`, `python`, `bitsadmin`, `rundll32` and others, once per tool), opened a shell, or deleted files it didn't make | +5 each, max +20 |
 | It set itself to start again: cron, systemd, init scripts, shell profiles, `ld.so.preload`, `authorized_keys`, Run keys, the Startup folder, scheduled tasks or services | +20 |
-| It did two things that normal programs rarely combine: downloaded a file and ran it, dropped a hidden file and ran it, downloaded or hid a file and set up autostart, piped a download into a shell, or collected data in a hidden file and uploaded it. Deleting itself, wiping the shell history and running a script straight from a URL (`regsvr32 /i:http`, `mshta http`), running an AutoIt script it brought along, and looking for a server on both Telegram and Steam count here too | +45 each |
-| It did something that's enough on its own: opened a reverse shell, read credentials or browser data and then connected out, planted an SSH key, deleted many of the user's files, replaced files with encrypted copies, or ran under a kernel thread's name (`[kworker/0:2]`) | +60 each |
+| It copied itself somewhere under another name (unless it's validly signed), ran a program straight from memory, tried four or more autostart places it has no rights to, or went to Dropbox, Pastebin or a similar site for a file somebody shared there | +45 each, or +60 for a program from memory that poses as a system one |
+| It did two things that normal programs rarely combine: downloaded a file and ran it, dropped a hidden file and ran it, downloaded or hid a file and set up autostart, piped a download into a shell, or collected data in a hidden file and uploaded it. Deleting itself, wiping the shell history and running a script straight from a URL (`regsvr32 /i:http`, `mshta http`), running an AutoIt script it brought along, starting copies of itself over and over, looking for a server on both Telegram and Steam, going through a list of six or more servers, asking several services for its own public address, logging in to an IRC server as bots do, and quitting within seconds after looking for a sandbox count here too | +45 each |
+| It did something that's enough on its own: opened a reverse shell, read credentials or browser data and then connected out, planted an SSH key, deleted many of the user's files, replaced files with encrypted copies, or ran under the name of a kernel thread or system program (`[kworker/0:2]`, `/usr/sbin/sshd`) | +60 each |
 | It contacted an address on an abuse.ch list ([Threat intelligence](#threat-intelligence-abusech)) | +60 |
 | Its SHA-256 is on an abuse.ch list | +70 |
-| Its SHA-256 is on a list, but the file is validly signed (checked on Windows guests). Criminals sometimes ship real tools like PuTTY next to their malware, so this alone doesn't make it malware | +15 instead |
+| Its SHA-256 is on a list, but the file is validly signed (checked on Windows guests). Criminals sometimes ship real tools like PuTTY next to their malware, so this alone doesn't make it malware. A listed file it installs isn't counted at all if the same publisher signed that too | +15 instead |
 | The file itself looks odd: an ELF without section headers or packed with UPX, a PE that starts outside its sections, or imports for running code in another process | +15 each, max +30 |
+| It carries a signature that was made for another file: copied from it, or the file was changed after signing | +35 |
 | It has injected or unpacked code in memory ([Memory forensics](#memory-forensics-volatility)). On Windows only a whole PE file counts, because .NET and others keep such memory too | +35 |
 | Memory forensics found a hidden process or a hooked system call, which means a rootkit | +60 |
 | The settings of a known malware family were decoded from the sample, a dropped file or a memory dump ([Malware configurations](#malware-configurations)) | +70 |
@@ -125,9 +127,11 @@ Only the sample and what it started are scored. The guest's own background traff
 
 Addresses written in the file are looked up too, so a known C2 server counts even if the sample never got to contact it.
 
+If a Windows file has a valid publisher signature, going online, setting up autostart and other small signs add at most 25 points together, and downloading a file to run or autostart it, or contacting many servers, adds nothing. Real installers and updaters do all of that. A YARA match in a program the same publisher signed counts as a rule rated 50 at most. Everything else counts in full, because malware is sometimes signed too.
+
 ##### What is never scored
 
-Installing a package with `apt` or `dpkg` does a lot by itself, so that isn't scored. Neither is `sudo` checking a password, the guest's own DNS, or the sample deleting files it made.
+Installing a package with `apt` or `dpkg` does a lot by itself, so that isn't scored. Neither is `sudo` checking a password, the guest's own DNS, a browser using its own profile, an installer clearing old packages from Windows' package cache, or the sample deleting files it made.
 
 ##### Weights and thresholds
 
@@ -571,6 +575,8 @@ You can pick from these. Windows has [its own section](#windows-11-guests).
 
 They all come with an XFCE desktop that signs in as `analyst`, so programs with windows can open them. `--no-desktop` leaves it out, and the VM builds and boots faster.
 
+Memory, CPUs and disk start at the recommended size: 3 GB, 2 CPUs and 20 GB for Linux, and 6 GB, 4 CPUs and 128 GB for Windows. In the app, pick another size from the list, or **Custom** to type your own. The disk only takes up the space the VM really uses.
+
 In the app, **Create VM** does the same as `yemu vm create`:
 
 1. Downloads the distro's cloud image. The next VM reuses it.
@@ -729,6 +735,8 @@ The app looks and works the same on Windows and Linux.
 
 Drag a file onto the drop zone, or click it to browse. If it's a zip or 7z, you pick the file inside to run ([Archives](#archives)). You can also paste a link and press **Fetch** ([Analyze a URL](#analyzing-a-url)).
 
+Samples can be up to 1 GB. For a bigger one, press **Freesize** and then pick the file: the limit is skipped until you press it again. To change the limit itself, use **Largest sample** in Settings. On the command line it's `yemu analyze --freesize`.
+
 Then choose the VM and how long the sample may run. Turn on PCAP if you want the network traffic saved, or an [interactive session](#interactive-sessions) if you want to use the VM yourself.
 
 During the run you see which step YEMU is on. Two buttons end it early:
@@ -865,7 +873,7 @@ On Windows, YEMU also clicks through dialogs. It presses buttons like **Next**, 
 
 A few Windows settings change for the run, and go back when the snapshot is reverted:
 
-- Administrator prompts are approved without asking, since YEMU can't click them.
+- Administrator prompts are approved without asking, since YEMU can't click them. A sample that needs administrator rights to start gets them, also with interactivity off.
 - Office runs macros, also in files from the internet.
 - SmartScreen is off. It can't reach its service from the isolated network and would hold up each program for over a minute. The **Open File - Security Warning** still appears and gets clicked.
 
@@ -991,7 +999,7 @@ Zip files with WinZip AES encryption work, which is what MalwareBazaar uses. So 
 
 ##### What happens to the file
 
-Only the file you chose is unpacked, and only when the analysis starts. This happens in the same locked-down process that reads every sample. The file goes in a private folder under `<data>/unpacked/`, can be up to 256 MB, and is deleted when the analysis ends. Its name is cleaned up, but the extension stays because Windows needs it.
+Only the file you chose is unpacked, and only when the analysis starts. This happens in the same locked-down process that reads every sample. The file goes in a private folder under `<data>/unpacked/`, can be as big as `max_sample_mb` allows (1 GB by default), and is deleted when the analysis ends. Its name is cleaned up, but the extension stays because Windows needs it.
 
 The report says which archive the sample came from, with the archive's SHA-256.
 
@@ -1266,7 +1274,7 @@ You can change these limits under `[analysis]`:
 | Setting | Default | What it does |
 |---|---|---|
 | `timeout` | 900 s | The analysis stops and the VM is switched off |
-| `max_sample_mb` | 0 (no limit) | Bigger samples are refused. Without a limit, YEMU still checks that the VM has room for the sample plus 512 MB. A big sample doesn't count against `parser_memory_mb`, because YARA doesn't load it all into memory |
+| `max_sample_mb` | 1024 | Bigger samples are refused. You can change it in Settings (**Largest sample**), and 0 means no limit. **Freesize** on the Analyze page (or `--freesize`) skips it. YEMU always checks that the VM has room for the sample plus 512 MB. A big sample doesn't count against `parser_memory_mb`, because YARA doesn't load it all into memory |
 | `max_events` | 20000 | How many events are stored per analysis |
 | `max_pcap_mb` | 200 | Bigger captures aren't copied to your computer |
 

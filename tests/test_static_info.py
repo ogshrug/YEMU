@@ -1,9 +1,11 @@
+import hashlib
 import random
 import struct
 
 import pytest
 
 from yemu.core import static_info
+from yemu.core.threat_scorer import ThreatScorer
 
 
 def _elf(sections=True, upx=False):
@@ -133,3 +135,30 @@ async def test_static_analysis_in_a_run_report_and_pdf(tmp_path):
     pytest.importorskip("reportlab")
     PDFGenerator(str(tmp_path / "r.pdf")).generate(details, events)
     assert (tmp_path / "r.pdf").stat().st_size > 1000
+
+
+def _signed(digest_of=None, algorithm="sha256"):
+    """A PE with a signature block holding the hash of digest_of (default: of the file itself)."""
+    data = bytearray(_pe())
+    start, entry = len(data), 0x58 + 112 + 32
+    oid = static_info.DIGESTS[algorithm]
+    size = 8 + len(oid) + hashlib.new(algorithm).digest_size
+    struct.pack_into("<II", data, entry, start, size)
+    covered = bytes(data[: 0x58 + 64]) + bytes(data[0x58 + 68 : entry]) + bytes(data[entry + 8 :])
+    return bytes(data) + b"\0" * 8 + oid + hashlib.new(algorithm, digest_of or covered).digest()
+
+
+def test_a_signature_made_for_another_file_is_noticed():
+    for algorithm in ("sha256", "sha1"):
+        own = static_info.analyse(_signed(algorithm=algorithm))
+        assert own["authenticode"] and "forged_signature" not in own
+    info = static_info.analyse(_signed(b"another program"))
+    assert info["forged_signature"] and not info["strong"]
+    findings = {}
+    static_info.add_findings(findings, info)
+    assert findings["forged_signature"] and "made for another file" in findings["reasons"][0]["text"]
+    assert ThreatScorer().compute(findings) == 35
+    changed = bytearray(_signed())
+    changed[0x900] ^= 1
+    assert static_info.analyse(bytes(changed))["forged_signature"]
+    assert "forged_signature" not in static_info.analyse(_signed()[:-20])  # cut off: can't tell

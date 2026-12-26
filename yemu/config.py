@@ -119,7 +119,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "screenshot_interval": 5,  # seconds between screenshots of the guest's screen while it runs; 0: none
         "max_screenshots": 30,  # per analysis; one more is taken when the sample exits
         "parallel": 1,  # analyses of one VM at a time; past the first, each runs on a throwaway clone (QEMU)
-        "max_sample_mb": 0,  # refuse larger samples; 0: no limit (the VM's free space is still checked)
+        "max_sample_mb": 1024,  # refuse larger samples; 0: no limit (the VM's free space is still checked)
         "max_events": 20000,  # behaviour events stored per analysis (the rest are counted, not stored)
         "max_pcap_mb": 200,  # captures larger than this are not copied back to the host
         # the sample, guest logs and captures are parsed in a separate locked-down process (yemu/core/isolate.py)
@@ -166,12 +166,16 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "threat_intel_network": 60,  # the sample contacted an IP, domain or URL on an abuse.ch list
         "threat_intel_sample": 70,  # the sample's own hash is on an abuse.ch list
         "threat_intel_signed": 15,  # ... but the sample is validly signed (a real tool a campaign shipped)
+        "forged_signature": 35,  # a Windows file whose signature was made for another file
         "static_signal": 15,  # each (at most 2): signs in the file itself benign software rarely shows
         "malware_config": 70,  # a known family's configuration decoded from the sample, a dropped file or a dump
         "memory_injection": 35,  # the sample's processes hold code in memory no file backs (memory forensics)
         "memory_rootkit": 60,  # a process hidden from the kernel's list, or a hooked system call
         "sigma_match": 30,  # once: a Sigma rule rated high or critical matched the sample's events
         "suricata_alert": 15,  # once: a Suricata alert of severity 1, outside ET's INFO, POLICY and HUNTING rules
+        # a validly signed sample: the most that going online, autostart and suspicious actions add together, since
+        # installers and updaters do all of those
+        "signed_ordinary_max": 25,
         "suspicious_threshold": 30,
         "malicious_threshold": 70,
     },
@@ -316,7 +320,7 @@ screenshot_interval = 5     # seconds between screenshots of the guest while the
 max_screenshots = 30        # per analysis, plus one when the sample exits
 parallel = 1                # analyses of one VM at a time; past the first, each runs on a throwaway
                             # clone of its snapshot (QEMU backend; each clone needs the VM's RAM)
-max_sample_mb = 0           # refuse larger samples; 0 = no limit (YEMU still checks the VM has room)
+max_sample_mb = 1024        # refuse larger samples; 0 = no limit (YEMU still checks the VM has room)
 max_events = 20000
 max_pcap_mb = 200
 isolate_parsers = true      # parse the sample, guest logs and captures in a locked-down process
@@ -357,12 +361,14 @@ behaviour_chain_strong = 60 # each decisive one: reverse shell, secrets read the
 threat_intel_network = 60   # contacted an IP, domain or URL on an abuse.ch list
 threat_intel_sample = 70    # the sample's own hash is on an abuse.ch list
 threat_intel_signed = 15    # listed, but validly signed (Windows): a real tool a campaign shipped
+forged_signature = 35       # a Windows file whose signature was made for another file
 static_signal = 15          # each (at most 2): injection imports, ELF without section headers, UPX-packed ELF, ...
 malware_config = 70         # a known malware family's configuration (C2s, keys) decoded and checked
 memory_injection = 35       # memory forensics: the sample's processes hold code no file backs (injected, unpacked)
 memory_rootkit = 60         # memory forensics: a process hidden from the kernel's list, or a hooked system call
 sigma_match = 30            # once: a Sigma rule rated high or critical matched the sample's events
 suricata_alert = 15         # once: a Suricata alert of severity 1, outside ET's INFO, POLICY and HUNTING rules
+signed_ordinary_max = 25    # validly signed (Windows): the most that network, autostart and actions add together
 suspicious_threshold = 30
 malicious_threshold = 70
 

@@ -7,20 +7,28 @@ connections it shows are published on the run's event bus as "live" events.
 - Windows guests with Sysmon: the Sysmon event log, by record ID (yemu/core/sysmon.py).
 
 Live events are a preview: they aren't stored, scored or reported. At the end of the run the logs are parsed in
-full as before, and that is the record. strace guests have no live view (strace's logs are read at the end).
+full as before, and that is the record. Only when a sample takes a Linux VM down is the trace read so far used.
+strace guests have no live view (strace's logs are read at the end).
 """
 
 import asyncio
 import base64
 import shlex
 
+from yemu import paths
 from yemu.core import isolate, sysmon
 
 POLL = 1.0  # seconds between reads
 MAX_CHUNK = 256 << 10  # bytes of the eBPF trace per read; a faster trace is read again at once
 SYSMON_BATCH = 200  # Sysmon events per read: a busy guest takes long over each one (ToXml)
 MAX_SHOWN = 100  # processes named in the progress log per run; the live events go on regardless
+MAX_KEPT = 256 << 20  # bytes of the trace kept on the host, for when the sample takes the VM down
 q = shlex.quote
+
+
+def kept(run):
+    """The eBPF trace as far as it was read during the run."""
+    return paths.captures_dir() / f"{run.analysis_id}-live-trace.json"
 
 
 def start(orch, run):
@@ -56,7 +64,13 @@ class Ebpf:
         if end < 0:
             return None, False
         self.offset += end + 1  # a line cut off at the end of the chunk is read whole next time
+        if self.offset <= MAX_KEPT:
+            await asyncio.to_thread(self._keep, data[: end + 1])
         return {"lines": data[: end + 1].decode("utf-8", "replace").splitlines()}, len(data) >= MAX_CHUNK
+
+    def _keep(self, data):
+        with open(kept(self.run), "ab") as f:
+            f.write(data)
 
     def done(self, result):
         pass

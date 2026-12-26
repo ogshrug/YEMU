@@ -16,6 +16,7 @@ from yemu.core.vm_backend import GuestCommandError
 
 AFTER = "-after-reboot"  # the second Procmon log's suffix
 BACK_TIMEOUT = 900  # seconds for Windows to shut down, start again and log on
+COLLECT_TIMEOUT = 300  # ... and to answer again when it restarts while the logs are being collected
 # what the sample can leave for Windows to start: programs, scripts and shortcuts
 STARTABLE = re.compile(
     r"([^\\/:*?\"<>|\s]{3,80}\.(?:exe|dll|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|lnk|msi|cpl|pif))\b", re.I

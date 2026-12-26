@@ -330,11 +330,11 @@ class QemuBackend(VMBackend):
         vnc_tls.remove(self._vm_dir(vm_name) / "vnc-tls")
         (self._vm_dir(vm_name) / "run.json").unlink(missing_ok=True)
 
-    def _agent(self, vm_name, timeout=10):
+    def _agent(self, vm_name, timeout=10, tries=1):
         state = self._run_state(vm_name)
         if not state:
             raise AgentError(f"VM '{vm_name}' is not running")
-        return GuestAgent(*_endpoint(state, "qga"), timeout=timeout)
+        return GuestAgent(*_endpoint(state, "qga"), timeout=timeout, tries=tries)
 
     def _kill(self, pid):
         try:
@@ -959,7 +959,7 @@ class QemuBackend(VMBackend):
     async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
         self.logger.info(f"Running command in {vm_name}: {command}")
         try:
-            async with self._agent(vm_name, timeout=30) as qga:
+            async with self._agent(vm_name, timeout=30, tries=3) as qga:
                 code, out, err = await qga.exec(shell, shell_args(shell, command), timeout=timeout)
         except (OSError, asyncio.TimeoutError, AgentError, json.JSONDecodeError, ValueError) as e:
             # ValueError: a reply over the stream limit (copy large guest files with pull_file instead)
@@ -986,7 +986,7 @@ class QemuBackend(VMBackend):
 
     async def pull_file(self, vm_name, guest_path, local_path, max_bytes=None):
         try:
-            async with self._agent(vm_name, timeout=30) as qga:
+            async with self._agent(vm_name, timeout=30, tries=3) as qga:
                 await qga.read_file(guest_path, local_path, max_bytes=max_bytes)
             return True
         except (OSError, asyncio.TimeoutError, AgentError) as e:

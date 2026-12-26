@@ -451,3 +451,27 @@ async def test_first_boot_discs_are_removed_once_detached_and_with_the_vm():
     await b.define_vm(VMSpec(name="b", disk_path="d.qcow2", windows_auto_path=str(answers)))
     await b.delete_vm("b")  # e.g. provisioning failed before the switch: the answer file holds the password
     assert not answers.exists()
+
+
+@pytest.mark.asyncio
+async def test_a_silent_agent_is_tried_again(monkeypatch):
+    monkeypatch.setattr(qga, "RETRY_PAUSE", 0)
+    agent, quiet = FakeAgent(), []
+
+    async def handle(reader, writer):
+        if len(quiet) < 2:  # accepts, then says nothing: a stalled guest
+            quiet.append(writer)
+            await reader.read()
+            return writer.close()
+        await agent.handle(reader, writer)
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    with pytest.raises(asyncio.TimeoutError):
+        async with GuestAgent("127.0.0.1", port, timeout=0.2):
+            pass
+    async with GuestAgent("127.0.0.1", port, timeout=0.2, tries=3) as conn:
+        await conn.ping()
+    assert len(quiet) == 2
+    qga.forget()
+    server.close()

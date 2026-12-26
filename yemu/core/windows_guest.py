@@ -25,6 +25,17 @@ YARA = TOOLS + r"\yara64.exe"
 SYSMON = TOOLS + r"\Sysmon64.exe"
 SYSMON_CONFIG = TOOLS + r"\sysmon.xml"
 # Installs Sysmon (VMs provisioned before YEMU had it) or loads YEMU's configuration into it; then the newest record
+SIGNING_ROOTS = paths.PACKAGE_DIR / "guest" / "signing-roots.pem"
+# trusts the certificates in SIGNING_ROOTS, then deletes the file; the VM is reverted after the run
+TRUST_ROOTS = r"""
+$store = New-Object Security.Cryptography.X509Certificates.X509Store 'Root', 'LocalMachine'
+$store.Open('ReadWrite')
+foreach ($m in [regex]::Matches([IO.File]::ReadAllText({file}), '(?s)-----BEGIN CERTIFICATE-----(.+?)-----END')) {
+    $raw = [Convert]::FromBase64String(($m.Groups[1].Value -replace '\s', ''))
+    $store.Add((New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, $raw)))
+}
+$store.Close(); Remove-Item -LiteralPath {file}
+"""
 SYSMON_START = r"""
 if (Get-Service Sysmon64 -ErrorAction SilentlyContinue) { & "$env:windir\Sysmon64.exe" -c {config} 2>&1 | Out-Null }
 else { & {exe} -accepteula -i {config} 2>&1 | Out-Null }
@@ -62,12 +73,20 @@ SCRIPT_HOSTS = {
     ".dll": ("rundll32.exe", "{},#1"),
 }
 # PIDs started on the sample (its path is in their command line) plus all their descendants, still running
+# or on a program that appeared since (Explorer, a task or a service may start those), and, once the tree uses
+# msiexec, the Windows Installer service, which does the installing
 TREE_IDS = (  # $ids: the sample's processes and everything they started
-    "$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CommandLine; "
-    "$ids = @($all | Where-Object { $_.CommandLine -and $_.CommandLine.ToLower().Contains({sample}) } "
+    "$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CommandLine, ExecutablePath, "
+    "Name; $since = (Get-Item -LiteralPath {sample} -EA SilentlyContinue).CreationTime; "
+    "$ids = @($all | Where-Object { ($_.CommandLine -and $_.CommandLine.ToLower().Contains({sample})) -or "
+    "($since -and $_.ExecutablePath -and $_.ExecutablePath -notmatch "
+    "'^C:\\\\(Windows|yemu-tools|ProgramData\\\\Microsoft\\\\Windows Defender)\\\\' -and "
+    "(Get-Item -LiteralPath $_.ExecutablePath -EA SilentlyContinue).CreationTime -gt $since) } "
     "| ForEach-Object ProcessId); "
     "do { $n = $ids.Count; "
-    "$ids = @($ids + @($all | Where-Object { $ids -contains $_.ParentProcessId } | ForEach-Object ProcessId) "
+    "$msi = @($all | Where-Object { $ids -contains $_.ProcessId -and $_.Name -eq 'msiexec.exe' }); "
+    "$ids = @($ids + @($all | Where-Object { $ids -contains $_.ParentProcessId -or "
+    "($msi -and $_.CommandLine -match 'msiexec\\.exe\"?\\s+/V\\s*$') } | ForEach-Object ProcessId) "
     "| Select-Object -Unique) } while ($ids.Count -gt $n); "
 )
 TREE_PIDS = TREE_IDS + "$ids -join ' '"
@@ -213,6 +232,22 @@ async def run_script_file(backend, vm_name, script, name, timeout=60):
     return await backend.run_command(vm_name, command, shell=POWERSHELL, timeout=timeout)
 
 
+# How the task that starts the sample ended: 0x41301 while it runs, 0x41303 before it starts. A program that starts and
+# stays up is seen as running twice in a row
+TASK_RESULT = (
+    "$up = 0; for ($n = 0; $n -lt 20 -and $up -lt 4; $n++) { Start-Sleep -Milliseconds 250; "
+    "$r = (Get-ScheduledTaskInfo -TaskName {task}).LastTaskResult; "
+    "if ($r -eq 0x41301) { $up++ } elseif ($r -ne 0x41303) { break } }; $r"
+)
+NEEDS_ELEVATION = 0x800702E4
+NOT_STARTED = {
+    NEEDS_ELEVATION: "it needs administrator rights",
+    0x800700C1: "it isn't a valid program for this Windows",
+    0x800700D8: "it is made for another kind of processor or Windows",
+    0x800700E1: "the antivirus in the VM blocked it",
+}
+
+
 class WindowsGuest:
     def __init__(self, orch, run):
         self.orch, self.run = orch, run
@@ -245,14 +280,36 @@ class WindowsGuest:
         digest = await self.ps(f"(Get-FileHash -Algorithm SHA256 -LiteralPath {q(run.guest_sample)}).Hash")
         if digest.strip().lower() != run.sha256:
             raise AnalysisAborted("The sample copied into the VM does not match the original (SHA-256 differs).")
-        run.signer = signer_name(
-            await self.ps(
-                f"$s = Get-AuthenticodeSignature -LiteralPath {q(run.guest_sample)}; "
-                "if ($s.Status -eq 'Valid') { $s.SignerCertificate.Subject }"
-            )
-        )
+        run.signer = await self.signed_by(run.guest_sample)
         if run.signer:
             self.orch._notify_ui(f"The sample is validly signed by {run.signer}")
+
+    async def signed_by(self, path):
+        """Who validly signed a file in the guest ('' when nobody did)."""
+        check = (
+            f"$s = Get-AuthenticodeSignature -LiteralPath {q(path)}; \"$($s.Status)|$($s.SignerCertificate.Subject)\""
+        )
+        status, _, subject = (await self.ps(check)).strip().partition("|")
+        if subject and status not in ("Valid", "HashMismatch"):
+            # maybe only its root certificate is missing: Windows would download that, and the VM is offline
+            pem = TOOLS + r"\signing-roots.pem"
+            if await self.orch.vm_manager.inject_file_via_agent(self.run.guest_os, str(SIGNING_ROOTS), pem):
+                await self.ps(TRUST_ROOTS.replace("{file}", q(pem)))
+                status, _, subject = (await self.ps(check)).strip().partition("|")
+        return signer_name(subject) if status == "Valid" else ""
+
+    async def signed_alike(self, files):
+        """Which of these files the sample's own publisher validly signed too: what an installer puts down."""
+        if not self.run.signer or not files:
+            return set()
+        listed = ", ".join(q(f) for f in files)
+        answer = await self.ps(
+            f"foreach ($f in {listed}) {{ $s = Get-AuthenticodeSignature -LiteralPath $f; "
+            "if ($s.Status -eq 'Valid') { \"$f|$($s.SignerCertificate.Subject)\" } }",
+            timeout=120,
+        )
+        rows = (line.partition("|") for line in answer.splitlines())
+        return {f for f, _, subject in rows if signer_name(subject) == self.run.signer}
 
     async def manual(self):
         """The VM stays up for hands-on analysis: give the analyst account a fresh password."""
@@ -292,6 +349,9 @@ class WindowsGuest:
         await self.start_procmon(run.trace + ".pml")
         run.boot_id = await self.boot_id()
         await self.orch._disk_manifest(run)
+        from yemu.core import interactivity
+
+        await interactivity.prepare_windows(self.orch, run)  # before the launch: a sample can ask for rights at once
         # the live view starts at the newest Sysmon record now: what came before isn't the sample's
         head = f"(Get-WinEvent -LogName '{sysmon.LOG}' -MaxEvents 1 -ErrorAction SilentlyContinue).RecordId; "
         if not start_sample:
@@ -304,18 +364,34 @@ class WindowsGuest:
         else:
             program, arguments = launch(run.guest_sample)
         task = q(f"yemu-{secrets.token_hex(4)}")
-        out = await self.ps(
-            (head if run.sysmon_from is not None else "")
-            + f"$a = New-ScheduledTaskAction -Execute {q(program)} -WorkingDirectory {q(run.workdir)}"
+        # Windows Installer asks for administrator rights halfway, which a silent install can't answer: it would give up
+        level = "Highest" if run.guest_sample.lower().endswith(".msi") else "Limited"
+        start = (
+            f"$a = New-ScheduledTaskAction -Execute {q(program)} -WorkingDirectory {q(run.workdir)}"
             + (f" -Argument {q(arguments)}; " if arguments else "; ")
-            + "$p = New-ScheduledTaskPrincipal -UserId 'analyst' -LogonType Interactive -RunLevel Limited; "
+            + "$p = New-ScheduledTaskPrincipal -UserId 'analyst' -LogonType Interactive -RunLevel {level}; "
             "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
             "-ExecutionTimeLimit ([TimeSpan]::Zero); "
             f"Register-ScheduledTask -TaskName {task} -Action $a -Principal $p -Settings $s -Force | Out-Null; "
             f"Start-ScheduledTask -TaskName {task}"
         )
+        out = await self.ps((head if run.sysmon_from is not None else "") + start.replace("{level}", level))
         self.orch._launched(run)
         self._live_from(out)
+        # a program that asks for administrator rights is refused by the scheduler; opened by hand, it would show a
+        # prompt, and the person it is aimed at clicks Yes
+        if (result := await self._task_result(task)) == NEEDS_ELEVATION:
+            self.orch._notify_ui("The sample asks for administrator rights; starting it again with them.")
+            await self.ps(start.replace("{level}", "Highest"))
+            run.launched = asyncio.get_running_loop().time()
+            result = await self._task_result(task)
+        if why := NOT_STARTED.get(result):
+            run.not_started = why
+            self.orch._notify_ui(f"Windows did not start the sample: {why}.", "WARN")
+
+    async def _task_result(self, task):
+        out = (await self.ps(TASK_RESULT.replace("{task}", task))).strip()
+        return int(out) if out.isdigit() else None
 
     def _live_from(self, out):
         words = out.split()

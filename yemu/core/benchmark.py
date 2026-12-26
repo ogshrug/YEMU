@@ -279,7 +279,9 @@ async def rescore(manifest, db, cfg, out_dir, notify=print):
         if details and old["status"] in DONE:
             findings = _json(details.get("scoring"), {}).get("findings") or {}
             yara = _json(details.get("yara_matches"), [])
-            record["score"] = scorer.compute({**findings, "yara_scores": list(rule_scores(yara).values())})
+            record["score"] = scorer.compute(
+                {**findings, "yara_scores": list(rule_scores(yara, findings.get("signer")).values())}
+            )
             record["verdict"] = scorer.get_verdict(record["score"])
             if record["verdict"] != old["verdict"]:
                 record["was"] = old["verdict"]

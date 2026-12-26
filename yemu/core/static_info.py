@@ -5,6 +5,7 @@ every offset and count read from the file is bounds-checked and capped, so a mal
 information, never an exception or an unbounded loop.
 """
 
+import hashlib
 import ipaddress
 import math
 import re
@@ -40,6 +41,17 @@ REGISTRY = re.compile(rb"(?i)\b(?:HKEY_[A-Z_]+|HK(?:LM|CU)|SOFTWARE)\\[\w\\ .-]{
 ASCII_STRING = re.compile(rb"[\x20-\x7e]{6,}")
 UTF16_STRING = re.compile(rb"(?:[\x20-\x7e]\x00){6,}")
 
+
+# the hashes a signature may use, by the DER of their object identifiers
+DIGESTS = {
+    "sha256": bytes.fromhex("0609608648016503040201"),
+    "sha1": bytes.fromhex("06052b0e03021a"),
+    "sha384": bytes.fromhex("0609608648016503040202"),
+    "sha512": bytes.fromhex("0609608648016503040203"),
+    "md5": bytes.fromhex("06082a864886f70d0205"),
+}
+MAX_SIGNATURE = 16 << 20
+FORGED = "its signature was made for another file (copied from it, or the file was changed after signing)"
 
 CONTAINERS = (
     (b"!<arch>\ndebian-binary", "Debian package"),
@@ -232,6 +244,28 @@ def _pe(data, info):
     if not dotnet and functions and len(functions) <= 6 and names & RUNTIME_RESOLVE:
         _signal(info, f"only {len(functions)} imports, resolving the rest at run time (packed or hiding)")
     _packer_signs(data, info)
+    if info["authenticode"] and not _signature_fits(data, opt + 64, dirs_at + 32, *dirs[4]):
+        info["forged_signature"] = True
+        _signal(info, FORGED)
+
+
+def _signature_fits(data, checksum, entry, start, size):
+    """False when a file's signature was made for another file: the hash inside it (Authenticode: everything but the
+    checksum, the entry pointing at the signature, and the signature) isn't this file's. Says nothing about who
+    signed it, or whether Windows trusts them."""
+    if size > MAX_SIGNATURE or start < entry + 8 or start + size > len(data):
+        return True  # cut off or malformed: can't tell
+    blob = bytes(data[start : start + size])
+    names = [name for name, oid in DIGESTS.items() if oid in blob]
+    if not names:
+        return True
+    hashes = [hashlib.new(name, usedforsecurity=False) for name in names]
+    for a, b in ((0, checksum), (checksum + 4, entry), (entry + 8, start), (start + size, len(data))):
+        for at in range(a, b, 1 << 20):
+            chunk = bytes(data[at : min(at + (1 << 20), b)])
+            for h in hashes:
+                h.update(chunk)
+    return any(h.digest() in blob for h in hashes)
 
 
 # --- shared ------------------------------------------------------------------------------------------------------
@@ -323,5 +357,6 @@ def add_findings(findings, info, max_functions=300):
         },
     }
     findings["static_signals"] = len(info.get("strong", []))
-    for text in info.get("strong", []):
+    findings["forged_signature"] = bool(info.get("forged_signature"))
+    for text in [*info.get("strong", []), *([FORGED] if info.get("forged_signature") else [])]:
         findings.setdefault("reasons", []).append({"kind": "static", "text": f"The file: {text}"})

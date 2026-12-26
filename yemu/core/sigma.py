@@ -38,6 +38,10 @@ SOURCES = {
 }  # fmt: skip
 
 
+# where Windows Installer notes the path of every file it installed: a list of names, which rules mistake for scripts
+INSTALLER_RECORDS = "\\currentversion\\installer\\userdata\\"
+
+
 class SigmaError(RuntimeError):
     pass
 
@@ -171,6 +175,8 @@ def tables(events, windows, fakenet=()):
                 continue  # Sysmon's FileCreate: new files, not every write
             add("file_event", {"TargetFilename": e["path"], "Image": image, "ProcessId": pid})
         elif kind == "registry" and action in ("set", "create", "delete") and windows:
+            if INSTALLER_RECORDS in str(e.get("path")).lower():
+                continue
             row = {"TargetObject": e.get("path"), "Details": _registry_value(e), "Image": image}
             category = {"set": "registry_set", "create": "registry_add", "delete": "registry_delete"}[action]
             add(category, {**row, "EventType": {"set": "SetValue", "create": "CreateKey"}.get(action, "DeleteKey")})

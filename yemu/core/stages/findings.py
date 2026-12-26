@@ -58,11 +58,12 @@ class Findings(Stage):
         except Exception as e:  # a broken list must never cost the verdict
             self._notify_ui(f"Threat intelligence check failed: {e}", "WARN")
             return
+        own = {d["sha256"] for d in run.dropped if d.get("signer")}  # the same publisher signed these
         findings["intel_matches"] = matches
         findings["intel_network"] = sum(m["kind"] not in ("sha256", "md5") for m in matches)
-        findings.update(threat_intel.hash_findings(matches, run.signer))
+        findings.update(threat_intel.hash_findings(matches, run.signer, own))
         for m in matches:
-            text = threat_intel.describe(m, run.signer)
+            text = threat_intel.describe(m, run.signer, own)
             findings["reasons"].append({"kind": "intel", "text": text})
             self._notify_ui(f"Threat intelligence: {text}", "WARN")
 
@@ -89,10 +90,11 @@ class Findings(Stage):
                 self._notify_ui(f"Online hash lookup: {text}")
         if not matches:
             return
+        own = {d["sha256"] for d in run.dropped if d.get("signer")}  # the same publisher signed these
         findings["intel_matches"] = findings.get("intel_matches", []) + matches
-        findings.update(threat_intel.hash_findings(findings["intel_matches"], run.signer))
+        findings.update(threat_intel.hash_findings(findings["intel_matches"], run.signer, own))
         for m in matches:
-            text = threat_intel.describe(m, run.signer)
+            text = threat_intel.describe(m, run.signer, own)
             findings["reasons"].append({"kind": "intel", "text": text})
             self._notify_ui(f"Online hash lookup: {text}", "WARN")
 
@@ -131,16 +133,29 @@ class Findings(Stage):
         findings: dict[str, Any] = {"reasons": []}
         try:
             self._notify_ui("Computing threat score...")
+            # requests don't say who made them: in an interactive session it may have been the analyst
+            rows = [] if any(e.get("manual") for e in run.events) else run.fakenet_rows or []
             findings = await asyncio.to_thread(
                 heuristics.analyse,
                 interactive.scored(run.events),
                 kind=run.kind,
                 fake_ips=fake_ips(self.config["fakenet"]),
-                # requests don't say who made them: in an interactive session it may have been the analyst
-                names=() if any(e.get("manual") for e in run.events) else heuristics.contacted(run.fakenet_rows or []),
+                names=heuristics.contacted(rows),
+                irc=heuristics.irc_logins(rows),
             )
+            heuristics.add_disguise(findings, run.processes)
+            if code := heuristics.install_failed(run.events, run.guest_sample):
+                text = f"Windows Installer gave up on the package (error {code}), so little of it could be observed."
+                findings["reasons"].append({"kind": "note", "text": text})
+                self._notify_ui(text, "WARN")
             await self._add_tlsh(run)
+            if run.signer:
+                findings["signer"] = run.signer
+                text = f"Validly signed by {run.signer}: what ordinary installers do counts for less."
+                findings["reasons"].append({"kind": "signed", "text": text})
             static_info.add_findings(findings, run.static_info)
+            heuristics.add_self_copy(findings, run.dropped, run.sha256, run.guest_sample)
+            heuristics.add_shared_payload(findings, heuristics.contacted(rows))
             online.add_findings(findings, run)
             if run.origin:
                 findings["archive"] = run.origin
@@ -174,6 +189,7 @@ class Findings(Stage):
             ):
                 findings["sigma"] = found
             await self._add_capa(run, findings)  # last of the slow ones: capa is still running while they do
+            heuristics.add_evasion(findings)
             findings["reasons"] += signature_reasons(findings)
             if run.interaction and (
                 run.interaction.steps or run.interaction.plan["files"] or run.interaction.plan["links"]
@@ -181,7 +197,7 @@ class Findings(Stage):
                 findings["interaction"] = run.interaction.report()
             await self._add_lookups(run, findings)
             scorer = ThreatScorer(self.config["scoring"])
-            score = scorer.compute({**findings, "yara_scores": list(rule_scores(yara_matches).values())})
+            score = scorer.compute({**findings, "yara_scores": list(rule_scores(yara_matches, run.signer).values())})
             verdict = scorer.get_verdict(score)
             if status != "completed":
                 self._notify_ui(f"Verdict is based on partial results (analysis {status}).", "WARN")

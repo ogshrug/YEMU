@@ -63,7 +63,7 @@ def test_a_reused_pid_is_not_the_samples():
              detail="Desired Access: Generic Write, Disposition: Create, OpenResult: Created"),
     ])  # fmt: skip
     events = parse_procmon_csv(io.StringIO(csv), SAMPLE)
-    assert [e["process_name"] for e in events] == ["cmd.exe"]
+    assert [(e["process_name"], e["action"]) for e in events] == [("cmd.exe", "execute"), ("cmd.exe", "exit")]
 
 
 def test_roots_skip_programs_windows_always_has():

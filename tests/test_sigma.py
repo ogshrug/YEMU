@@ -199,3 +199,10 @@ def test_registry_values_reach_the_rules_as_sysmon_writes_them():
     found = sigma.tables(procmon.parse_procmon_csv(rows, r"C:\t\s.exe"), windows=True)
     assert [r["Details"] for r in found["windows", "registry_set"]] == ["DWORD (0x00000001)", "b.exe", "Binary Data"]
     assert found["windows", "registry_event"][0]["Details"] == "DWORD (0x00000001)"
+
+
+def test_the_installers_list_of_files_is_not_matched():
+    path = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Components\AB\CD"
+    event = {"type": "registry", "action": "set", "pid": 5, "path": path}
+    assert sigma.tables([event], windows=True) == {}
+    assert sigma.tables([{**event, "path": r"HKCU\Software\X"}], windows=True)

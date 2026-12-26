@@ -112,8 +112,7 @@ def _ebpf(args):
 
     def run():
         with f:
-            lines = _read_trace_archive(f)
-        logs, summary = to_strace(lines)
+            logs, summary = to_strace(_read_trace_archive(f))
         return {"logs": len(logs), "events": _parse_strace_logs(logs), "lost": summary["lost"]}
 
     return run
@@ -480,7 +479,7 @@ def _program_output(stdout, stderr, code, lockdown):
 # --- the worker's side ---------------------------------------------------------------------------------------------
 
 
-def _limit_resources(memory_mb, cpu_seconds, processes=1):
+def _limit_resources(memory_mb, cpu_seconds, processes=1, file_bytes=0):
     applied = []
     if sys.platform == "win32":
         applied += _windows_job(memory_mb, cpu_seconds, processes)
@@ -490,7 +489,7 @@ def _limit_resources(memory_mb, cpu_seconds, processes=1):
         for limit, value, name in (
             (resource.RLIMIT_DATA, memory_mb << 20, "memory"),
             (resource.RLIMIT_CPU, cpu_seconds, "cpu"),
-            (resource.RLIMIT_FSIZE, MAX_RESULT_MB << 20, "file-size"),
+            (resource.RLIMIT_FSIZE, max(file_bytes, MAX_RESULT_MB << 20), "file-size"),
             (resource.RLIMIT_CORE, 0, None),
         ):
             try:
@@ -672,7 +671,8 @@ def worker_main(argv):
         # open the input first (imports, file handles, headers; a sample is mapped, not read), then limit, then
         # lock down: Windows refuses to map a file bigger than the job's memory limit, though mapping costs none
         parse = TASKS[request["task"]](request["args"])
-        lockdown = _limit_resources(int(request["memory_mb"]), int(request["cpu_seconds"]))
+        written = int(request["args"].get("max_bytes") or 0)  # an archive's file may be bigger than a result
+        lockdown = _limit_resources(int(request["memory_mb"]), int(request["cpu_seconds"]), file_bytes=written)
         lockdown += _lockdown()
         json.dump({"ok": True, "result": parse(), "lockdown": lockdown}, out)
     except BaseException as e:  # noqa: BLE001  (MemoryError included: report it rather than die silently)

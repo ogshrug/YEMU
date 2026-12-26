@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
 from yemu import paths
+from yemu.core.procmon import Followed
 
 log = logging.getLogger(__name__)
 LOG = "Microsoft-Windows-Sysmon/Operational"
@@ -93,6 +94,7 @@ class Parser:
         self.skew = float(skew)
         self.tree: dict[str, dict] = {}  # ProcessGuid -> pid, ppid, process_name, exe_path, cmdline
         self.since = 0  # when the sample's first process started (epoch seconds, the guest's clock)
+        self.followed = Followed()
         self.last = 0  # the newest record ID seen
         self.count = 0
 
@@ -132,8 +134,9 @@ class Parser:
         if eid == 1:
             parent = d.get("ParentProcessGuid", "")
             cmdline = d.get("CommandLine", "")
-            if parent not in self.tree and self.needle not in cmdline.lower():
+            if parent not in self.tree and self.needle not in cmdline.lower() and cmdline not in self.followed:
                 return []
+            self.followed.ran(d.get("Image", ""))
             if not self.tree:
                 self.since = started(guid)
             self.tree[guid] = {
@@ -174,6 +177,7 @@ class Parser:
             return [{**base, "type": "network", "action": "connect", "path": f"{ip}:{port}", "dst_ip": ip,
                      "dst_port": port, "proto": proto}]  # fmt: skip
         if eid == 11:
+            self.followed.wrote(d.get("TargetFilename", ""))
             return [{**base, "type": "file", "action": "write", "path": d.get("TargetFilename", ""), "created": True}]
         if eid == 26:
             return [{**base, "type": "file", "action": "delete", "path": d.get("TargetFilename", "")}]

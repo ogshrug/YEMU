@@ -69,7 +69,7 @@ The live view uses one such process for the whole run. If it hangs for 30 second
 
 ### Archives
 
-Zip and 7z files are listed and unpacked in the same kind of process. Only the file you picked is written, into a random private folder, with a cleaned-up name and no folders. It can be 256 MB at most, and memory is limited, so an archive bomb doesn't get far. At most 10,000 entries are listed. The file is deleted when the analysis ends.
+Zip and 7z files are listed and unpacked in the same kind of process. Only the file you picked is written, into a random private folder, with a cleaned-up name and no folders. It can be as big as the sample limit allows (1 GB by default), and memory is limited, so an archive bomb doesn't get far. With no limit, or with **Freesize** on, unpacking stops when 2 GB of disk space is left. At most 10,000 entries are listed. The file is deleted when the analysis ends.
 
 ### Suricata
 
@@ -177,7 +177,7 @@ A sample can notice the VM, the tracer or the fake internet, and then do nothing
 
 ### Windows guests
 
-The sample runs with limited rights, and only SYSTEM and administrators can write to the work folder and Procmon's log. But `analyst` is an administrator, since Windows needs that to sign in by itself. If the sample gets around UAC, it has full rights and can stop Procmon or Sysmon. That leaves gaps in the record.
+The sample starts with limited rights, and only SYSTEM and administrators can write to the work folder and Procmon's log. But a program that asks for administrator rights gets them, as if the person had clicked Yes, and `analyst` is an administrator, since Windows needs that to sign in by itself. A sample that asks for full rights, or gets around UAC, can write there and can stop Procmon or Sysmon. That leaves gaps in the record.
 
 At the end YEMU checks whether Sysmon still runs and whether an event log was cleared, and reports either. A sample that only stops Procmon leaves a shorter log and nothing else.
 

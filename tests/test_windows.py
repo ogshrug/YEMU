@@ -74,6 +74,26 @@ def test_procmon_keeps_only_the_sample_tree():
     assert next(e for e in events if e["pid"] == "5000")["ppid"] == "4242"
 
 
+def test_procmon_follows_what_the_sample_dropped_and_the_installer_service():
+    dropped = r"C:\ProgramData\OneDrive.exe"
+    rows = [
+        _row("1:02:04 PM", "a.exe", "10", "Process Start", "", detail=f"Parent PID: 7, Command line: {SAMPLE}"),
+        _row("1:02:05 PM", "a.exe", "10", "CreateFile", dropped, detail="Disposition: Create, OpenResult: Created"),
+        _row("1:02:06 PM", "OneDrive.exe", "20", "Process Start", "",
+             detail=f'Parent PID: 300, Command line: "{dropped}"'),
+        _row("1:02:06 PM", "msiexec.exe", "30", "Process Start", "",
+             detail=r"Parent PID: 800, Command line: C:\WINDOWS\system32\msiexec.exe /V"),
+        _row("1:02:07 PM", "a.exe", "10", "Process Create", r"C:\Windows\System32\msiexec.exe",
+             detail="PID: 40, Command line: msiexec.exe /i b.msi"),
+        _row("1:02:07 PM", "msiexec.exe", "40", "Process Start", "", detail="Parent PID: 10, Command line: msiexec"),
+        _row("1:02:08 PM", "msiexec.exe", "50", "Process Start", "",
+             detail=r"Parent PID: 800, Command line: C:\WINDOWS\system32\msiexec.exe /V"),
+    ]  # fmt: skip
+    events = parse_procmon_csv(io.StringIO(HEADER + "".join(rows)), SAMPLE, datetime(2026, 12, 4))
+    # started by Explorer, and by the service manager once the sample was installing something; not before
+    assert {e["pid"] for e in events} == {"10", "20", "40", "50"}
+
+
 def test_procmon_times_are_guest_local_and_corrected_for_its_clock():
     from datetime import timedelta, timezone
 
@@ -235,11 +255,67 @@ async def test_windows_pipeline_end_to_end(db, tmp_path):
     guest_sample = next(iter(vm.injected))
     assert guest_sample.startswith("C:\\yemu-") and guest_sample.endswith("\\invoice.exe")
     assert any("New-ScheduledTaskPrincipal -UserId 'analyst'" in s and "-RunLevel Limited" in s for s in vm.scripts)
+    settings = next(i for i, s in enumerate(vm.scripts) if "ConsentPromptBehaviorAdmin" in s)
+    started = next(i for i, s in enumerate(vm.scripts) if "Start-ScheduledTask" in s and "\\invoice.exe" in s)
+    assert settings < started  # a sample can ask for administrator rights as soon as it starts
     assert any("/BackingFile" in s for s in vm.scripts) and any("/Terminate" in s for s in vm.scripts)
     findings = json.loads(details["scoring"])["findings"]
     assert findings["persistence_detected"] and findings["network_alerts"] == 1
     events = await db.get_analysis_events(aid)
     assert any(e["event_type"] == "registry" for e in events)
+
+
+@pytest.mark.asyncio
+async def test_a_restart_while_collecting_does_not_lose_the_run(db, tmp_path, monkeypatch):
+    class VM(FakeWindows):
+        async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+            first = not any("/OpenLog" in s for s in self.scripts)
+            out = await super().run_command(vm_name, command, shell, timeout)
+            if ("/OpenLog" in command and first) or "yemu-click-" in command:
+                raise GuestCommandError("the agent went away")
+            return out
+
+    async def back(orch, run, timeout=None):
+        return True
+
+    monkeypatch.setattr("yemu.core.reboot.came_back", back)
+    sample = tmp_path / "a.exe"
+    sample.write_bytes(b"MZ" + bytes(510))
+    cfg = yemu_config.load()
+    cfg["analysis"].update(execution_wait=0)
+    aid = await Orchestrator(db, vm_manager=VM(), config=cfg).run_analysis(str(sample), guest_os="win11")
+    details = await db.get_analysis_details(aid)
+    assert details["status"] == "completed", details["error"]
+    assert any(e["event_type"] == "registry" for e in await db.get_analysis_events(aid))
+
+
+@pytest.mark.parametrize("refusals,status", [(1, "completed"), (9, "failed")])
+@pytest.mark.asyncio
+async def test_a_sample_that_needs_administrator_rights_gets_them(db, tmp_path, refusals, status):
+    class VM(FakeWindows):
+        async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
+            out = await super().run_command(vm_name, command, shell, timeout)
+            if "LastTaskResult" in command:
+                asked = sum("LastTaskResult" in s for s in self.scripts)
+                return str(0x800702E4 if asked <= refusals else 0x41301)
+            return out
+
+    sample = tmp_path / "setup.exe"
+    sample.write_bytes(b"MZ" + bytes(510))
+    cfg = yemu_config.load()
+    cfg["analysis"].update(execution_wait=0)
+    vm = VM()
+    aid = await Orchestrator(db, vm_manager=vm, config=cfg).run_analysis(str(sample), guest_os="win11")
+    levels = [
+        "Highest" if "-RunLevel Highest" in s else "Limited"
+        for s in vm.scripts
+        if "Start-ScheduledTask" in s and "setup.exe" in s
+    ]
+    assert levels == ["Limited", "Highest"]
+    details = await db.get_analysis_details(aid)
+    assert details["status"] == status, details["error"]
+    if status == "failed":
+        assert "administrator rights" in details["error"]
 
 
 @pytest.mark.asyncio
@@ -493,3 +569,89 @@ def test_a_download_is_not_taken_for_running_it():
     opened = run("C:\\Windows\\System32\\wscript.exe", "wscript C:\\Users\\Public\\x.txt")
     chains = [r["text"] for r in analyse([start, fetch, opened], kind="windows")["reasons"] if r["kind"] == "chain"]
     assert chains == ["Downloaded c:\\users\\public\\x.txt and ran it"]
+
+
+def test_a_file_looked_for_then_made_keeps_both_and_the_exit_code_is_read():
+    row = '"10:00:0{}.0 AM","s.exe","9","{}","{}","{}","{}"\n'
+    made = r"C:\Users\a\AppData\Local\SquirrelTemp\x.gif"
+    write = "Desired Access: Generic Write, Disposition: OverwriteIf, OpenResult: {}"
+    csv = HEADER + "".join([
+        row.format(1, "Process Start", "", "SUCCESS", f"Parent PID: 1, Command line: {SAMPLE}"),
+        row.format(2, "CreateFile", made, "NAME NOT FOUND", write.format("")),
+        row.format(3, "CreateFile", made, "SUCCESS", write.format("Created")),
+        row.format(4, "CreateFile", made, "SUCCESS", write.format("Created")),
+        row.format(5, "SetDispositionInformationFile", made, "SUCCESS", "Delete: True"),
+        row.format(6, "Process Exit", "", "SUCCESS", "Exit Status: -1073740756, User Time: 0.1 seconds"),
+    ])  # fmt: skip
+    events = parse_procmon_csv(io.StringIO(csv), SAMPLE)
+    assert [(e["action"], "result" in e) for e in events] == [
+        ("execute", False), ("write", True), ("write", False), ("delete", False), ("exit", False),
+    ]  # fmt: skip
+    assert events[-1]["code"] == 0xC000042C
+    assert analyse(events, kind="windows")["syscall_alerts"] == 0  # it deleted its own file
+
+
+@pytest.mark.parametrize(
+    "first,then,signer,trusted",
+    [
+        ("Valid|CN=Example Ltd", "", "Example Ltd", False),
+        ("UnknownError|CN=Example Ltd", "Valid|CN=Example Ltd", "Example Ltd", True),  # its root was missing
+        ("UnknownError|CN=Fake", "UnknownError|CN=Fake", "", True),  # signed by itself
+        ("HashMismatch|CN=Example Ltd", "", "", False),
+        ("NotSigned|", "", "", False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_signature_whose_root_the_vm_lacks(first, then, signer, trusted):
+    from types import SimpleNamespace
+
+    from yemu.core.windows_guest import WindowsGuest
+
+    answers, scripts, copied = [first, then], [], []
+
+    class VM:
+        async def run_command(self, vm, command, **kwargs):
+            scripts.append(command)
+            return answers.pop(0) if "Get-AuthenticodeSignature" in command else ""
+
+        async def inject_file_via_agent(self, vm, local, guest):
+            copied.append(local)
+            return True
+
+    guest = WindowsGuest(SimpleNamespace(vm_manager=VM()), SimpleNamespace(guest_os="win11"))
+    assert await guest.signed_by(r"C:\yemu-1\a.msi") == signer
+    assert bool(copied) == trusted == any("'Root', 'LocalMachine'" in s for s in scripts)
+
+
+def test_the_signing_roots_are_the_certificates_they_say():
+    import base64
+    import hashlib
+    import re
+
+    from yemu.core.windows_guest import SIGNING_ROOTS
+
+    text = SIGNING_ROOTS.read_text(encoding="utf-8")
+    found = re.findall(r"# SHA-1 (\w{40})\n-----BEGIN CERTIFICATE-----\n(.+?)\n-----END CERTIFICATE-----", text, re.S)
+    assert len(found) == text.count("BEGIN CERTIFICATE") > 20
+    for sha1, body in found:
+        assert hashlib.sha1(base64.b64decode(body)).hexdigest().upper() == sha1
+
+
+@pytest.mark.asyncio
+async def test_which_dropped_files_the_same_publisher_signed():
+    from types import SimpleNamespace
+
+    from yemu.core.windows_guest import WindowsGuest
+
+    a, b = r"C:\Program Files\E\E.exe", r"C:\Temp\x.exe"
+
+    class VM:
+        async def run_command(self, vm, command, **kwargs):
+            assert a in command and b in command
+            return f"{a}|CN=voidtools, C=AU\r\n{b}|CN=Somebody Else\r\n"
+
+    run = SimpleNamespace(guest_os="win11", signer="voidtools")
+    guest = WindowsGuest(SimpleNamespace(vm_manager=VM()), run)
+    assert await guest.signed_alike([a, b]) == {a}
+    run.signer = ""
+    assert await guest.signed_alike([a, b]) == set()

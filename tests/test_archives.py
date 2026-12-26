@@ -196,3 +196,10 @@ def test_a_relative_path_works_although_the_worker_runs_elsewhere(tmp_path, monk
         assert out.read_bytes() == BODY
     finally:
         archives.discard(out)
+
+
+def test_the_unpacked_size_follows_the_sample_limit(monkeypatch):
+    assert archives.max_unpacked({"analysis": {"max_sample_mb": 3}}) == 3 << 20
+    # no limit: what the disk has room for, with 2 GB left over
+    monkeypatch.setattr(archives.shutil, "disk_usage", lambda _p: type("Usage", (), {"free": 10 << 30})())
+    assert archives.max_unpacked({"analysis": {"max_sample_mb": 0}}) == 8 << 30

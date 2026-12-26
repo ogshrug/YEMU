@@ -384,12 +384,18 @@ class IntelIndex:
         return matches
 
 
-def hash_findings(matches, signer=""):
+def _dropped(match, own):
+    """A listed file the sample dropped, unless the sample's own publisher signed it (own: those files' SHA-256s)."""
+    return match.get("seen_as", "").startswith("dropped ") and match.get("indicator") not in own
+
+
+def hash_findings(matches, signer="", own=()):
     """Scoring flags for listed hashes. A validly signed sample is listed when a campaign ships a real tool with
     its payload (ClickFix ships the real PuTTY): reported, scored as intel_signed rather than as known malware. The
-    signature covers the sample only, so a listed file it dropped always counts as known malware."""
+    signature covers the sample only, so a listed file it dropped counts as known malware, unless the same publisher
+    signed that file too (own): then it is only reported."""
     hashes = [m for m in matches if m["kind"] in ("sha256", "md5")]
-    dropped = any(m.get("seen_as", "").startswith("dropped ") for m in hashes)
+    dropped = any(_dropped(m, own) for m in hashes)
     itself = any(not m.get("seen_as", "").startswith("dropped ") for m in hashes)
     return {
         "intel_sample": dropped or (itself and not signer),
@@ -397,16 +403,17 @@ def hash_findings(matches, signer=""):
     }
 
 
-def describe(match, signer=""):
+def describe(match, signer="", own=()):
     """One line for the report's "Why this verdict". signer: who validly signed the sample, if anyone."""
     what = match["malware"] or match["threat"] or "malware"
     threat = f" ({match['threat']})" if match.get("threat") and match["malware"] else ""
     seen = f", last seen {match['seen']}" if match.get("seen") else ""
-    if match["kind"] in ("sha256", "md5") and match.get("seen_as", "").startswith("dropped "):
+    if match["kind"] in ("sha256", "md5") and _dropped(match, own):
         return f"The sample {match['seen_as']}, known malware: {what}{threat} ({match['source']}{seen})"
     if match["kind"] in ("sha256", "md5") and signer:
+        which = "a file it installed" if match.get("seen_as", "").startswith("dropped ") else "the sample"
         return (
-            f"{match['source']} lists the sample as {what}{threat}{seen}, but it is validly signed by {signer}: "
+            f"{match['source']} lists {which} as {what}{threat}{seen}, but it is validly signed by {signer}: "
             "campaigns ship real tools like this one alongside their payload"
         )
     if match["kind"] in ("sha256", "md5"):

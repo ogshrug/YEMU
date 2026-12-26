@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import os
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -155,6 +156,11 @@ class AnalyzePage(QWidget):
         self.drop.browse_requested.connect(self.browse)
         self.drop.file_selected.connect(self.set_sample)
         left.addWidget(self.drop)
+        self.freesize = button("Freesize", object_name="Toggle")
+        self.freesize.setCheckable(True)
+        self.freesize.toggled.connect(self._freesize_changed)
+        self.chosen = ""  # the file last picked, also when it was refused
+        self._show_limit()
         self.fetching = False
         # or a URL: fetched from this computer, then analyzed like a dropped file
         url_row = QHBoxLayout()
@@ -174,6 +180,7 @@ class AnalyzePage(QWidget):
         self.fetch_btn.clicked.connect(self.fetch_url)
         url_row.addWidget(self.url_edit, 1)
         url_row.addWidget(self.fetch_btn)
+        url_row.addWidget(self.freesize)
         left.addLayout(url_row)
         self.fetched: dict | None = None  # url_fetch.fetch of the chosen sample, when it came from a URL
         ctx.bridge.call_sync(url_fetch.sweep, on_result=lambda _n: None, on_error=lambda _e: None)
@@ -440,7 +447,28 @@ class AnalyzePage(QWidget):
             url_fetch.discard(self.fetched["path"])
             self.fetched = None
 
+    def _limit_mb(self):
+        return 0 if self.freesize.isChecked() else self.ctx.config["analysis"]["max_sample_mb"]
+
+    def _show_limit(self):
+        limit = self._limit_mb()
+        self.freesize.setToolTip(
+            f"Samples can be up to {limit} MB. Press to take one of any size."
+            if limit
+            else "Samples of any size are taken."
+        )
+
+    def _freesize_changed(self, _on):
+        self._show_limit()
+        limit = self.ctx.config["analysis"]["max_sample_mb"]
+        try:
+            if self.chosen and limit and os.path.getsize(self.chosen) > limit << 20:
+                self.set_sample(self.chosen)  # takes the file it refused, or the other way round
+        except OSError:
+            pass
+
     def set_sample(self, path):
+        self.chosen = path
         # a rejected sample clears sample_path, which keeps Start disabled; the card says why
         if self.fetched and path != self.fetched["path"]:
             self._drop_fetched()
@@ -466,10 +494,11 @@ class AnalyzePage(QWidget):
             self.file_meta.setText(f"Cannot use {path}: {e.strerror or e}")
             self._update_start()
             return
-        limit = self.ctx.config["analysis"]["max_sample_mb"]
+        limit = self._limit_mb()
         if limit and size > limit * 1024 * 1024:  # 0: no limit
             self.file_meta.setText(
-                f"{human_size(size)} is over the {limit} MB sample limit (Largest sample in Settings)"
+                f"{human_size(size)} is over the {limit} MB sample limit. "
+                "Press Freesize to skip it, or change it in Settings."
             )
             self._update_start()
             return
@@ -549,6 +578,7 @@ class AnalyzePage(QWidget):
 
     # --- VMs ---
     def _config_changed(self, *_):
+        self._show_limit()
         if not self.ctx.analysis_running:  # Settings changed the default run length
             self.run_for.setValue(int(self.ctx.config["analysis"]["execution_wait"]))
 
@@ -608,7 +638,7 @@ class AnalyzePage(QWidget):
         self.start_btn.setEnabled(ok)
         # the run has its own copy of these; the drop zone too, as a new sample would delete a fetched one in use
         idle = not self.ctx.analysis_running
-        for w in (self.drop, self.url_edit, self.vm_combo, self.snap_combo, self.pcap, self.interactive):
+        for w in (self.drop, self.freesize, self.url_edit, self.vm_combo, self.snap_combo, self.pcap, self.interactive):
             w.setEnabled(idle)
         self.fetch_btn.setEnabled(idle and not self.fetching and bool(self.url_edit.text().strip()))
         self.run_for.setEnabled(idle and not self.interactive.isChecked())
@@ -640,11 +670,13 @@ class AnalyzePage(QWidget):
         self.status.setText("Running")
         self._update_start()
         self._show_controls(True)
+        config = copy.deepcopy(self.ctx.config)
+        config["analysis"]["max_sample_mb"] = self._limit_mb()
         orch = self.orch = Orchestrator(
             self.ctx.db,
             vm_manager=self.ctx.backend,
             ui_callback=self.ctx.log,
-            config=self.ctx.config,
+            config=config,
             ask=self._ask,
             subscribers=[self.live.subscriber()],
         )
@@ -660,7 +692,7 @@ class AnalyzePage(QWidget):
         self.internet.setEnabled(False)  # shows what this run has; back to the fake internet when it ends
         self.cut_btn.setVisible(bool(exit_name))
         self.cut_btn.setEnabled(True)
-        archive, member, config = self.archive, self.member_combo.currentData(), self.ctx.config
+        archive, member = self.archive, self.member_combo.currentData()
         sample = self.sample_path
         if self.fetched and self.fetched["path"] == sample:
             options["source_url"] = url_fetch.summary(self.fetched)

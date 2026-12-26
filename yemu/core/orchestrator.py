@@ -56,6 +56,8 @@ class _Run:
         self.run_gui = run_gui
         self.run_pcap = run_pcap
         self.analysis_id = None
+        self.trace_error = None  # why the behaviour trace couldn't be collected: the run doesn't count as completed
+        self.not_started = None  # why Windows refused to start the sample: nothing was observed, so no verdict either
         self.session = None  # an interactive session's clock (Add time, Stop and report)
         self.interaction = self.interaction_blob = self.interaction_folder = None  # automated interactivity
         self.kind = sample_kind(sample_path) if os.path.isfile(sample_path) else "unknown"
@@ -71,6 +73,7 @@ class _Run:
         self.lookup_task: asyncio.Task | None = None  # [enrichment]'s online hash lookups, likewise
         self.tlsh_task: asyncio.Task | None = None  # the similarity hash, likewise
         self.memory_matches = []
+        self.processes = []  # Linux: (program, command line) of those, as they call themselves
         self.scan_pids = []  # the sample's processes still alive at the end (the memory scan's)
         self.dumps = {}  # process_dumps.collect's result
         self.dropped_matches = []  # YARA matches in files the run dropped (disk diff)
@@ -283,6 +286,10 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
                 await asyncio.wait_for(run.pipeline_task, timeout=self._time_limit(run))
                 if run.keep_vm:
                     status = "manual"
+                elif run.not_started:
+                    status, error = "failed", f"Windows did not start the sample: {run.not_started}"
+                elif run.trace_error:
+                    status, error = "failed", f"The sample's behaviour could not be recorded: {run.trace_error}"
             except asyncio.TimeoutError:
                 status, error = "timeout", f"Analysis exceeded {self._time_limit(run)}s ([analysis].timeout)"
                 self._notify_ui(error, "CRITICAL")
@@ -313,6 +320,7 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
             await live.stop(run)
             if not run.keep_vm:
                 # always power off, whatever happened above; the next run reverts anyway
+                live.kept(run).unlink(missing_ok=True)
                 self._notify_ui("Cleaning up VM...")
                 try:
                     if await self.vm_manager.stop_vm(run.guest_os) is False:
@@ -456,7 +464,14 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
             await interactivity.plan(self, run)
             online.open_up(run)
             await run.windows.execute(start_sample=not run.run_gui and interactivity.launches_sample(run))
-            await interactivity.start_windows(self, run)
+            try:
+                await interactivity.start_windows(self, run)
+            except (GuestCommandError, OSError) as e:
+                if not interactivity.launches_sample(run):
+                    raise  # nothing would open the attachments
+                # the sample is already running, and may be why (it blocks programs, or restarts Windows)
+                run.interaction.tasks = []
+                self._notify_ui(f"Automated interactivity could not be started: {e}", "WARN")
             live.start(self, run)
             watcher = asyncio.create_task(self._watch_connections(run)) if run.fakenet else None
             # no mouse moved for them while the analyst uses the VM
@@ -501,7 +516,13 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
             if run.host_pcap:
                 await self._collect_pcap(run, self.config["analysis"]["max_pcap_mb"])
             try:
-                await run.windows.collect()
+                try:
+                    await run.windows.collect()
+                except (GuestCommandError, OSError) as e:
+                    self._notify_ui(f"The VM stopped answering ({e}); waiting to see if Windows restarted...", "WARN")
+                    if not await reboot.came_back(self, run, timeout=reboot.COLLECT_TIMEOUT):
+                        raise
+                    await run.windows.collect()  # Procmon's log and Sysmon's are on the disk
                 # connection attempts the firewall saw, including the failed ones Procmon never logs
                 run.events.extend(run.attempts)
                 await self._store_events(run, len({e["pid"] for e in run.events}))
@@ -512,6 +533,7 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
                          for r in run.relay.records],
                     )  # fmt: skip
             except Exception as e:
+                run.trace_error = str(e)
                 self._notify_ui(f"Procmon collection failed: {e}", "WARN")
             if not run.events:
                 self._notify_ui("Procmon saw nothing from the sample; it may not have started.", "WARN")
@@ -525,6 +547,10 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
             await self._until_finished(
                 run, interactive.session(self, run, login) if run.run_gui else self._wait_for_exit(run)
             )
+        except (GuestCommandError, OSError) as e:
+            if run.run_gui or not await self._collect_kept(run, e):
+                raise
+            return
         finally:
             for task in (user, screens):
                 if task:

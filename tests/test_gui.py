@@ -1027,3 +1027,43 @@ def test_quitting_with_an_unsaved_rule_asks_first(gui, monkeypatch):
     win.pages["rules"].dirty = True
     assert not win.close() and asked == ["Unsaved changes"]
     win.pages["rules"].dirty = False
+
+
+def test_freesize_takes_the_file_the_limit_refused(gui, tmp_path):
+    app, ctx, win = gui
+    page = win.pages["analyze"]
+    assert pump(app, lambda: page.snap_combo.currentText() == "clean-baseline")
+    ctx.config["analysis"]["max_sample_mb"] = 1
+    ctx.config_changed.emit()
+    assert "up to 1 MB" in page.freesize.toolTip()
+    sample = tmp_path / "big.bin"
+    sample.write_bytes(b"x" * (2 << 20))
+    page.set_sample(str(sample))
+    assert not page.start_btn.isEnabled() and "Press Freesize" in page.file_meta.text()
+    page.freesize.click()
+    assert page.start_btn.isEnabled() and "any size are taken" in page.freesize.toolTip()
+    page.start()
+    assert pump(app, lambda: not ctx.analysis_running, 60)
+    assert page.orch is None or page.orch.config["analysis"]["max_sample_mb"] == 0
+    assert "Verdict" in page.log.toPlainText() and ctx.config["analysis"]["max_sample_mb"] == 1
+    page.freesize.click()
+    assert not page.start_btn.isEnabled()
+
+
+def test_create_vm_sizes_come_from_a_list_or_your_own_value(gui):
+    app, ctx, win = gui
+    from yemu.core.provisioning import recommended
+    from yemu.gui.pages.vms import CreateVMDialog
+
+    dialog = CreateVMDialog(ctx, win)
+    assert (dialog.ram.value(), dialog.cpus.value(), dialog.disk.value()) == recommended("ubuntu")
+    assert dialog.ram.combo.currentText() == "3 GB (recommended)" and dialog.ram.box.isHidden()
+    dialog.ram.combo.setCurrentIndex(dialog.ram.combo.count() - 1)
+    assert dialog.ram.combo.currentText() == "Custom" and not dialog.ram.box.isHidden()
+    assert dialog.ram.value() == 3072  # starts from the last pick
+    dialog.ram.box.setValue(5000)
+    assert dialog.ram.value() == 5000
+    dialog.distro.setCurrentIndex(dialog.distro.findData("windows"))
+    assert (dialog.ram.value(), dialog.cpus.value(), dialog.disk.value()) == recommended("windows")
+    assert "128 GB" in dialog.disk_note.text() and dialog.ram.box.isHidden()
+    dialog.deleteLater()

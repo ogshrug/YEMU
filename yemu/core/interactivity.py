@@ -189,6 +189,12 @@ def launches_sample(run):
 
 
 # ---------------------------------------------------------------- Windows
+async def prepare_windows(orch, run):
+    """The Windows settings for a run nobody watches (WINDOWS_SETUP), in place before the sample starts."""
+    if enabled(orch, run) and (await run.windows.ps(WINDOWS_SETUP)).strip() != "ok":
+        orch._notify_ui("The analyst's profile isn't loaded; Office's macro settings weren't changed.", "WARN")
+
+
 async def start_windows(orch, run):
     """After Procmon and Sysmon are running: stage the attachments and start the opener and the clicker."""
     from yemu.core.windows_guest import q
@@ -228,8 +234,6 @@ async def start_windows(orch, run):
                 "Could not copy the interactivity script into the VM; nothing is clicked or opened.", "WARN"
             )
             return
-        if (await w.ps(WINDOWS_SETUP)).strip() != "ok":
-            orch._notify_ui("The analyst's profile isn't loaded; Office's macro settings weren't changed.", "WARN")
         script = it.tools + r"\interact.ps1"
         tasks = []
         for mode, level in (("click", "Highest"), ("open", "Limited")):

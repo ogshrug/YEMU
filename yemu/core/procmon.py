@@ -22,7 +22,33 @@ RECORDED = {
     "RegCreateKey", "RegDeleteValue", "RegDeleteKey", "TCP Connect", "UDP Send",
 }  # fmt: skip
 RECORDED_PREFIXES = ("SetDispositionInformation", "SetRenameInformation")
+EXIT = re.compile(r"Exit Status: (-?\d+)")
 HIDDEN_ATTR = re.compile(r"FileAttributes: ([A-Z]*[HS][A-Z]*)\b")
+
+# a program, script or shortcut the sample can leave for someone else to start
+STARTABLE = re.compile(r"\.(?:exe|dll|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|msi|cpl|pif)$", re.I)
+INSTALLER_SERVICE = re.compile(r"msiexec\.exe\"?\s+/V\s*$", re.I)
+
+
+class Followed:
+    """What makes a process the sample's although something else started it: it runs a file the sample's processes
+    wrote (Explorer, a task or a service starts those), or it is the Windows Installer service at work for them."""
+
+    def __init__(self):
+        self.made, self.installs = set(), False
+
+    def wrote(self, path):
+        if STARTABLE.search(path):
+            self.made.add(path.lower())
+
+    def ran(self, name):
+        self.installs = self.installs or name.lower().endswith("msiexec.exe")
+
+    def __contains__(self, cmdline):
+        if self.installs and INSTALLER_SERVICE.search(cmdline):
+            return True
+        low = cmdline.lower()
+        return any(path in low for path in self.made)
 
 
 def _epoch(time_of_day, day, skew=0.0):
@@ -44,14 +70,19 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0, roots=(), after_re
     day = day or datetime.now()
     needles = [n for n in (sample_path.lower(), *(r.lower() for r in roots)) if n]
     procs: dict[str, dict] = {}  # pid -> process_name, exe_path, cmdline, ppid (sample tree only)
-    seen = set()  # (pid, action, path): one event per file or key per process, not per call
+    # (pid, action, path, worked) -> event: one event per file or key per process, not per call. An installer looks
+    # for a file (not there) and then makes it: both are kept, or cleaning up would look like deleting someone's file
+    seen: dict[tuple, dict] = {}
     events = []
+    followed = Followed()
 
     def add(base, etype, action, target, **extra):
-        key = (base["pid"], action, target)
+        key = (base["pid"], action, target, "result" in base)
         if key not in seen:
-            seen.add(key)
-            events.append({**base, "type": etype, "action": action, "path": target, **extra})
+            seen[key] = {**base, "type": etype, "action": action, "path": target, **extra}
+            events.append(seen[key])
+        elif extra.get("created"):
+            seen[key]["created"] = True
 
     def executed(pid, row, image):
         # like strace's execve, the event belongs to the new process, so the tree shows its own command line
@@ -88,17 +119,24 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0, roots=(), after_re
             m = START.search(detail)
             cmdline = m.group(2) if m else ""
             low = cmdline.lower()
-            root = pid not in procs and any(n in low for n in needles)  # started on the sample, or what it left
+            # started on the sample, or on what it left
+            root = pid not in procs and (any(n in low for n in needles) or cmdline in followed)
             if root:
                 procs[pid] = {"ppid": m.group(1) if m else "unknown", "cmdline": cmdline}
             if pid in procs:
                 procs[pid]["process_name"] = row.get("Process Name", "")
+                followed.ran(row.get("Process Name", ""))
                 if row.get("Image Path"):  # not a default column; Process Create rows give it otherwise
                     procs[pid]["exe_path"] = row["Image Path"]
             if root:
                 executed(pid, row, procs[pid].get("exe_path") or row.get("Process Name", ""))
             continue
         if op == "Process Exit":  # Windows hands the PID out again: whatever gets it next isn't the sample's
+            if m := EXIT.search(detail):
+                proc = procs[pid]
+                base = {"pid": pid, "ppid": proc["ppid"], "process_name": proc.get("process_name", ""),
+                        "timestamp": _epoch(row.get("Time of Day", ""), day, skew), "syscall": op}  # fmt: skip
+                add(base, "process", "exit", proc.get("exe_path") or "", code=int(m.group(1)) & 0xFFFFFFFF)
             del procs[pid]
             continue
         proc = procs[pid]
@@ -122,6 +160,8 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0, roots=(), after_re
                 executed(m.group(1), row, path)
         elif op == "CreateFile":
             if CREATED.search(detail):
+                if "result" not in base:
+                    followed.wrote(path)
                 add(base, "file", "write", path, created=True)
             elif WRITE_ACCESS.search(detail):
                 add(base, "file", "write", path)
@@ -135,6 +175,8 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0, roots=(), after_re
             add(base, "file", "delete", path)
         elif op.startswith("SetRenameInformation"):
             m = RENAMED.search(detail)
+            if m and "result" not in base:
+                followed.wrote(m.group(1))
             add(base, "file", "rename", m.group(1) if m else path, src=path)
         elif op == "RegSetValue":
             m = REG_DATA.search(detail)
