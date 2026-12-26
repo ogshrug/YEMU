@@ -148,6 +148,8 @@ class Findings(Stage):
                 text = f"Validly signed by {run.signer}: what ordinary installers do counts for less."
                 findings["reasons"].append({"kind": "signed", "text": text})
             static_info.add_findings(findings, run.static_info)
+            heuristics.add_self_copy(findings, run.dropped, run.sha256, run.guest_sample)
+            heuristics.add_shared_payload(findings, heuristics.contacted(rows))
             online.add_findings(findings, run)
             if run.origin:
                 findings["archive"] = run.origin

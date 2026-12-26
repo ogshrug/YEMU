@@ -62,12 +62,20 @@ SCRIPT_HOSTS = {
     ".dll": ("rundll32.exe", "{},#1"),
 }
 # PIDs started on the sample (its path is in their command line) plus all their descendants, still running
+# or on a program that appeared since (Explorer, a task or a service may start those), and, once the tree uses
+# msiexec, the Windows Installer service, which does the installing
 TREE_IDS = (  # $ids: the sample's processes and everything they started
-    "$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CommandLine; "
-    "$ids = @($all | Where-Object { $_.CommandLine -and $_.CommandLine.ToLower().Contains({sample}) } "
+    "$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CommandLine, ExecutablePath, "
+    "Name; $since = (Get-Item -LiteralPath {sample} -EA SilentlyContinue).CreationTime; "
+    "$ids = @($all | Where-Object { ($_.CommandLine -and $_.CommandLine.ToLower().Contains({sample})) -or "
+    "($since -and $_.ExecutablePath -and $_.ExecutablePath -notmatch "
+    "'^C:\\\\(Windows|yemu-tools|ProgramData\\\\Microsoft\\\\Windows Defender)\\\\' -and "
+    "(Get-Item -LiteralPath $_.ExecutablePath -EA SilentlyContinue).CreationTime -gt $since) } "
     "| ForEach-Object ProcessId); "
     "do { $n = $ids.Count; "
-    "$ids = @($ids + @($all | Where-Object { $ids -contains $_.ParentProcessId } | ForEach-Object ProcessId) "
+    "$msi = @($all | Where-Object { $ids -contains $_.ProcessId -and $_.Name -eq 'msiexec.exe' }); "
+    "$ids = @($ids + @($all | Where-Object { $ids -contains $_.ParentProcessId -or "
+    "($msi -and $_.CommandLine -match 'msiexec\\.exe\"?\\s+/V\\s*$') } | ForEach-Object ProcessId) "
     "| Select-Object -Unique) } while ($ids.Count -gt $n); "
 )
 TREE_PIDS = TREE_IDS + "$ids -join ' '"
@@ -312,6 +320,9 @@ class WindowsGuest:
         await self.start_procmon(run.trace + ".pml")
         run.boot_id = await self.boot_id()
         await self.orch._disk_manifest(run)
+        from yemu.core import interactivity
+
+        await interactivity.prepare_windows(self.orch, run)  # before the launch: a sample can ask for rights at once
         # the live view starts at the newest Sysmon record now: what came before isn't the sample's
         head = f"(Get-WinEvent -LogName '{sysmon.LOG}' -MaxEvents 1 -ErrorAction SilentlyContinue).RecordId; "
         if not start_sample:
@@ -324,6 +335,8 @@ class WindowsGuest:
         else:
             program, arguments = launch(run.guest_sample)
         task = q(f"yemu-{secrets.token_hex(4)}")
+        # Windows Installer asks for administrator rights halfway, which a silent install can't answer: it would give up
+        level = "Highest" if run.guest_sample.lower().endswith(".msi") else "Limited"
         start = (
             f"$a = New-ScheduledTaskAction -Execute {q(program)} -WorkingDirectory {q(run.workdir)}"
             + (f" -Argument {q(arguments)}; " if arguments else "; ")
@@ -333,7 +346,7 @@ class WindowsGuest:
             f"Register-ScheduledTask -TaskName {task} -Action $a -Principal $p -Settings $s -Force | Out-Null; "
             f"Start-ScheduledTask -TaskName {task}"
         )
-        out = await self.ps((head if run.sysmon_from is not None else "") + start.replace("{level}", "Limited"))
+        out = await self.ps((head if run.sysmon_from is not None else "") + start.replace("{level}", level))
         self.orch._launched(run)
         self._live_from(out)
         # a program that asks for administrator rights is refused by the scheduler; opened by hand, it would show a

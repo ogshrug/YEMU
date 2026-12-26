@@ -4,6 +4,7 @@ changes and capture."""
 import asyncio
 import filecmp
 import os
+import tarfile
 from collections import Counter
 
 from yemu import paths
@@ -130,6 +131,27 @@ class Collection(Stage):
                 f"The sample never ran: the guest refused to execute it ({execs[0]['result']}). "
                 "YEMU runs Linux ELF binaries, scripts with a #! line and .deb packages."
             )
+
+    async def _collect_kept(self, run, error):
+        """The VM is gone (the sample shut it down, restarted or broke it): its trace as far as it was read live.
+        False when there is none."""
+        await live.stop(run)
+        trace = live.kept(run)
+        if not trace.is_file():
+            return False
+        self._notify_ui(f"The VM stopped answering ({error}); using what was recorded until then.", "WARN")
+        archive = str(paths.captures_dir() / f"{run.analysis_id}-ebpf.tgz")
+
+        def pack():
+            with tarfile.open(archive, "w:gz") as tar:
+                tar.add(trace, "trace.json")
+
+        await asyncio.to_thread(pack)
+        parsed = await self._parse("ebpf", {"archive": archive})
+        run.events = parsed["events"]
+        if run.events:
+            await self._store_events(run, parsed["logs"])
+        return bool(run.events)
 
     async def _store_events(self, run, processes):
         keep = _keep_events(run.events, self.config["analysis"]["max_events"])

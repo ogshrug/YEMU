@@ -74,6 +74,26 @@ def test_procmon_keeps_only_the_sample_tree():
     assert next(e for e in events if e["pid"] == "5000")["ppid"] == "4242"
 
 
+def test_procmon_follows_what_the_sample_dropped_and_the_installer_service():
+    dropped = r"C:\ProgramData\OneDrive.exe"
+    rows = [
+        _row("1:02:04 PM", "a.exe", "10", "Process Start", "", detail=f"Parent PID: 7, Command line: {SAMPLE}"),
+        _row("1:02:05 PM", "a.exe", "10", "CreateFile", dropped, detail="Disposition: Create, OpenResult: Created"),
+        _row("1:02:06 PM", "OneDrive.exe", "20", "Process Start", "",
+             detail=f'Parent PID: 300, Command line: "{dropped}"'),
+        _row("1:02:06 PM", "msiexec.exe", "30", "Process Start", "",
+             detail=r"Parent PID: 800, Command line: C:\WINDOWS\system32\msiexec.exe /V"),
+        _row("1:02:07 PM", "a.exe", "10", "Process Create", r"C:\Windows\System32\msiexec.exe",
+             detail="PID: 40, Command line: msiexec.exe /i b.msi"),
+        _row("1:02:07 PM", "msiexec.exe", "40", "Process Start", "", detail="Parent PID: 10, Command line: msiexec"),
+        _row("1:02:08 PM", "msiexec.exe", "50", "Process Start", "",
+             detail=r"Parent PID: 800, Command line: C:\WINDOWS\system32\msiexec.exe /V"),
+    ]  # fmt: skip
+    events = parse_procmon_csv(io.StringIO(HEADER + "".join(rows)), SAMPLE, datetime(2026, 12, 4))
+    # started by Explorer, and by the service manager once the sample was installing something; not before
+    assert {e["pid"] for e in events} == {"10", "20", "40", "50"}
+
+
 def test_procmon_times_are_guest_local_and_corrected_for_its_clock():
     from datetime import timedelta, timezone
 
@@ -235,6 +255,9 @@ async def test_windows_pipeline_end_to_end(db, tmp_path):
     guest_sample = next(iter(vm.injected))
     assert guest_sample.startswith("C:\\yemu-") and guest_sample.endswith("\\invoice.exe")
     assert any("New-ScheduledTaskPrincipal -UserId 'analyst'" in s and "-RunLevel Limited" in s for s in vm.scripts)
+    settings = next(i for i, s in enumerate(vm.scripts) if "ConsentPromptBehaviorAdmin" in s)
+    started = next(i for i, s in enumerate(vm.scripts) if "Start-ScheduledTask" in s and "\\invoice.exe" in s)
+    assert settings < started  # a sample can ask for administrator rights as soon as it starts
     assert any("/BackingFile" in s for s in vm.scripts) and any("/Terminate" in s for s in vm.scripts)
     findings = json.loads(details["scoring"])["findings"]
     assert findings["persistence_detected"] and findings["network_alerts"] == 1
@@ -248,7 +271,7 @@ async def test_a_restart_while_collecting_does_not_lose_the_run(db, tmp_path, mo
         async def run_command(self, vm_name, command, shell="/bin/sh", timeout=60):
             first = not any("/OpenLog" in s for s in self.scripts)
             out = await super().run_command(vm_name, command, shell, timeout)
-            if ("/OpenLog" in command and first) or "ConsentPromptBehaviorAdmin" in command:
+            if ("/OpenLog" in command and first) or "yemu-click-" in command:
                 raise GuestCommandError("the agent went away")
             return out
 

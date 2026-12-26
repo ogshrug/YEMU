@@ -320,6 +320,7 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
             await live.stop(run)
             if not run.keep_vm:
                 # always power off, whatever happened above; the next run reverts anyway
+                live.kept(run).unlink(missing_ok=True)
                 self._notify_ui("Cleaning up VM...")
                 try:
                     if await self.vm_manager.stop_vm(run.guest_os) is False:
@@ -546,6 +547,10 @@ class Orchestrator(Tracing, Network, Windows, Memory, Collection, Findings):
             await self._until_finished(
                 run, interactive.session(self, run, login) if run.run_gui else self._wait_for_exit(run)
             )
+        except (GuestCommandError, OSError) as e:
+            if run.run_gui or not await self._collect_kept(run, e):
+                raise
+            return
         finally:
             for task in (user, screens):
                 if task:

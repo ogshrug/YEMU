@@ -25,6 +25,31 @@ RECORDED_PREFIXES = ("SetDispositionInformation", "SetRenameInformation")
 EXIT = re.compile(r"Exit Status: (-?\d+)")
 HIDDEN_ATTR = re.compile(r"FileAttributes: ([A-Z]*[HS][A-Z]*)\b")
 
+# a program, script or shortcut the sample can leave for someone else to start
+STARTABLE = re.compile(r"\.(?:exe|dll|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|msi|cpl|pif)$", re.I)
+INSTALLER_SERVICE = re.compile(r"msiexec\.exe\"?\s+/V\s*$", re.I)
+
+
+class Followed:
+    """What makes a process the sample's although something else started it: it runs a file the sample's processes
+    wrote (Explorer, a task or a service starts those), or it is the Windows Installer service at work for them."""
+
+    def __init__(self):
+        self.made, self.installs = set(), False
+
+    def wrote(self, path):
+        if STARTABLE.search(path):
+            self.made.add(path.lower())
+
+    def ran(self, name):
+        self.installs = self.installs or name.lower().endswith("msiexec.exe")
+
+    def __contains__(self, cmdline):
+        if self.installs and INSTALLER_SERVICE.search(cmdline):
+            return True
+        low = cmdline.lower()
+        return any(path in low for path in self.made)
+
 
 def _epoch(time_of_day, day, skew=0.0):
     m = TIME.match(time_of_day or "")
@@ -49,6 +74,7 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0, roots=(), after_re
     # for a file (not there) and then makes it: both are kept, or cleaning up would look like deleting someone's file
     seen: dict[tuple, dict] = {}
     events = []
+    followed = Followed()
 
     def add(base, etype, action, target, **extra):
         key = (base["pid"], action, target, "result" in base)
@@ -93,11 +119,13 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0, roots=(), after_re
             m = START.search(detail)
             cmdline = m.group(2) if m else ""
             low = cmdline.lower()
-            root = pid not in procs and any(n in low for n in needles)  # started on the sample, or what it left
+            # started on the sample, or on what it left
+            root = pid not in procs and (any(n in low for n in needles) or cmdline in followed)
             if root:
                 procs[pid] = {"ppid": m.group(1) if m else "unknown", "cmdline": cmdline}
             if pid in procs:
                 procs[pid]["process_name"] = row.get("Process Name", "")
+                followed.ran(row.get("Process Name", ""))
                 if row.get("Image Path"):  # not a default column; Process Create rows give it otherwise
                     procs[pid]["exe_path"] = row["Image Path"]
             if root:
@@ -132,6 +160,8 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0, roots=(), after_re
                 executed(m.group(1), row, path)
         elif op == "CreateFile":
             if CREATED.search(detail):
+                if "result" not in base:
+                    followed.wrote(path)
                 add(base, "file", "write", path, created=True)
             elif WRITE_ACCESS.search(detail):
                 add(base, "file", "write", path)
@@ -145,6 +175,8 @@ def parse_procmon_csv(lines, sample_path, day=None, skew=0.0, roots=(), after_re
             add(base, "file", "delete", path)
         elif op.startswith("SetRenameInformation"):
             m = RENAMED.search(detail)
+            if m and "result" not in base:
+                followed.wrote(m.group(1))
             add(base, "file", "rename", m.group(1) if m else path, src=path)
         elif op == "RegSetValue":
             m = REG_DATA.search(detail)

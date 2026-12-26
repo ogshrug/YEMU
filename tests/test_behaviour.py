@@ -382,3 +382,68 @@ def test_yara_matches_in_the_publishers_own_program_are_loose_ones():
     assert rule_scores([hit, tool], "Figma") == {hit["rule"]: 75, tool["rule"]: 50}
     assert rule_scores([{**hit, "signer": "Figma"}], "Figma") == {hit["rule"]: 50}
     assert rule_scores([{**hit, "signer": "Figma"}, tool]) == {hit["rule"]: 75, tool["rule"]: 75}
+
+
+def _refused(path):
+    return {"type": "file", "action": "write", "path": path, "result": "EACCES", "pid": "9", "raw": "openat O_WRONLY"}
+
+
+def test_trying_every_autostart_place_without_the_rights_is_a_chain():
+    places = ["/etc/crontab", "/etc/cron.d/x", "/etc/systemd/system/x.service", "/etc/rc.local"]
+    assert "chain" not in _kinds([_refused(p) for p in places[:2]])
+    found = heuristics.analyse([_refused(p) for p in places])
+    assert found["behaviour_chains"] == 1 and not found["persistence_detected"]
+
+
+def _kinds(events):
+    return [r["kind"] for r in heuristics.analyse(events)["reasons"]]
+
+
+def _from_memory(argv0):
+    raw = f'1.5 execveat(3, "", ["{argv0}"], 0x0, 0) = 0'
+    return {"type": "process", "action": "execute", "path": "", "cmdline": argv0, "pid": "9", "ppid": "8", "raw": raw}
+
+
+def test_a_program_run_from_memory_is_a_chain_and_a_strong_one_in_disguise():
+    first = {"type": "process", "action": "execute", "path": "/tmp/a", "cmdline": "/tmp/a", "pid": "8", "raw": ""}
+    plain = heuristics.analyse([first, _from_memory("worker")])
+    assert (plain["behaviour_chains"], plain["strong_chains"]) == (1, 0)
+    posing = heuristics.analyse([first, _from_memory("/usr/sbin/NetworkManager")])
+    assert (posing["behaviour_chains"], posing["strong_chains"]) == (0, 1)
+
+
+@pytest.mark.parametrize(
+    "path,counts",
+    [
+        (r"C:\ProgramData\OneDrive.exe", True),
+        (r"C:\Users\a\Local\SumatraPDF\SumatraPDF.exe", False),  # installs itself in its own folder
+        (r"C:\Users\a\Desktop\x.exe", False),  # the same name: only moved
+    ],
+)
+def test_a_copy_of_the_sample_under_another_name(path, counts):
+    findings = {"reasons": []}
+    heuristics.add_self_copy(findings, [{"path": path, "sha256": "ab"}], "ab", r"C:\yemu-1\x.exe")
+    assert bool(findings.get("behaviour_chains")) == counts
+    # a signed updater keeps a copy of its installer
+    assert ThreatScorer().compute({**findings, "signer": "Notion Labs, Inc."}) == 0
+
+
+def test_a_link_to_a_shared_file_counts_when_the_sample_goes_there():
+    url = "https://www.dropbox.com/scl/fi/abc/tool.zip?rlkey=1&dl=1"
+
+    def found(url, names, signer=""):
+        findings = {"reasons": [], "signer": signer, "static": {"indicators": {"urls": [url]}}}
+        heuristics.add_shared_payload(findings, names)
+        return bool(findings.get("behaviour_chains"))
+
+    assert found(url, {"www.dropbox.com"}, "Some Cement Company")
+    assert not found(url, {"example.com"})  # never went there
+    assert not found(url, {"www.dropbox.com"}, "Dropbox, Inc")
+    assert not found("https://www.dropbox.com/help", {"www.dropbox.com"})
+
+
+def test_a_signed_installer_may_run_scripts_from_its_temporary_folder():
+    title = "Script Interpreter Execution From Suspicious Folder"
+    findings = {"sigma": {"matches": [{"title": title, "level": "high"}]}}
+    assert ThreatScorer().compute(findings) == 30
+    assert ThreatScorer().compute({**findings, "signer": "DBeaver Corp"}) == 0

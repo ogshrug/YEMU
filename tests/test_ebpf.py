@@ -237,6 +237,33 @@ async def _analyse(tmp_path, tracer, ebpf_ready):
     return report_model.build_report(details, events), messages, backend.commands
 
 
+@pytest.mark.parametrize("read_live", [True, False])
+@pytest.mark.asyncio
+async def test_a_sample_that_takes_the_vm_down_keeps_what_was_recorded(tmp_path, monkeypatch, read_live):
+    import tarfile
+
+    from yemu.core import live
+    from yemu.core.orchestrator import Orchestrator
+    from yemu.core.vm_backend import GuestCommandError
+
+    kept = []
+
+    async def gone(self, run):
+        kept.append(live.kept(run))
+        if read_live:
+            _trace_archive(tmp_path / "t.tgz")
+            with tarfile.open(tmp_path / "t.tgz") as tar:
+                kept[0].write_bytes(tar.extractfile("trace.json").read())
+        raise GuestCommandError("connection refused")
+
+    monkeypatch.setattr(Orchestrator, "_wait_for_exit", gone)
+    report, _, _ = await _analyse(tmp_path, "auto", ebpf_ready=True)
+    assert report["status"] == ("completed" if read_live else "failed")
+    connects = {e["details"].get("dst_ip") for e in report["events"] if e["details"].get("action") == "connect"}
+    assert ("93.184.216.34" in connects) == read_live
+    assert not kept[0].exists()
+
+
 @pytest.mark.asyncio
 async def test_an_analysis_traced_with_ebpf(tmp_path):
     report, messages, commands = await _analyse(tmp_path, "auto", ebpf_ready=True)

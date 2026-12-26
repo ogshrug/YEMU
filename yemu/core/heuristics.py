@@ -104,7 +104,7 @@ STRONG_CHAINS = {
     "survives_reboot",
 }  # fmt: skip
 # chains an ordinary installer makes too; they don't count for a validly signed file (threat_scorer.py)
-INSTALLER_CHAINS = {"download_exec", "download_persist", "server_list"}
+INSTALLER_CHAINS = {"download_exec", "download_persist", "server_list", "self_copy"}
 HISTORY = ("/.bash_history", "/.zsh_history", "/.python_history", "/.lesshst", "/.viminfo", "/recently-used.xbel")
 STDIN_SHELLS = {"sh", "bash", "dash", "zsh", "sh -s", "bash -s", "/bin/sh", "/bin/bash", "sh -", "bash -"}
 MASS_DELETE = 5  # deleting this many of the user's files (not ones the sample made, not caches) is destruction
@@ -191,6 +191,15 @@ IRC_LOGIN = re.compile(r"(?:PASS [^\r\n]*\r?\n)?(?:NICK \S+\r?\n|USER \S+ \S+ \S
 # folders anyone can write to; the system's own programs never run from them
 WRITABLE = ("/tmp/", "/var/tmp/", "/dev/shm/", "/run/user/", "/home/")
 SYSTEM_PROGRAM = re.compile(r"/(?:usr/)?(?:s?bin|lib(?:64|exec)?)/")
+REFUSED = 4  # autostart places tried without the rights to: an installer gives up at the first
+FROM_MEMORY = re.compile(r'execveat\(\d+, "", \[')  # a program run through a file descriptor, with no path
+# files anyone can put up for others to download, straight to the file: not where software comes from
+SHARED_FILE = re.compile(
+    r"https?://((?:www\.|dl\.)?dropbox\.com|dl\.dropboxusercontent\.com|drive\.google\.com|cdn\.discordapp\.com"
+    r"|media\.discordapp\.net|files\.catbox\.moe|litter\.catbox\.moe|transfer\.sh|(?:www\.)?mediafire\.com"
+    r"|pastebin\.com|paste\.ee|rentry\.co|temp\.sh|file\.io|tmpfiles\.org|store\d+\.gofile\.io)"
+    r"/(?:s/|scl/|u/|uc\?|attachments/|raw/|r/|d/|dl/|file/|[\w-]+\.\w{2,4}$)", re.I
+)  # fmt: skip
 AUTOIT_SCRIPT = re.compile(r"[^\s\"]+\.(?:a3x|au3)\b", re.I)
 
 
@@ -251,6 +260,7 @@ def analyse(events, kind="", fake_ips=(), names=(), irc=()):
     started, copies = "", 0  # Windows: the sample's command line, and how often it started itself with the same one
     asked: set[str] = set()  # Windows: names the sample's processes looked up
     began, idle, quiet_exit = None, True, False  # Windows: when the sample started, and if it did anything at all
+    refused: set[str] = set()  # Linux: autostart places it tried to write to without the rights
     sample = None  # the first program run is the sample itself
 
     def add(kind, text, techniques):
@@ -393,6 +403,13 @@ def analyse(events, kind="", fake_ips=(), names=(), irc=()):
             and not (ev["result"] in ("EACCES", "EPERM") and any(p in path for p in SENSITIVE_READ))
             and not (ev.get("action") == "delete" and sample and path == sample)
         ):
+            if (
+                ev.get("action") == "write"
+                and ev["result"] in ("EACCES", "EPERM", "EROFS")
+                and ev.get("pid") not in packaging
+                and any(p in path for p in PERSISTENCE)
+            ):
+                refused.add(path)
             # a failed call touched nothing; a denied try at a sensitive file still counts, and so does a try at
             # deleting itself (YEMU's work folder is root's, so an unprivileged sample can't)
             continue
@@ -448,6 +465,11 @@ def analyse(events, kind="", fake_ips=(), names=(), irc=()):
             if interactive and ev.get("ppid") in online:
                 chain("shell_network", f"Handed a network connection an interactive shell ({cmdline[:60]})")
             stdin_shell = stdin_shell or interactive
+            if FROM_MEMORY.search(raw):
+                if SYSTEM_PROGRAM.match(cmdline):
+                    chain("masquerade", f"Ran a program from memory disguised as a system one ({cmdline[:60]})")
+                else:
+                    chain("hidden_exec", f"Ran a program straight from memory, with no file on disk ({cmdline[:60]})")
             if KERNEL_THREAD.match(cmdline or _argv0(raw)):
                 chain("masquerade", f"Ran {path} disguised as a kernel thread ({cmdline[:40]})")
             if _installs_autostart(name, cmdline):
@@ -480,6 +502,8 @@ def analyse(events, kind="", fake_ips=(), names=(), irc=()):
     if stdin_shell and tools & {"curl", "wget", "base64"}:
         how = " and ".join(sorted(tools & {"curl", "wget", "base64"}))
         chain("pipe_to_shell", f"Fed code from {how} straight into a shell")
+    if len(refused) >= REFUSED:
+        chain("persist_tries", f"Tried {len(refused)} autostart places it has no rights to ({min(refused)}, ...)")
     if len(sites := _dead_drops(names)) > 1:
         chain("dead_drop", f"Looked on {' and '.join(sites)}, where stealers hide their server's address")
     if irc:
@@ -522,6 +546,39 @@ def add_evasion(findings):
         findings["reasons"].append({"kind": "chain", "text": text, "attack": list(attack.CHAINS["evasion"])})
 
 
+def _add_chain(findings, key, text):
+    kind = "strong_chains" if key in STRONG_CHAINS else "behaviour_chains"
+    findings[kind] = findings.get(kind, 0) + 1
+    if key in INSTALLER_CHAINS:
+        findings["installer_chains"] = findings.get("installer_chains", 0) + 1
+    findings["reasons"].append({"kind": "chain", "text": text, "attack": list(attack.CHAINS[key])})
+
+
+def add_self_copy(findings, dropped, sha256, sample):
+    """dropped: the programs the run left on the disk. A copy of the sample somewhere else, under another name, is
+    how malware moves in. A program that installs itself goes to a folder with its own name."""
+    own = re.split(r"[\\/]", sample)[-1].lower()
+    for d in dropped:
+        parts = re.split(r"[\\/]", d.get("path") or "")
+        name = parts[-1].lower()
+        if d.get("sha256") != sha256 or len(parts) < 2 or name == own or parts[-2].lower() == name.rsplit(".", 1)[0]:
+            continue
+        _add_chain(findings, "self_copy", f"Copied itself to {d['path']}")
+        return
+
+
+def add_shared_payload(findings, names):
+    """names: the host names asked for during the run. A program with a direct link to somebody's shared file, that
+    went to that site when it ran, is a downloader. The site's own programs are left alone."""
+    urls = ((findings.get("static") or {}).get("indicators") or {}).get("urls") or []
+    signer = str(findings.get("signer") or "").lower()
+    for url in urls:
+        m = SHARED_FILE.match(url)
+        if m and (host := m.group(1).lower()) in names and host.split(".")[-2] not in signer:
+            _add_chain(findings, "shared_payload", f"Went to {host} for a file somebody shared there ({url[:120]})")
+            return
+
+
 def add_disguise(findings, processes):
     """processes: (exe, command line) of the sample's live Linux processes. A program in a folder anyone can write to
     that calls itself /usr/sbin/sshd or [kworker/0:2] hides from whoever looks at the process list."""
@@ -529,7 +586,7 @@ def add_disguise(findings, processes):
         return  # it was started under such a name: already counted
     for exe, cmdline in processes:
         claimed = cmdline.split(" ", 1)[0]
-        if exe.startswith(WRITABLE) and (KERNEL_THREAD.match(cmdline) or SYSTEM_PROGRAM.match(claimed)):
+        if exe.startswith((*WRITABLE, "/memfd:")) and (KERNEL_THREAD.match(cmdline) or SYSTEM_PROGRAM.match(claimed)):
             text = f"Ran {exe} disguised as a system program ({cmdline[:60]})"
             findings["strong_chains"] = findings.get("strong_chains", 0) + 1
             findings["reasons"].append({"kind": "chain", "text": text, "attack": list(attack.CHAINS["masquerade"])})

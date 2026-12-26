@@ -9,12 +9,17 @@
   - An installer that looks for a file, makes it and deletes it again no longer looks like it deleted someone else's file. YEMU kept only the first of those steps. Old packages cleared from Windows' package cache don't count either.
   - A YARA match in a program that the sample's own publisher signed counts as a loose one, and so does a rule for tools that ordinary installers use too.
   - A folder named on a command line no longer counts as a downloaded file that was run.
+  - A validly signed installer that runs a helper script from its temporary folder no longer matches as a Sigma hit.
 - Samples over 1 GB are refused by default (there was no limit). Change it in Settings under **Largest sample**, where 0 means no limit. A limit you already set stays as it is.
 - **Freesize**, a button on the Analyze page (`yemu analyze --freesize`), takes a sample of any size until you press it again.
 - A file inside a zip or 7z can be as big as any other sample. It was limited to 256 MB.
 - **Create VM** has dropdowns for memory and CPUs, with **Custom** for any other value, and shows a recommended disk size. New Windows VMs get 6 GB and 4 CPUs unless you choose otherwise (they got 4 GB and 2).
 - A run whose behaviour trace could not be read out of the VM counts as failed. It used to count as completed, usually with the verdict clean.
 - A Windows program that asks for administrator rights now gets them, as if the person had clicked Yes. Windows refused to start such samples, so YEMU called them clean without having run them.
+- Administrator prompts are approved from the moment a sample starts. A sample that asked within the first seconds was left waiting for an answer that never came.
+- `.msi` packages really install now. Windows gave up on most of them without administrator rights, and YEMU called them clean. What the Windows Installer service does for a sample is recorded too.
+- A program the sample drops is followed when Explorer, a scheduled task or a service starts it, not only when the sample does.
+- A Linux sample that shuts down or breaks the VM no longer makes the run fail: YEMU uses what it recorded until then.
 - A sample Windows can't start (damaged, or made for another processor) counts as failed instead of clean.
 - A sample that restarts Windows while YEMU collects the logs, or stops other programs from starting, no longer makes the run fail.
 - YEMU tries a few times to reach a VM that stops answering for a moment, instead of failing the run.
@@ -26,6 +31,10 @@
   - goes through a list of six or more servers, unless it is validly signed
   - asks several services for its own public address
   - logs in to an IRC server, as bots such as Tsunami do for their orders
+  - copies itself somewhere under another name, unless it is validly signed
+  - runs a program straight from memory on Linux (+60 when it also poses as a system program)
+  - tries four or more autostart places on Linux that it has no rights to
+  - goes to Dropbox, Pastebin or a similar site for a file somebody shared there
   - looks for a sandbox and quits within 15 seconds without doing anything (unsigned Windows programs with a window)
 - A Linux program in a temporary or home folder that calls itself `/usr/sbin/sshd` or another system program while it runs gets +60, as one posing as a kernel thread already did.
 - A Windows file whose signature was made for another file gets +35 (`[scoring].forged_signature`). Malware copies signatures to look trustworthy.

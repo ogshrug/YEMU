@@ -10,10 +10,18 @@ SIGMA_LEVELS = ("high", "critical")  # Sigma rules rated lower match ordinary ad
 SURICATA_IGNORED = ("ET INFO ", "ET POLICY ", "ET HUNTING ", "GPL INFO ", "SURICATA ")
 
 
+# rules about where a script runs from: every installer runs its helper scripts from its temporary folder
+SIGMA_INSTALLERS = {"Script Interpreter Execution From Suspicious Folder"}
+
+
 def sigma_scored(findings):
-    """The Sigma matches that count toward the score: rules rated high or critical."""
+    """The Sigma matches that count toward the score: rules rated high or critical, minus what a validly signed
+    installer does too."""
     sigma = findings.get("sigma") or {}
-    return [m for m in sigma.get("matches") or [] if m.get("level") in SIGMA_LEVELS]
+    return [
+        m for m in sigma.get("matches") or []
+        if m.get("level") in SIGMA_LEVELS and not (findings.get("signer") and m.get("title") in SIGMA_INSTALLERS)
+    ]  # fmt: skip
 
 
 def suricata_scored(findings):
